@@ -14,7 +14,7 @@ const empty: View = { connections: [], snapshots: [], settings: { appearance: 's
 const envName = (e: Environment) => e === 'test' ? '测试网' : '实盘';
 const amount = (s?: string) => s === undefined ? '—' : s;
 function safeMessage(error: unknown): string {
-  const text = error instanceof Error ? error.message : '操作未完成，请重试。';
+  const text = error instanceof Error ? error.message : typeof error === 'string' ? error : '操作未完成，请重试。';
   return text.replace(/sk-(?:ant-)?[\w-]+/gi, '[已过滤]').replace(/\b(?:0x)?[a-f0-9]{64}\b/gi, '[已过滤]').slice(0, 240);
 }
 function guide(i: ConnectionInput): string {
