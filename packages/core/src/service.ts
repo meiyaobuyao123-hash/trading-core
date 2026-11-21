@@ -114,7 +114,10 @@ export class TradingService implements TradingBridge {
         c.error = safeError(error);
         if (['WITHDRAW_FORBIDDEN', 'WRITE_FORBIDDEN', 'PERMISSIONS_UNKNOWN', 'READ_MISSING'].includes(c.error.code)) {
           c.state = 'permission_mismatch';
-          if (['WITHDRAW_FORBIDDEN', 'WRITE_FORBIDDEN'].includes(c.error.code)) await this.credentials.remove(c);
+          if (['WITHDRAW_FORBIDDEN', 'WRITE_FORBIDDEN'].includes(c.error.code)) {
+            try { await this.credentials.remove(c); }
+            catch { c.error = safeError(new CoreError('KEYCHAIN_UNAVAILABLE')); }
+          }
           this.repository.audit('blocked', c.id);
         } else c.state = c.error.code === 'AUTH_INVALID' ? 'invalid' : 'degraded';
       } finally { await adapter?.close(); this.inflight.delete(c.id); }

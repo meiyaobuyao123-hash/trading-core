@@ -40,6 +40,7 @@ describe('只读网络出口',()=>{
   for(const code of ['50011','-1003','-1015','-1021','50102','50113']){const n=new Network(spot,vi.fn(async()=>json({code})) as any,new Limiter());await expect(n.request(url,'GET')).rejects.toBeInstanceOf(CoreError);}
   for(const name of ['TimeoutError','TypeError']){const n=new Network(spot,vi.fn(async()=>{throw Object.assign(new Error('synthetic'),{name});}) as any,new Limiter());await expect(n.request(url,'GET')).rejects.toMatchObject({code:name==='TimeoutError'?'TIMEOUT':'NETWORK'});}
   const c=new AbortController();c.abort();const n=new Network(spot,vi.fn(async()=>{throw new Error();}) as any,new Limiter());await expect(n.request(url,'GET',{},undefined,c.signal)).rejects.toMatchObject({code:'CANCELED'});
+  const timed=new AbortController();timed.abort(new DOMException('synthetic deadline','TimeoutError'));await expect(n.request(url,'GET',{},undefined,timed.signal)).rejects.toMatchObject({code:'TIMEOUT'});
   const empty=new Network(spot,vi.fn(async()=>new Response(null)) as any,new Limiter());await expect(empty.request(url,'GET')).rejects.toMatchObject({code:'SCHEMA_CHANGED'});
   const big=new Network(spot,vi.fn(async()=>new Response(new Uint8Array(12_000_001))) as any,new Limiter());await expect(big.request(url,'GET')).rejects.toMatchObject({code:'SCHEMA_CHANGED'});
  });

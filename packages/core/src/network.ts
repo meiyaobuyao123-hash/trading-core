@@ -69,7 +69,7 @@ export class Network {
     for (let attempt = 0; ; attempt++) {
       try { return await this.once(url, method, headers, body, signal); }
       catch (error) {
-        if (attempt >= 2 || !(error instanceof CoreError) || !['NETWORK','TIMEOUT','VENUE_UNAVAILABLE'].includes(error.code)) throw error;
+        if (signal?.aborted || attempt >= 2 || !(error instanceof CoreError) || !['NETWORK','TIMEOUT','VENUE_UNAVAILABLE'].includes(error.code)) throw error;
         await new Promise<void>((resolve, reject) => {
           if (signal?.aborted) return reject(new CoreError('CANCELED'));
           const aborted = () => { clearTimeout(timer); reject(new CoreError('CANCELED')); };
@@ -88,7 +88,7 @@ export class Network {
     try { response = await this.fetcher(url, { method, headers, body, redirect: 'error',
       signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10_000)]) : AbortSignal.timeout(10_000) }); }
     catch (error) {
-      if (signal?.aborted) throw new CoreError('CANCELED');
+      if (signal?.aborted) throw new CoreError(signal.reason?.name === 'TimeoutError' ? 'TIMEOUT' : 'CANCELED');
       if ((error as Error)?.name === 'TimeoutError') throw new CoreError('TIMEOUT');
       throw new CoreError('NETWORK');
     }

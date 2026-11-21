@@ -47,6 +47,12 @@ describe('连接事务、取消与权限变化',()=>{
    await h.service.stop();
   }
  });
+ it('权限增权后的Keychain删除失败仍落盘阻断，不伪装连接正常',async()=>{
+  const h=harness();const d=await h.service.validate(spot);await h.service.save(d!.id);
+  h.adapter.permissions.mockRejectedValueOnce(new CoreError('WITHDRAW_FORBIDDEN'));h.credentials.remove.mockRejectedValueOnce(new Error());
+  const view=await h.service.refresh();expect(view.connections[0].state).toBe('permission_mismatch');expect(view.connections[0].error?.code).toBe('KEYCHAIN_UNAVAILABLE');
+  const restored=new TradingService(h.repository,h.credentials,()=>h.adapter);expect((await restored.view()).connections[0].state).toBe('permission_mismatch');await h.service.stop();
+ });
  it('删除失败保持阻断；无Key、非法外观、停止/过期后操作拒绝',async()=>{
   const h=harness();const draft=await h.service.validate(spot);await h.service.save(draft!.id);
   h.credentials.remove.mockRejectedValueOnce(new Error());await expect(h.service.disconnect(draft!.id)).rejects.toThrow();expect((await h.service.view()).connections[0].state).toBe('invalid');
