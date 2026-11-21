@@ -1,0 +1,16 @@
+node_modules/
+dist/
+out/
+coverage/
+.pnpm-store/
+.env
+.env.*
+!.env.example
+*.log
+*.app/
+*.dmg
+target/
+.DS_Store
+runtime/
+workspace/
+test-artifacts/
