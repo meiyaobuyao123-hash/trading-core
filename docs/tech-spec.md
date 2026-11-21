@@ -290,7 +290,7 @@ CCXT已支持主walletAddress＋API wallet privateKey，但M1完全不收私钥�
 
 不选 iframe 作为默认：固定版本主页面源码检索未见显式 frame-ancestors 不能证明所有路由可被嵌入；DeepSeek 账户平台登录返回页存在 frame-ancestors none，且跨源 Cookie/登录流程需要运行测试。不得移除上游 CSP/X-Frame-Options 或做代理改头。子 Webview 是顶层浏览上下文，不受 iframe 限制，也不继承本地 shell 权限。
 
-Harness 继续随机127.0.0.1端口、现有HTTP就绪检测、原安全默认、原工作区和进程退出逻辑，不改 Harness 包或 `.dsh` 功能配置。URL 内访问令牌只保存在宿主内存，不进日志/截图/持久化。Host 对非当前 origin 导航阻断或在用户明确操作时打开官方外链；新建窗口和 scheme 受限。
+Harness 继续随机127.0.0.1端口、现有HTTP就绪检测、原安全默认、原工作区和进程退出逻辑，不改 Harness 包或 `.dsh` 功能配置。原有Harness启动适配器仍在本App runtime/ 保存短期认证描述，官方启动日志也可能含认证入口；按敏感运行数据保护、权限600、禁止分享/截图/Git。本期不改该既有机制，新增交易所Broker不使用这类令牌。Host 对非当前 origin 导航阻断或在用户明确操作时打开官方外链；新建窗口和 scheme 受限。
 
 Tauri capability 仅精确授予本地 `shell` Webview；Harness 子 Webview没有 exchange/Keychain 命令能力，不能用窗口级通配授权合并边界。Host 校验调用者 label/origin、参数 schema、用户交互与 generation；不授权通用 fs/shell/http。用已打包 Node24 运行 core Broker sidecar，与 Harness 子进程分开，匿名 stdin/stdout 通道不含可被 Agent继承的 fd。窗口退出分别正常结束两个进程组及子进程；重启不出现重复实例。
 
@@ -302,9 +302,9 @@ React shell 接入现有对话内容与工具审批，保留模型设置、流�
 
 ### 钥匙串实现
 
-两端都直接用 Apple Security.framework generic-password（SecItemAdd/CopyMatching/Update/Delete），Tauri 通过 Rust 原生桥，Electron 沿用并扩展现有 Swift 原生 helper 的模式；接口实现可共用原生 helper 源码，打包与进程权限由各产品负责。所有秘密走匿名管道，错误输出仅状态码。存在性查询不取 value。默认不启用 iCloud 同步、导出、文件降级存储；钥匙串锁定/拒绝时安全失败。
+两端都直接用 Apple Security.framework generic-password（SecItemAdd/CopyMatching/Update/Delete），Tauri由Rust桥接独立Broker再调用共享Swift helper，Electron同样由独立Broker调用helper；接口实现可共用原生 helper 源码，打包与进程权限由各产品负责。所有秘密走匿名管道，错误输出仅状态码。存在性查询不取 value。默认不启用 iCloud 同步、导出、文件降级存储；钥匙串锁定/拒绝时安全失败。
 
-Keychain service 按产品 bundle id＋exchange 区分，account 用随机 connection ID＋环境；模型 Key 与交易所项分离，不以 Key 明文或其片段命名。默认两个 App 各保存自己的项，不承诺未签名 App 可以安全共享 access group。升级可能重新弹出系统钥匙串授权提示，签名/ACL策略需要专门验收。
+Keychain service 为各产品 bundle id＋`.trading`，account 为交易所＋环境＋随机 connection ID；模型 Key 与交易所项分离，不以 Key 明文或其片段命名。默认两个 App 各保存自己的项，不承诺未签名 App 可以安全共享 access group。升级可能重新弹出系统钥匙串授权提示，签名/ACL策略需要专门验收。
 
 Electron safeStorage 用钥匙串保护加密密钥、返回密文供落盘，不等同把交易所凭据直接存钥匙串；Tauri Stronghold 是另一种加密保险库，也不满足本要求，二者均不作为本期凭据后端。Keychain 的系统数据库属于 macOS管理的例外，并非应用自行写凭据文件。
 
@@ -316,14 +316,14 @@ Electron safeStorage 用钥匙串保护加密密钥、返回密文供落盘，�
 | 日志/异常/签名URL泄漏 | 仅字段白名单日志；关闭 CCXT verbose；抛弃远端原始异常；任何展示前脱敏；不抓包签名请求，不上传 crash dump |
 | Agent 通过 Shell 自取钥匙串 | 单靠“不传给模型”不够。子进程不继承 Broker fd/环境；系统层限制 Agent 的 Keychain Security Mach 服务访问及 helper 执行；workspace之外的交换数据不可读。两产品真实子进程分别验证，不以提示词代替硬隔离 |
 | Agent 通过本机网络或调试器越权 | Broker 无网络监听/公开 token；连接入口无 generic sign/fetch；发行 App 无 DevTools/CDP/内嵌测试驱动；原有Harness端口不代理交易所请求 |
-| 恶意交易所响应/注入 | schema、大小、数量、字符长度限制；列表虚拟化；decimal溢出/NaN拒绝；不渲染任意 HTML；远端文本不进模型 |
+| 恶意交易所响应/注入 | schema、大小、数量、字符长度限制；受控表格；decimal溢出/NaN拒绝；不渲染任意 HTML；远端文本不进模型 |
 | Key 远端增权/到期 | 校验TTL、认证异常复核、到期定时、未知拒绝；确认提现权限则立即停用/删除；不承诺零延迟发现 |
 | CCXT或依赖误调用写接口 | 精确出口白名单与拒绝重定向；静态调用扫描＋运行时拦截测试；不导出整个实例；供应链固定版本与安装脚本审查 |
 | 本机其他程序、同用户恶意进程、管理员 | Keychain ACL、无网络Broker、最小持久化、签名计划；未签名且同UID环境不构成抵御所有恶意软件的强安全边界，不能承诺防root/屏幕录制/键盘记录。失败或证据不足不宣称“Agent绝对拿不到” |
 
 特别风险：现有 Agent 具备命令执行，若只改 UI/IPC 而不限制 `/usr/bin/security`、原生helper与Security Mach访问，仍可能从系统钥匙串获取秘密。M1 必须在不读取用户真实凭据的前提下，通过专用合成项目验证访问被系统拒绝，测试项存取由临时 native harness完成，输出只成功/失败、不输出 value。**不得对用户已有 Keychain 项执行检查**。若 Harness 默认沙箱或现有 CLI 在加强隔离后无法正常初始化，停止并汇报，不关闭默认沙箱、不把这条安全验证标为通过。
 
-数据保留：本产品 Application Support 下单独 `trading/{connections.json,cache,audit}`；connections 只存别名、环境、opaque ref、状态/时间和非秘密地址；资产缓存24小时 TTL，用户可清除；日志7天轮换，默认不含资产数值。Agent workspace不包含 trading目录；App可写自身bundle id标准缓存/偏好/状态/HTTP目录及用户临时目录，Agent不因此获得这些路径。严禁Documents、桌面、~/.claude、仓库或其他App目录写入。原有模型凭据机制保持原样，本期“只存钥匙串”约束针对新增交易所凭据。
+数据保留：本产品 Application Support 下单独 `trading/{connections.json,audit.log}`；connections 只存别名、环境、opaque ref、状态/时间和非秘密地址；资产缓存24小时 TTL，用户可清除；日志7天轮换，默认不含资产数值。Agent workspace不包含 trading目录；App可写自身bundle id标准缓存/偏好/状态/HTTP目录及用户临时目录，Agent不因此获得这些路径。严禁Documents、桌面、~/.claude、仓库或其他App目录写入。原有模型凭据机制保持原样，本期“只存钥匙串”约束针对新增交易所凭据。
 
 ## 7. 日志与审计
 
@@ -484,3 +484,5 @@ Mac自动化实施补充：当前embedded WebDriver仅枚举单WebviewWindow；�
 ### M1实施细化
 
 原生凭据面板允许用户停留最长120秒；仅其后的权限与资产网络校验受30秒总期限限制。连接刷新按顺序执行（并发1，比上限2更保守），连接内同样串行；网络/超时/5xx最多三次尝试，250/500毫秒指数基数加抖动，429/418不立即重试，遵守retryAt。OKX普通挂单首版固定最多100项，满页显示不完整，不静默视作完整列表。导航当前页仅进程内保留，重启回Agent；外观和连接持久化。刷新频率首版固定前台30秒/后台120秒，不提供可调刷新选项。
+
+实现说明：Electron的Agent内容保留在原受信renderer的独立DOM区域，只有模型文本渲染，不创建远端HTML。它与交易所UI不是两个WebContents；秘密输入在原生进程，Agent CLI在独立受限进程。每次刷新重验权限，比5分钟TTL更保守；定时到期API钱包不适用于M1。

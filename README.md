@@ -1,50 +1,50 @@
 # Trading Core
 
-两个独立 Mac 客户端共用的连接、权限校验、资产模型和界面方案。仅服务 DeepSeek Trading Agent 与 Claude Trading Agent，不提供独立网页产品。
+DeepSeek Trading Agent 与 Claude Trading Agent 共用的Mac只读连接、权限检查、资产模型、React页面和原生凭据服务。M1已实现，真实测试网Key与模型会话由用户验收；M2只有方案，代码没有交易执行入口。
 
-**检查点1已确认。当前分支是未验收的 M1 开发草稿，访问已恢复，正在继续实现与验收；两个客户端尚未接入，不用于真实凭据。** 里程碑1全部只读，里程碑2的执行仅作设计。
+## 能力与边界
 
-## 阅读顺序
+- 币安现货/U本位、OKX交易账户、Hyperliquid永续观察；不含币本位、期权、杠杆账户。
+- 导航、连接向导、权限复核、环境隔离、余额/持仓/普通挂单、原币分组和同所公开价格的USDT估算。缺价排除并列出。
+- 手动创建凭据，原生NSSecureTextField输入，匿名管道到Broker，秘密仅保存macOS钥匙串。两个产品独立服务名，换环境必须重填重验。没有秘密getter或通用网络/签名IPC给Agent或网页。
+- 币安测试环境允许保存并固定警告；实盘未知或写/提现权限拒绝。HL仅公开主地址，不收私钥。
 
-1. [协作与安全规则](AGENTS.md)
-2. [业务方案](docs/business-spec.md)：用户流程、权限、资产展示、错误提示。
-3. [技术方案](docs/tech-spec.md)：架构、接口、隔离、接入和测试门槛。
-4. [调研记录](docs/research.md)：2026-11-20 的官方来源与限制。
-5. [界面设计规范](packages/ui/DESIGN.md)
-6. [路线图](docs/roadmap.md)、[决策记录](docs/decisions/)
-
-## 规划结构
+## 目录
 
 ```text
-trading-core/
-├── AGENTS.md
-├── README.md
-├── docs/
-│   ├── business-spec.md
-│   ├── tech-spec.md
-│   ├── research.md
-│   ├── roadmap.md
-│   └── decisions/
-└── packages/
-    ├── core/            # TypeScript连接/权限/模型草稿，未验收
-    └── ui/
-        ├── DESIGN.md   # 设计规范
-        └── src/        # React页面草稿，尚未接入产品
+packages/core/src/  框架无关连接、权限、状态、解析、估值、只读网络白名单与存储
+packages/core/test/ 合成夹具、单元/适配器/存储/原生管道测试
+packages/ui/src/    React导航、连接向导、资产、外观与集中设计变量
+packages/ui/DESIGN.md 设计规范
+integrations/      匿名管道Broker和宿主客户端
+native/            Swift安全输入/Keychain helper
+scripts/           构建、公开契约、安全和两产品桌面回归
+ docs/             业务/技术方案、调研、验收、路线图和决定
 ```
 
-已建立pnpm workspace和固定依赖，但不表示功能已通过验收；尚未发布版本标签或供产品引用。产品最终通过完整Git提交引用，详见技术方案第2节。
+## 开发与分发
 
-## 相关私有仓库
+需要Apple芯片Mac、Xcode命令行工具、Node24+、pnpm11.25.0，以及对私有GitHub仓库的权限。依赖版本均锁定。
 
-- [整体方案](https://github.com/meiyaobuyao123-hash/trading-agent)
-- [DeepSeek Mac 客户端](https://github.com/meiyaobuyao123-hash/trading-agent-deepseek)
-- [Claude Mac 客户端](https://github.com/meiyaobuyao123-hash/trading-agent-claude)
-- [本共享仓库](https://github.com/meiyaobuyao123-hash/trading-core)
+```sh
+pnpm install --store-dir .build/pnpm-store --cache-dir .build/pnpm-cache --ignore-scripts
+pnpm run typecheck
+pnpm run test:coverage
+pnpm run build
+pnpm run test:contracts
+pnpm run test:security
+```
 
-本地目录各自独立管理 Git，不使用指向旁边产品目录的运行时依赖。main 保留确认后的方案；codex/m1-readonly-implementation 保存开发草稿。
+产品依赖使用 `git+https://github.com/meiyaobuyao123-hash/trading-core.git#<完整提交>`，更新时改版本引用并重建锁文件、构建和回归两个App。Git prepare生成JS、声明文件和Swift helper；首次打开App不下载依赖。生产运行不依赖旁边文件夹。
 
-## 开发草稿状态
+原生自动化需要先在两产品构建测试版，具体见技术方案和脚本；使用单独的`m1-validation`数据，不能接真实Key。`node scripts/prepare-ui-tests.mjs`准备合成原生输入，`M1_TEST_OUT=.build/m1-forge node scripts/ui-electron.mjs`和`node node_modules/@wdio/cli/bin/wdio.js run scripts/wdio.conf.mjs`分别测试两端。`node scripts/keychain-roundtrip.mjs`与`node scripts/isolation.mjs`只创建随机临时测试项，检查后删除；不访问用户已有项。发行包另做无测试驱动检查。
 
-共享类型检查和 JS/Swift 编译通过；完整测试、覆盖率、两端接入和 App/DMG 未完成，详见[暂停测试报告](docs/test-report-m1.md)。
+## 文档与验收
 
-依赖安装：`pnpm install --store-dir .build/pnpm-store --cache-dir .build/pnpm-cache --ignore-scripts`；检查与编译：`pnpm run typecheck`、`pnpm run build`。测试用例尚未完成，不能把编译成功当验收通过。
+先读[规则](AGENTS.md)→[业务方案](docs/business-spec.md)→[技术方案](docs/tech-spec.md)→[设计规范](packages/ui/DESIGN.md)。官方来源见[调研](docs/research.md)。准确结果见[M1测试报告](docs/test-report-m1.md)、[人工清单](docs/manual-acceptance-m1.md)和[12张实际窗口截图](docs/screenshots/m1/README.md)。
+
+当前限制：未签名/未公证、仅Apple芯片；OKX普通挂单最多100条并显式提示；估算不是可提现金额；重启回Agent，外观和连接保留；交易权限/私钥/风控执行只在M2方案中。用户拒绝钥匙串授权时安全失败；不承诺防御本机管理员或全部同用户恶意软件。
+
+四仓均私有：[整体方案](https://github.com/meiyaobuyao123-hash/trading-agent)、[DeepSeek](https://github.com/meiyaobuyao123-hash/trading-agent-deepseek)、[Claude](https://github.com/meiyaobuyao123-hash/trading-agent-claude)、[共享层](https://github.com/meiyaobuyao123-hash/trading-core)。
+
+Claude独立测试App通过产品仓库的 `npm run test:package` 输出到 `.build/m1-forge/`；不覆盖发行包。DeepSeek测试构建需 `node scripts/frontend.mjs --m1-test`，Tauri附加 `--debug --features m1-test --config src-tauri/tauri.test.conf.json`，发行构建不加这些选项。Mac图形测试串行执行，避免窗口焦点相互影响。

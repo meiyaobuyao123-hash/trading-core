@@ -1,0 +1,272 @@
+{
+  "claude-ui": {
+    "product": "claude",
+    "result": "passed",
+    "screenshots": 6,
+    "checks": [
+      "navigation",
+      "shortcuts",
+      "themes",
+      "empty",
+      "wizard",
+      "native-secure-input",
+      "binance-test-warning",
+      "valuation",
+      "binance-usdm",
+      "okx",
+      "hl-watch-only",
+      "auth-error",
+      "withdraw-reject",
+      "environment-isolation",
+      "disconnect",
+      "14-error-messages",
+      "stale-assets",
+      "empty-balances",
+      "offline-recovery",
+      "disconnect-cancel-failure-retry",
+      "resize"
+    ],
+    "regression": {
+      "syntheticStreaming": true,
+      "tools": true,
+      "approvalAllowAndDeny": true,
+      "conversationPreserved": true,
+      "stop": true,
+      "noKeyBlocked": true,
+      "modelSettings": true
+    },
+    "restartSettings": true,
+    "noHostNode": true
+  },
+  "deepseek-ui": {
+    "product": "deepseek",
+    "result": "passed",
+    "screenshots": 6,
+    "checks": [
+      "navigation",
+      "shortcuts",
+      "themes",
+      "empty",
+      "wizard",
+      "native-secure-input",
+      "binance-test-warning",
+      "valuation",
+      "binance-usdm",
+      "okx",
+      "hl-watch-only",
+      "auth-error",
+      "withdraw-reject",
+      "environment-isolation",
+      "disconnect",
+      "14-error-messages",
+      "stale-assets",
+      "empty-balances",
+      "offline-recovery",
+      "disconnect-cancel-failure-retry",
+      "resize"
+    ],
+    "harnessEmbedded": true
+  },
+  "claude-release": {
+    "productionNoKey": true,
+    "singleInstance": true,
+    "noResidual": true,
+    "settingsPersist": true,
+    "packagedRuntime": true,
+    "restrictedPath": true,
+    "outerSandboxWriteScope": "blocked-by-chromium-nested-sandbox",
+    "runtimeDataPaths": true,
+    "claudeMetadataUnchanged": true
+  },
+  "deepseek-release": {
+    "productionHarnessUI": true,
+    "nativeShortcuts": true,
+    "settingsPage": true,
+    "noResidual": true,
+    "portReleased": true,
+    "claudeMetadataUnchanged": true,
+    "workspaceInAppData": true,
+    "restartPortReleased": true,
+    "settingsPersist": true,
+    "restrictedPath": true
+  },
+  "keychain-roundtrip": [
+    {
+      "product": "claude",
+      "roundtrip": true
+    },
+    {
+      "product": "deepseek",
+      "roundtrip": true
+    }
+  ],
+  "security": {
+    "historyBlobs": 278,
+    "knownPrivateHarnessRuntimeAuthRecords": 24,
+    "findings": [],
+    "passed": true,
+    "at": "2026-11-21T05:41:00.780Z"
+  },
+  "build-sizes": {
+    "deepseek": {
+      "appBytes": 962997957,
+      "dmgBytes": 622880506,
+      "appMiB": 918.39,
+      "dmgMiB": 594.03
+    },
+    "claude": {
+      "appBytes": 716779208,
+      "dmgBytes": 339469335,
+      "appMiB": 683.57,
+      "dmgMiB": 323.74
+    }
+  },
+  "contracts": {
+    "at": "2026-11-21T05:26:59.917Z",
+    "results": [
+      {
+        "name": "spot time",
+        "result": "passed",
+        "durationMs": 1777
+      },
+      {
+        "name": "spot markets",
+        "result": "passed",
+        "durationMs": 2502
+      },
+      {
+        "name": "spot prices",
+        "result": "passed",
+        "durationMs": 640
+      },
+      {
+        "name": "usdm time",
+        "result": "passed",
+        "durationMs": 1941
+      },
+      {
+        "name": "usdm markets",
+        "result": "passed",
+        "durationMs": 2337
+      },
+      {
+        "name": "usdm prices",
+        "result": "passed",
+        "durationMs": 530
+      },
+      {
+        "name": "okx global time",
+        "result": "passed",
+        "durationMs": 1667
+      },
+      {
+        "name": "okx global SPOT",
+        "result": "passed",
+        "durationMs": 1004
+      },
+      {
+        "name": "okx global SWAP",
+        "result": "passed",
+        "durationMs": 576
+      },
+      {
+        "name": "okx global prices",
+        "result": "passed",
+        "durationMs": 829
+      },
+      {
+        "name": "okx us_au time",
+        "result": "passed",
+        "durationMs": 1938
+      },
+      {
+        "name": "okx us_au SPOT",
+        "result": "passed",
+        "durationMs": 1211
+      },
+      {
+        "name": "okx us_au SWAP",
+        "result": "passed",
+        "durationMs": 692
+      },
+      {
+        "name": "okx us_au prices",
+        "result": "passed",
+        "durationMs": 943
+      },
+      {
+        "name": "okx eea time",
+        "result": "passed",
+        "durationMs": 1653
+      },
+      {
+        "name": "okx eea SPOT",
+        "result": "passed",
+        "durationMs": 983
+      },
+      {
+        "name": "okx eea SWAP",
+        "result": "passed",
+        "durationMs": 569
+      },
+      {
+        "name": "okx eea prices",
+        "result": "passed",
+        "durationMs": 817
+      },
+      {
+        "name": "hl meta",
+        "result": "passed",
+        "durationMs": 2036
+      },
+      {
+        "name": "hl spotMeta",
+        "result": "passed",
+        "durationMs": 2881
+      },
+      {
+        "name": "hl allMids",
+        "result": "passed",
+        "durationMs": 1051
+      }
+    ]
+  },
+  "coreCoverage": {
+    "lines": {
+      "total": 408,
+      "covered": 403,
+      "skipped": 0,
+      "pct": 98.77
+    },
+    "statements": {
+      "total": 710,
+      "covered": 679,
+      "skipped": 0,
+      "pct": 95.63
+    },
+    "functions": {
+      "total": 132,
+      "covered": 129,
+      "skipped": 0,
+      "pct": 97.72
+    },
+    "branches": {
+      "total": 616,
+      "covered": 549,
+      "skipped": 0,
+      "pct": 89.12
+    },
+    "branchesTrue": {
+      "total": 0,
+      "covered": 0,
+      "skipped": 0,
+      "pct": "Unknown"
+    }
+  },
+  "keychainIsolation": {
+    "claude": "passed",
+    "deepseek": "passed",
+    "syntheticOnly": true,
+    "at": "2026-11-21T05:17:55.578Z"
+  }
+}
