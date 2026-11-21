@@ -23,8 +23,10 @@ export class BrokerClient implements TradingBridge {
     this.child.stderr.resume();
     const fail = () => { for (const p of this.pending.values()) { clearTimeout(p.timer); p.reject(new Error('连接服务已停止，请重启客户端。')); } this.pending.clear(); };
     this.child.on('exit', fail); this.child.on('error', fail);
+    this.child.stdin.on('error', fail);
   }
   request(method: string, args: unknown[]): Promise<any> {
+    if (this.child.exitCode !== null || this.child.stdin.destroyed) return Promise.reject(new Error('连接服务已停止，请重启客户端。'));
     return new Promise((resolve, reject) => {
       const id = randomUUID(); const timer = setTimeout(() => { this.pending.delete(id); reject(new Error('操作超时，请重试。')); }, 150_000);
       this.pending.set(id, { resolve, reject, timer }); this.child.stdin.write(JSON.stringify({ id, method, args }) + '\n');
@@ -51,5 +53,12 @@ export class BrokerClient implements TradingBridge {
       }, 3000);
       this.child.once('exit', () => { clearTimeout(timer); resolve(); });
     });
+    // Broker若先崩溃，原生安全输入面板仍可能属于它的进程组。
+    const group = this.child.pid;
+    const alive = () => { if (!group) return false; try { process.kill(-group, 0); return true; } catch { return false; } };
+    if (alive()) { try { process.kill(-group!, 'SIGTERM'); } catch {} }
+    const deadline = Date.now() + 1500;
+    while (alive() && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 25));
+    if (alive()) { try { process.kill(-group!, 'SIGKILL'); } catch {} }
   }
 }
