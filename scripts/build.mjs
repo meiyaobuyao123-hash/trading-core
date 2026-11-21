@@ -1,0 +1,20 @@
+import { build } from 'esbuild';
+import { mkdir, copyFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+await mkdir(path.join(root, 'dist'), { recursive: true });
+const common = { bundle: true, format: 'esm', target: 'node24', absWorkingDir: root };
+await Promise.all([
+  build({ ...common, entryPoints: ['packages/core/src/index.ts'], outfile: 'dist/core.js', platform: 'node', packages: 'external' }),
+  build({ ...common, entryPoints: ['integrations/broker.ts'], outfile: 'dist/broker.mjs', platform: 'node', packages: 'external' }),
+  build({ ...common, entryPoints: ['integrations/client.ts'], outfile: 'dist/client.js', platform: 'node' }),
+  build({ ...common, entryPoints: ['packages/ui/src/index.tsx'], outfile: 'dist/ui.js', platform: 'browser', external: ['react', 'react-dom', 'react/jsx-runtime'] })
+]);
+if (process.platform === 'darwin') {
+  await mkdir(path.join(root, '.build/clang'), { recursive: true });
+  execFileSync('/usr/bin/xcrun', ['swiftc', '-O', '-module-cache-path', path.join(root, '.build/clang'),
+    path.join(root, 'native/exchange-helper.swift'), '-o', path.join(root, 'dist/exchange-helper')], { stdio: 'inherit' });
+}
+await copyFile(path.join(root, 'packages/ui/src/style.css'), path.join(root, 'dist/style.css'));

@@ -14,3 +14,6 @@ target/
 runtime/
 workspace/
 test-artifacts/
+.build/
+.playwright/
+*.tsbuildinfo
