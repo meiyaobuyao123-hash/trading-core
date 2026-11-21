@@ -30,8 +30,9 @@ export class TradingService implements TradingBridge {
       const identity = createHash('sha256').update([input.venue, input.environment, input.kind, input.region ?? '', input.address ?? secret?.apiKey].join(':')).digest('hex');
       if (this.state.connections.some(c => this.identities.get(c.id) === identity
         || input.venue === 'hyperliquid' && c.venue === input.venue && c.environment === input.environment && c.address === input.address)) throw new CoreError('DUPLICATE_ACCOUNT');
-      adapter = this.factory(input, id, secret); const permission = await adapter.permissions(controller.signal);
-      const snapshot = await adapter.snapshot(controller.signal);
+      adapter = this.factory(input, id, secret); const networkSignal = AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]);
+      const permission = await adapter.permissions(networkSignal);
+      const snapshot = await adapter.snapshot(networkSignal);
       if (this.state.connections.some(c => {
         if (c.venue !== input.venue || c.environment !== input.environment || c.kind !== input.kind) return false;
         const old = this.state.snapshots.find(s => s.connectionId === c.id);
@@ -71,12 +72,23 @@ export class TradingService implements TradingBridge {
     const c = this.state.connections.find(c => c.id === id); if (!c) throw new CoreError('INVALID_INPUT');
     if (this.locked.has(id)) throw new CoreError('CANCELED'); this.locked.add(id);
     this.inflight.get(id)?.abort(); c.state = 'invalid';
+    const before = structuredClone(this.state);
+    let removed = false;
     try {
       if (c.venue !== 'hyperliquid') await this.credentials.remove(c);
+      removed = true;
       this.state.connections = this.state.connections.filter(c => c.id !== id);
       this.state.snapshots = this.state.snapshots.filter(s => s.connectionId !== id);
       this.identities.delete(id); this.persist(); this.repository.audit('disconnected', id); return this.view();
-    } catch { c.error = safeError(new CoreError('KEYCHAIN_UNAVAILABLE')); this.persist(); throw new CoreError('KEYCHAIN_UNAVAILABLE'); }
+    } catch {
+      // 删除凭据后若元信息落盘失败，保留阻断记录，允许用户再次断开。
+      this.state = before;
+      const saved = this.state.connections.find(x => x.id === id)!;
+      const error = new CoreError(removed ? 'LOCAL_STORAGE' : 'KEYCHAIN_UNAVAILABLE');
+      saved.error = safeError(error);
+      try { this.persist(); } catch {}
+      throw error;
+    }
     finally { this.locked.delete(id); }
   }
   async refresh(id?: string): Promise<View> {

@@ -53,6 +53,13 @@ describe('连接事务、取消与权限变化',()=>{
   await h.service.appearance('dark');expect((await h.service.view()).settings.appearance).toBe('dark');await expect(h.service.appearance('evil' as any)).rejects.toThrow();
   await expect(h.service.refresh('missing')).rejects.toThrow();await h.service.stop();await expect(h.service.refresh()).rejects.toThrow();await expect(h.service.validate(spot)).rejects.toThrow();
  });
+ it('断开时磁盘失败保留阻断记录，重试可完成',async()=>{
+  const h=harness();const d=await h.service.validate(spot);await h.service.save(d!.id);
+  h.repository.save.mockImplementationOnce(()=>{throw new CoreError('LOCAL_STORAGE');});
+  await expect(h.service.disconnect(d!.id)).rejects.toMatchObject({code:'LOCAL_STORAGE'});
+  expect((await h.service.view()).connections[0].state).toBe('invalid');
+  await h.service.disconnect(d!.id);expect((await h.service.view()).connections).toHaveLength(0);await h.service.stop();
+ });
  it('协议拒绝任意方法/多参数/伪ID，不输出原始异常内容',async()=>{
   const h=harness();expect((await respond(h.service,{id:'bad',method:'view',args:[]})).error).toBeDefined();
   for(const method of ['view','appearance','validate','save','cancel','disconnect','refresh','getSecret','rawRequest']){

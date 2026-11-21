@@ -66,6 +66,20 @@ export class Network {
   constructor(private input: ConnectionInput, private fetcher: typeof fetch = fetch,
     private limiter: Limiter = sharedLimiter) {}
   async request(url: string, method: string, headers: Record<string, string> = {}, body?: string, signal?: AbortSignal): Promise<any> {
+    for (let attempt = 0; ; attempt++) {
+      try { return await this.once(url, method, headers, body, signal); }
+      catch (error) {
+        if (attempt >= 2 || !(error instanceof CoreError) || !['NETWORK','TIMEOUT','VENUE_UNAVAILABLE'].includes(error.code)) throw error;
+        await new Promise<void>((resolve, reject) => {
+          if (signal?.aborted) return reject(new CoreError('CANCELED'));
+          const aborted = () => { clearTimeout(timer); reject(new CoreError('CANCELED')); };
+          const timer = setTimeout(() => { signal?.removeEventListener('abort', aborted); resolve(); }, 250 * 2 ** attempt + Math.random() * 200);
+          signal?.addEventListener('abort', aborted, {once:true});
+        });
+      }
+    }
+  }
+  private async once(url: string, method: string, headers: Record<string, string>, body?: string, signal?: AbortSignal): Promise<any> {
     const cost = assertReadRequest(this.input, url, method, body); const u = new URL(url);
     this.limiter.take(u.origin, cost, this.input.venue === 'okx' ? 60 : this.minuteBudget, 60_000);
     if (this.input.venue === 'okx') this.limiter.take(u.origin + u.pathname, 1,

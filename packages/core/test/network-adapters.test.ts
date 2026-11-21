@@ -23,6 +23,12 @@ describe('只读网络出口',()=>{
   for(const body of ['bad',JSON.stringify({type:'userRole',user:hl.address}),JSON.stringify({type:'clearinghouseState',user:'other'}),JSON.stringify({type:'meta',dex:'xyz'}),JSON.stringify({type:'meta',privateKey:'synthetic'})])expect(()=>assertReadRequest(hl,url,'POST',body)).toThrow();
   expect(()=>assertReadRequest(hl,ORIGINS.hyperliquid.live+'/info','POST','{}')).toThrow();
  });
+ it('只读故障有限重试；认证和限流不重试',async()=>{
+  const url=ORIGINS.binance.spot.test+'/api/v3/time';
+  const recovered=vi.fn().mockRejectedValueOnce(new TypeError('offline')).mockResolvedValue(json({serverTime:1}));
+  expect(await new Network(spot,recovered as any,new Limiter()).request(url,'GET')).toEqual({serverTime:1});expect(recovered).toHaveBeenCalledTimes(2);
+  const denied=vi.fn(async()=>json({},401));await expect(new Network(spot,denied as any,new Limiter()).request(url,'GET')).rejects.toMatchObject({code:'AUTH_INVALID'});expect(denied).toHaveBeenCalledTimes(1);
+ });
  it('限流、动态配额、Retry-After与精度，不向上抛原始正文',async()=>{
   const l=new Limiter();l.take('x',2,2,100,0);expect(()=>l.take('x',1,2,100,1)).toThrow();l.take('x',1,2,100,100);
   expect(parseJson('{"id":12345678901234567890}').id).toBe('12345678901234567890');expect(()=>parseJson('bad')).toThrow();

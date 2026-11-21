@@ -16,11 +16,11 @@ export async function runFlows(adapter,product,folder){
   await click('资产');await wait(()=>has('还没有可查看的资产'),'asset empty');await adapter.screenshot(folder+'/'+product+'-assets-empty-'+theme+'.png');
  }
  await click('交易所');await click('＋ 连接交易所');await input('连接名称','自动化币安现货');await click('下一步');await click('下一步');await click('打开安全输入面板');
- await wait(()=>has('连接可用，请核对后保存'),'native input and validation');await click('保存到钥匙串');await wait(()=>has('自动化币安现货'),'saved');assert(await has('测试网无法校验权限（测试网无真实资金）'));
+ await wait(()=>has('连接可用，请核对后保存'),'native input and validation');await click('保存到钥匙串');await wait(()=>evaluate(()=>!document.querySelector('.tc-overlay')),'save completed');await wait(()=>has('自动化币安现货'),'saved');assert(await has('测试网无法校验权限（测试网无真实资金）'));
  await click('资产');await wait(()=>has('USDT 估算总值'),'valuation');assert(await evaluate(()=>document.querySelector('[data-testid="estimate"]')?.textContent.includes('66100.00')));
  await click('持仓');await click('普通挂单');await wait(()=>has('BTCUSDT'),'orders');
- await click('交易所');await click('＋ 连接交易所');await select('交易所','okx');await input('连接名称','自动化OKX');await click('下一步');await click('下一步');await click('打开安全输入面板');await wait(()=>has('连接可用，请核对后保存'),'okx validation');await click('保存到钥匙串');await wait(()=>has('自动化OKX'),'second exchange');
- await click('＋ 连接交易所');await select('交易所','hyperliquid');await input('连接名称','自动化观察');await click('下一步');await input('主钱包地址','0x0000000000000000000000000000000000000000');assert(await has('观察模式（只读）'));await click('下一步');await click('读取公开账户');await wait(()=>has('连接可用，请核对后保存'),'hl validation');await click('保存观察地址');await wait(()=>has('自动化观察'),'hl saved');
+ await click('交易所');await click('＋ 连接交易所');await select('交易所','okx');await input('连接名称','自动化OKX');await click('下一步');await click('下一步');await click('打开安全输入面板');await wait(()=>has('连接可用，请核对后保存'),'okx validation');await click('保存到钥匙串');await wait(()=>evaluate(()=>!document.querySelector('.tc-overlay')),'save completed');await wait(()=>has('自动化OKX'),'second exchange');
+ await click('＋ 连接交易所');await select('交易所','hyperliquid');await input('连接名称','自动化观察');await click('下一步');await input('主钱包地址','0x0000000000000000000000000000000000000000');assert(await has('观察模式（只读）'));await click('下一步');await click('读取公开账户');await wait(()=>has('连接可用，请核对后保存'),'hl validation');await click('保存观察地址');await wait(()=>evaluate(()=>!document.querySelector('.tc-overlay')),'save completed');await wait(()=>has('自动化观察'),'hl saved');
  await click('＋ 连接交易所');await input('连接名称','凭据错误');await click('下一步');await click('下一步');await click('打开安全输入面板');await wait(()=>has('交易所未接受这组凭据'),'auth error');await click('取消连接');
  await click('＋ 连接交易所');await select('连接环境','live');await input('连接名称','提现权限');await click('下一步');await click('下一步');await click('打开安全输入面板');await wait(()=>has('不保存带提现权限'),'withdraw rejected');assert(!await has('连接可用，请核对后保存'));await click('取消连接');
  // 当前环境只作筛选，不修改已有连接。
