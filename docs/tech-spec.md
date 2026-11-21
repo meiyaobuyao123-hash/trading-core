@@ -1,6 +1,6 @@
 # 技术方案：Mac 客户端只读共享层
 
-日期：2026-11-20。状态：**文档草案，检查点 1 待确认**。没有安装 CCXT、创建包清单或修改产品代码。业务行为以 [业务方案](business-spec.md) 为准，事实来源见 [research.md](research.md)。D1～D4 未决定前不开发。
+日期：2026-11-20。状态：**检查点1已确认；此修订在代码开发前提交**。业务行为以 [业务方案](business-spec.md) 为准，事实来源见 [research.md](research.md)。按2026-11-20确认的四项决定和估值要求实施。
 
 ## 1. 架构与信任边界
 
@@ -75,7 +75,7 @@ interface Connection {
   environment: Environment;
   region?: 'global' | 'us_au' | 'eea';
   accountAlias: string;
-  mode: 'credential' | 'public_address'; // 后者仅 D1 获准后启用
+  mode: 'credential' | 'public_address'; // Hyperliquid仅后者
   state: ConnectionState;
   reason?: ErrorCode;
   generation: number; // 断开/替换/取消递增，旧响应无法落盘
@@ -83,7 +83,7 @@ interface Connection {
 interface PermissionCheck {
   subject: 'credential' | 'public_address';
   decision: 'allow' | 'reject' | 'unknown';
-  source: 'binance_restrictions' | 'okx_config' | 'hl_info' | 'public_only';
+  source: 'binance_restrictions' | 'binance_test_unverified' | 'okx_config' | 'public_only';
   read: boolean | 'unknown' | 'not_applicable';
   trade: boolean | 'unknown' | 'not_applicable';
   transfer: boolean | 'unknown' | 'not_applicable';
@@ -110,15 +110,14 @@ interface ReadOnlyExchangeAdapter {
 }
 ```
 
-`ReadOnlyExchangeAdapter` 是 allowlist 契约，不继承完整 CCXT 类型，不暴露 `request()`、`sign()`、私有原始方法或任意 URL。权限解析须把缺字段映射 unknown；无证据不得 allow。公开地址模式注明“无凭据”，subject为public_address，凭据能力为not_applicable，不伪造一个已认证的Key权限对象；credential模式绝不允许not_applicable通过保存门槛。
+`ReadOnlyExchangeAdapter` 是 allowlist 契约，不继承完整 CCXT 类型，不暴露 `request()`、`sign()`、私有原始方法或任意 URL。权限解析须把缺字段映射 unknown；无证据不得 allow。公开地址模式注明“无凭据”，subject为public_address，凭据能力为not_applicable，不伪造一个已认证的Key权限对象；credential模式绝不允许not_applicable通过保存门槛；唯一例外为已批准的币安test环境：source=binance_test_unverified，withdraw等为unknown，UI显示固定警告，不伪造权限证据。
 
 凭据接口只在 Broker 内部导出，UI/宿主 IPC 返回类型不可引用 SecretMaterial：
 
 ```ts
 type SecretMaterial =
   | { kind: 'binance'; apiKey: Uint8Array; secret: Uint8Array }
-  | { kind: 'okx'; apiKey: Uint8Array; secret: Uint8Array; passphrase: Uint8Array }
-  | { kind: 'hl_agent'; privateKey: Uint8Array }; // 仅 D1 原路径获准才实现
+  | { kind: 'okx'; apiKey: Uint8Array; secret: Uint8Array; passphrase: Uint8Array };
 
 interface CredentialStore {
   exists(ref: CredentialRef): Promise<boolean>; // 不读取 value 的属性查询
@@ -233,45 +232,61 @@ CCXT 提供模型/错误映射和签名的复用，但权限查询使用交易�
 | 现货普通挂单 | GET `/api/v3/openOrders`：orderId 字符串、symbol、side/type、price、origQty、executedQty；remaining 精确相减；整页标明覆盖范围 |
 | USDⓈ-M 账户/持仓 | GET `/fapi/v3/account`、`/fapi/v3/positionRisk`：assets 的 walletBalance/availableBalance、账户 margin/equity；positionAmt 的符号结合 positionSide，entryPrice/markPrice/unRealizedProfit/leverage 等按实际 schema 校验，不从缺字段猜值 |
 | USDⓈ-M 普通挂单 | GET `/fapi/v1/openOrders`；同上并处理合约精度；不启用账号模式、不调整杠杆 |
-| 元数据/时间/价格 | GET `/api/v3/time`、`/api/v3/exchangeInfo`、`/api/v3/ticker/price`；对应 `/fapi/v1/time`、`exchangeInfo`、`ticker/price` |
+| 元数据/时间/价格 | GET `/api/v3/time`、`/api/v3/exchangeInfo`、`/api/v3/ticker/price`；对应 `/fapi/v1/time`、`/fapi/v1/exchangeInfo`、`/fapi/v2/ticker/price` |
 
 Origin：实盘 Spot/SAPI `https://api.binance.com`，USDⓈ-M `https://fapi.binance.com`；现货测试网 `https://testnet.binance.vision`；当前合约模拟 `https://demo-fapi.binance.com`。CCXT 固定版本的 sandbox 与 demo 是两套映射：Spot Testnet 第一时间 `setSandboxMode(true)`；合约 demo 用 `enableDemoTrading(true)`，不能与 sandbox 混用或拿旧 `testnet.binancefuture.com` 当自动备用。正式实现先检查方法存在并做无 Key 契约测试，版本不符停止。
 
-测试请求只能去测试 origin；SAPI 不得沿用 CCXT 默认实盘地址。D2 默认拒绝保存无法证明权限的测试连接，缺少期货读取权限展示部分支持，绝不建议放宽为交易 Key。
+测试请求只能去测试 origin；SAPI 不得沿用 CCXT 默认实盘地址。币安test环境在对应账户签名读取成功后允许保存，permission source=binance_test_unverified，始终标注“测试网无法校验权限（测试网无真实资金）”。live必须由SAPI明确确认enableWithdrawals=false，unknown拒绝。连接environment、region、账户类型不可更新；新环境必须新的连接ID、新凭据项并重新校验；任何平台不允许旧连接原地切换环境。
 
-限流：权限 IP weight=1，现货 account=20，openOrders 指定 symbol=6/全市场=80（官方 Spot 文档），其余按固定版本端点权重登记并在开发时核实。Spot/Futures 的总预算读取各自 exchangeInfo.rateLimits 与返回权重头，不把某个默认每分钟额度写死到所有产品；未来版本变化也必须匹配。USDⓈ-M 细项权重上线前逐项复核，本阶段官方索引迁移导致未完整取得所有权重，按“未核实阻塞”记录，不伪填数值。
+限流：权限 IP weight=1，现货 account=20，openOrders 指定 symbol=6/全市场=80（官方 Spot 文档），其余按固定版本端点权重登记并在开发时核实。Spot/Futures 的总预算读取各自 exchangeInfo.rateLimits 与返回权重头，不把某个默认每分钟额度写死到所有产品；未来版本变化也必须匹配。USDⓈ-M权重已从当前官方文档核实（2026-11-20）：见下表，不使用猜测值。
+
+#### 币安U本位官方权重（实施前核实）
+
+| GET端点 | IP权重 |
+| --- | --- |
+| /fapi/v3/account | 5 |
+| /fapi/v3/balance（备用，不重复查询） | 5 |
+| /fapi/v3/positionRisk | 5 |
+| /fapi/v1/openOrders | 单symbol=1；省略symbol=40 |
+| /fapi/v1/time | 1 |
+| /fapi/v1/exchangeInfo | 1 |
+| /fapi/v2/ticker/price | 单symbol=1；省略symbol=2 |
+
+官方来源：[账户](https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/account)、[持仓/挂单](https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/trade)、[行情](https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/market-data)。ticker V2的X-MBX-USED-WEIGHT-1M官方声明不准确，不能据它放大预算；用本地权重与其他响应/动态exchangeInfo限制。
 
 ### 4.3 OKX
 
-只允许 GET：`/api/v5/account/config`（权限及 uid/mainUid/acctLv/posMode）、`/api/v5/account/balance`（交易账户）、`/api/v5/asset/balances`（资金账户）、`/api/v5/account/positions`、`/api/v5/trade/orders-pending`、`/api/v5/public/time`、`/api/v5/public/instruments`、`/api/v5/market/tickers`。挂单路径带 trade 但 GET 是读取，审计不可按子串误判。
+只允许 GET：`/api/v5/account/config`（权限及 uid/mainUid/acctLv/posMode）、`/api/v5/account/balance`（交易账户）、`/api/v5/account/positions`、`/api/v5/trade/orders-pending`、`/api/v5/public/time`、`/api/v5/public/instruments`、`/api/v5/market/tickers`。挂单路径带 trade 但 GET 是读取，审计不可按子串误判。
 
-config.perm 拆分集合，仅已知 read_only 允许；withdraw、trade、其他写权限拒绝，未知 token 拒绝。余额 eq/availBal/frozenBal/liab、totalEq 保留净值含义，缺字段不可统一用 cashBal 替代；资金账户 bal/availBal/frozenBal 单独分区。统一交易账户用 totalEq 作权益，不重复相加 details.eq、保证金和持仓盈亏。持仓 pos/posSide＋ctVal/ctValCcy/合约规格转换为基础币数量；张数与数量都保留。挂单 ordId、instId、side、ordType、px、sz、accFillSz、state、cTime 对应统一模型，分页 after/before/limit 受控，complete=false 时显示不完整。
+config.perm 拆分集合，仅已知 read_only 允许；withdraw、trade、其他写权限拒绝，未知 token 拒绝。余额 eq/availBal/frozenBal/liab、totalEq 保留净值含义，缺字段不可统一用 cashBal 替代；本期不查询资金账户。交易账户以details.eq作各币净权益进行USDT估值，totalEq仅独立USD参考字段，不与details.eq、保证金、持仓盈亏重复相加。发现MARGIN/期权/币本位分区不纳入支持范围。持仓 pos/posSide＋ctVal/ctValCcy/合约规格转换为基础币数量；张数与数量都保留。挂单 ordId、instId、side、ordType、px、sz、accFillSz、state、cTime 对应统一模型，分页 after/before/limit 受控，complete=false 时显示不完整。
 
 注册地区固定 origin：全球 `https://openapi.okx.com`；美国/澳洲 `https://us.okx.com`；欧洲 `https://eea.okx.com`。使用对应区域文档验证功能，不仅更换域名。模拟请求必须带 `x-simulated-trading: 1`，实盘显式省略，凭据分开；CCXT sandbox 模式须在任何请求之前设置，并测试最终头和主机，而非只检查布尔值。
 
-按 User ID 的只读端点预算：config 5次/2秒，balance 和 positions 各10次/2秒，资金余额6次/秒，普通挂单60次/2秒。公共instruments为20次/2秒（IP＋instType）、tickers为20次/2秒（IP）、time为10次/2秒（IP）；不与UID桶混用，实现前按所选地区文档复核。`50011` 即限流，即使 HTTP 200 也处理；API body.code 不是0也不当成功。
+按 User ID 的只读端点预算：config 5次/2秒，balance 和 positions 各10次/2秒，（资金余额6次/秒为调研项，本期不用），普通挂单60次/2秒。公共instruments为20次/2秒（IP＋instType）、tickers为20次/2秒（IP）、time为10次/2秒（IP）；不与UID桶混用，实现前按所选地区文档复核。`50011` 即限流，即使 HTTP 200 也处理；API body.code 不是0也不当成功。
 
 ### 4.4 Hyperliquid
 
-Origin 实盘 `https://api.hyperliquid.xyz`，测试 `https://api.hyperliquid-testnet.xyz`，仅 POST `/info`。允许 type：`meta`、`spotMeta`、`allMids`、`clearinghouseState`、`spotClearinghouseState`、`frontendOpenOrders`、`userRole`、`extraAgents`。未列 type 默认拒绝，加载元数据若需要组合 type 先更新清单与测试。
+Origin 实盘 `https://api.hyperliquid.xyz`，测试 `https://api.hyperliquid-testnet.xyz`，仅 POST `/info`。允许 type：`meta`、`spotMeta`、`allMids`、`clearinghouseState`、`frontendOpenOrders`。未列 type 默认拒绝，加载元数据若需要组合 type 先更新清单与测试。
 
-CCXT 已支持主 walletAddress＋API wallet privateKey，无需因签名换另一套 SDK。本期若 D1 采用公开观察，不构造任何 signer，也不把私钥传 CCXT。若采用 API 私钥路径：在 Broker 内派生公钥地址，userRole=agent 且 data.user=主账户，再 extraAgents 匹配 address 和 validUntil；过期、缺字段、未列出的钱包均拒绝。extraAgents 出现在官方 Python SDK，普通 info 页未完整描述所有钱包有效期形态；不能用未文档化的 webData2 当静默后备，缺有效期要如实阻塞。
+CCXT已支持主walletAddress＋API wallet privateKey，但M1完全不收私钥、不创建signer、不查钱包授权/到期。仅主地址的clearinghouseState、frontendOpenOrders与公开行情；允许info type缩减为meta、spotMeta（仅换算市场元数据）、allMids、clearinghouseState、frontendOpenOrders。主地址格式校验不代表所有权验证，固定标注“观察模式（只读）”。M2才加入userRole/extraAgents与私钥签名。
 
-资产映射：spot balances 的 total/hold→总量/占用，free=total-hold；token index 用 spotMeta 关联身份，不按显示名称猜同币。perps marginSummary.accountValue 是账户权益，assetPositions.position 的 szi/entryPx/marginUsed/unrealizedPnl 等映射持仓。普通挂单 oid、coin、side（B/A）、sz、origSz、limitPx、timestamp，spot @index 与 perp 名字分流。不得查询 agent 地址当主账户余额；空账户不等于无效地址。
+永续marginSummary.accountValue按USDC记净权益，assetPositions.position的szi/entryPx/marginUsed/unrealizedPnl等映射持仓；不再加一遍持仓名义价值或PnL。过滤spot的@订单与非原始perp dex，不查spotClearinghouseState。价格可读取同所spotMeta/allMids以换算USDC→USDT；缺可信交易路径时USDC明确列为未估值，不假定1:1。
 
-限流为每 IP 聚合1200权重/分钟；本期 allMids、clearinghouseState、spotClearinghouseState 各2，userRole=60，其他未特别列出的 info=20。因此 userRole 只在连接/复核时查，不每30秒重复轮询。权限查询和资产查询共享预算但不同优先级。M1 不使用 WebSocket，也不使用 action/地址交易额度。
+限流每IP1200权重/分钟；allMids、clearinghouseState各2；其他本期info通常20。M2 userRole为60，extraAgents为20，现阶段无此调用。M1无WebSocket/签名/action额度。
 
 ### 4.5 通用调度与部分成功
 
 每个 origin/IP、UID 和端点多维令牌桶，CCXT enableRateLimit=true 为第二道限制；应用保守使用官方预算的最多50%，同一 App 多连接共享桶。两个独立 App 无法精确知道对方预算，收到权重头/429仍需退避；首版不增加跨 App 锁或共享数据目录。
 
-默认连接并发2、连接内私有请求并发1；10秒请求超时、整个向导30秒上限。网络/5xx 最多三次指数退避加抖动，429 尊重 Retry-After，418/封禁停止并提示；认证错误不循环重试。离线暂停、恢复先校验，手动刷新与定时刷新合并。权限证据5分钟 TTL；过期未能复核就停资产请求。新连接通过权限才读数据，通过初始读取才供用户保存；支持范围内部分读取失败可带警告保存为部分异常，不绕过权限门槛。
+默认连接并发2、连接内私有请求并发1；10秒请求超时、整个向导30秒上限。网络/5xx 最多三次指数退避加抖动，429 尊重 Retry-After，418/封禁停止并提示；认证错误不循环重试。离线暂停、恢复先校验，手动刷新与定时刷新合并。实盘权限证据5分钟 TTL；过期未能复核就停资产请求（币安test例外标签不代表已验证证据）。新连接通过对应环境规则才读数据，通过初始读取才供用户保存；支持范围内部分读取失败可带警告保存为部分异常，不绕过权限门槛。
 
 ## 5. 两个客户端接入与 macOS 钥匙串
 
 ### DeepSeek / Tauri
 
-本地 React shell 承载导航/交易所/资产/设置；原版 Harness 放同一 NSWindow 的独立原生子 Webview，显示于 Agent 内容区。Tauri 2.12.7 的 `Window::add_child` 需 `unstable`，因此 D3 要明确同意并锁定版本；原生 resize、缩放、收起侧栏、焦点和快捷键专门验收。
+本地 React shell 承载导航/交易所/资产/设置；原版 Harness 放同一 NSWindow 的独立原生子 Webview，显示于 Agent 内容区。Tauri 2.12.7 的 `Window::add_child` 需 `unstable`，已获用户同意并锁定版本；原生 resize、缩放、收起侧栏、焦点和快捷键专门验收。
+
+**备用方案**：若锁定多Webview API失效，保留本地shell，改用稳定WebviewWindowBuilder打开独立Harness窗口，仍不给Keychain/交易所IPC。切换成本为宿主窗口创建、焦点/生命周期、快捷键和双窗口回归调整；core、凭据、Harness服务无需重写。估计1～2个开发工作日，实际以构建与Mac回归为准；不静默切换，先更新决定并在汇报说明。
 
 不选 iframe 作为默认：固定版本主页面源码检索未见显式 frame-ancestors 不能证明所有路由可被嵌入；DeepSeek 账户平台登录返回页存在 frame-ancestors none，且跨源 Cookie/登录流程需要运行测试。不得移除上游 CSP/X-Frame-Options 或做代理改头。子 Webview 是顶层浏览上下文，不受 iframe 限制，也不继承本地 shell 权限。
 
@@ -326,7 +341,7 @@ Electron safeStorage 用钥匙串保护加密密钥、返回密文供落盘，�
 
 ## 9. 测试方案与发布门槛
 
-**当前全部为计划，尚未执行功能测试；本阶段不生成“通过”的M1报告。** 开发批准后新增 `docs/test-report-m1.md`，记录日期、提交/依赖/系统版本、命令、每例结果、证据、缺陷修复复测和覆盖率。不记录秘密。任何失败先修复；跳过注明原因，不计通过。D1/D2导致的真实能力缺口必须在用户批准的验收范围中明确，不能以改测试掩盖。
+**当前全部为计划，尚未执行功能测试；本阶段不生成“通过”的M1报告。** 开发批准后新增 `docs/test-report-m1.md`，记录日期、提交/依赖/系统版本、命令、每例结果、证据、缺陷修复复测和覆盖率。不记录秘密。任何失败先修复；跳过注明原因，不计通过。币安test权限未知允许保存必须作为显式例外测试；live未知拒绝测试仍不可删除。
 
 ### 9.1 核心单元测试（Vitest＋网络mock）
 
@@ -334,14 +349,16 @@ Electron safeStorage 用钥匙串保护加密密钥、返回密文供落盘，�
 | --- | --- |
 | U01 | 安全权限成功、初始余额成功、保存/重启元数据；断开删除、Keychain失败与原子替换 |
 | U02 | 错误凭据、缺读取、提现为true、读＋提现、读＋交易/转账、未知权限、字段缺失；拒绝时无持久化 |
-| U03 | 币安测试网无SAPI/环境混用/期货权限不足；OKX read_only集合/HTTP200但业务错误/地区域名/模拟头；HL agent主地址匹配、未授权、过期、未知有效期、主钱包拒绝 |
+| U03 | 币安测试网无SAPI仍可保存且有警告/live未知拒绝/环境不可变/期货权限不足；OKX read_only集合/HTTP200但业务错误/地区域名/模拟头；HL仅主地址、无私钥入口和signer，私钥/授权相关测试归M2 |
 | U04 | 429/418/50011、Retry-After、5xx、超时、断网恢复、取消竞态、旧generation响应、权限TTL过期、时钟偏差 |
 | U05 | 三所余额/负债/持仓/合约张数/方向/挂单部分成交/分页解析，缺价格/精度/大金额/负数/零/未知币；净值不重复计入 |
 | U06 | 多账户去重、环境隔离、报价桶、旧数据时效、部分快照；HL spot index/perp分流；未知字段/超大响应安全失败 |
 | U07 | 不允许的HTTP路径/方法/type、重定向、任意host、CCXT隐式加载、下游秘密返回、无genericIPC/签名出口 |
 | U08 | 脱敏、stderr跨chunk、异常嵌套、URL编码、日志白名单、Agent上下文金丝雀检测；模型Key与交易所Key隔离 |
 
-HL 若获准地址观察：另测不收私钥、不创建signer、public身份不伪称所有权；API钱包未授权/过期仍用公开地址授权检查夹具覆盖。若用户选择私钥路径，须额外测派生与受限角色保存条件；不能删除相关安全测试。
+HL必须测试仅地址、不收私钥、不创建signer、不伪称所有权，不发授权查询；API钱包未授权/过期用例明确移至M2，不标成M1通过。
+
+USDT估算单测必须覆盖同所直接/反向/最多两跳、精确小数、缺价/过期/零负价格排除、未估值币种清单、净权益不重复加持仓PnL、同币跨所不借价与跨环境隔离。
 
 覆盖率：packages/core 行覆盖率≥80%，收集全部生产src（含adapter、broker、permissions、network、models、errors、audit），不通过排除低覆盖模块达标；类型声明、构建产物、纯夹具单独排除并列明。权限门、网络白名单和状态机关键分支单列覆盖，80%总线覆盖不替代关键安全分支测试。
 
@@ -350,7 +367,7 @@ HL 若获准地址观察：另测不收私钥、不创建signer、public身份�
 | 编号 | 目标与检查 |
 | --- | --- |
 | C01 | Spot Testnet GET /api/v3/time、exchangeInfo、ticker/price；响应serverTime/rateLimits/symbols和价格字符串 |
-| C02 | USDⓈ-M demo GET /fapi/v1/time、exchangeInfo、ticker/price；确认当前白名单域名和字段；不尝试任何账户/写请求 |
+| C02 | USDⓈ-M demo GET /fapi/v1/time、exchangeInfo、/fapi/v2/ticker/price；确认当前白名单域名和字段；不尝试任何账户/写请求 |
 | C03 | OKX各支持地区的模拟公开time/instruments(SPOT、SWAP)/tickers；确认模拟头、code/data结构、ctVal与计价币；地区不提供则如实阻塞该地区 |
 | C04 | HL测试 /info meta、spotMeta、allMids；确认主机、type和资产index；可用公开无所有权地址只测空响应结构，不能宣称真实账户权限通过 |
 
@@ -387,7 +404,7 @@ R02：Claude新建会话、流式事件、工具开始/结束、权限允许/拒
 
 B01：两端完整构建.app/.dmg、磁盘映像校验、arm64与捆绑Node/CLI可执行、无宿主Node/claude PATH、全新安装及升级/重启；新共享包不在首次启动下载。DeepSeek既有部署仅在用户既定范围允许下做start/status/stop，发现外部依赖问题停止，不尝试修复。
 
-自动化全通过、core行覆盖率≥80%、无高危遗留、发行构建验证通过后，才可记“自动化验收通过”。用户未做的真实Key/模型验收单列待人工，不能宣称端到端全通过；D2的连接成功缺口同样不能藏在“预期拒绝测试通过”里。
+自动化全通过、core行覆盖率≥80%、无高危遗留、发行构建验证通过后，才可记“自动化验收通过”。用户未做的真实Key/模型验收单列待人工，不能宣称端到端全通过。
 
 ### 9.5 给用户的人工验收清单（未来交付时执行）
 
@@ -396,8 +413,8 @@ B01：两端完整构建.app/.dmg、磁盘映像校验、arm64与捆绑Node/CLI�
 | M01 | 全新安装两个App，打开并切导航/快捷键，检查深浅色 | 空状态正确；顶部测试网；Agent原界面可见 |
 | M02 | OKX模拟盘官网建只读Key，自己在原生向导粘贴三字段 | 权限摘要只读；确认后保存；余额/普通挂单显示；无交易按钮 |
 | M03 | 使用专用无资金测试凭据验证错误/不适当权限 | 明确错误；提现权限一律不能保存；不为了测试去开启实盘提现 |
-| M04 | 币安现货测试网、合约demo各建专用Key | 按D2已批准规则验收；默认方案显示无法证明权限而不保存。若尚未解决，此项真实连接成功为阻塞 |
-| M05 | HL测试网输入主地址（或D1批准的API钱包路径） | 主账户数据正确；公开观察标识/授权期限准确；未授权或过期按规则处理 |
+| M04 | 币安现货测试网、合约demo各建专用Key | 按D2已批准规则验收；测试读取成功可保存，固定警告可见；实盘权限不明仍拒绝，不发真实Key测试 |
+| M05 | HL测试网输入主地址 | 主账户数据正确；“观察模式（只读）”准确；没有私钥/授权界面 |
 | M06 | 连接第二账户、重复连接同账户、切测试/实盘视图 | 分区/去重/报价口径正确；测试实盘不混合；不要求切真实交易 |
 | M07 | 断网后恢复、后台等待后回前台、手动刷新 | 旧数据标时效；恢复先复核；不会密集重试 |
 | M08 | 在测试官网删Key/改权限或撤销API钱包 | 周期内发现并停用；Keychain相应处理；不绕过继续刷新 |
@@ -448,8 +465,12 @@ interface ExecutionGateway { // 只向受信宿主开放，M1不导出/不实现
 
 ## 11. 风险、待定与开发顺序
 
-D1～D4见业务方案第10节。另有上线前硬门槛：币安USDⓈ-M完整当前权重表、OKX所选地区限流与实际可用性、私有响应字段真实契约、原生多Webview兼容、Git monorepo包分发、Agent系统级Keychain访问阻断和未签名升级提示。调研结果不等于这些已验证。
+D1～D4见业务方案第10节。另有上线前硬门槛：OKX所选地区限流与实际可用性、私有响应字段真实契约、原生多Webview兼容、Git monorepo包分发、Agent系统级Keychain访问阻断和未签名升级提示。调研结果不等于这些已验证。
 
 开发获批后顺序：固定接口/夹具与出口防护 → native Keychain/Broker合成测试与Agent隔离 → 三适配器及解析 → UI shell与页面 → 两端集成 → 完整自动化/覆盖率 → 公开契约 → 最终发行构建 → 用户测试网与模型验收。安全门或依赖能力不成立立即停下报告，不先做外观掩盖阻塞。
 
-本次仅提交方案至检查点1。第4～6步代码、构建、测试报告、截图和产品文档完成状态必须等用户确认后才推进。
+检查点1已获确认，先提交本修订再推进第4～6步。真实凭据与模型请求仍由用户人工验收。
+
+## 12. USDT估算算法（已确认）
+
+按连接所在交易所的公开市场构造有向价格图，直接/反向优先，最多两跳；只用90秒内正价，不跨交易所/环境取价，不假设稳定币平价。输入为支持账户的每币净权益（已含其PnL/负债口径），不把持仓再加入。USDT本币1:1无需行情；其他币缺路径时排除并列明。返回estimateUsdt、excludedAssets、priceSources和estimatedAt；无一可估值时为null而非0。两跳仅允许元数据确认的BTC/ETH/USDC/USDT中转，不能用同名代币猜身份；精确Decimal运算。UI标题固定“USDT估算总值”，显示未估值币种与覆盖率。

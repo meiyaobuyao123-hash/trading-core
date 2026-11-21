@@ -41,7 +41,7 @@ sandbox 必须是创建实例后首次配置，先于任何网络调用；Binanc
 
 OKX当前全球REST域名为openapi.okx.com；注册在app.okx.com的US/AU用us.okx.com，my.okx.com的EU用eea.okx.com；不同区域的产品/模拟功能仍须单独验证。创建说明可引用 [OKX API FAQ](https://www.okx.com/help/api-faq)。交易/提现Key的失活规则与IP绑定有关，不能把它当客户端自己的到期保证。
 
-**待确认而不是已解决**：HL没有CEX式只读Key权限模型，授权角色/过期查询不能独立证明全部资金转出能力。建议M1只读主地址观察，不收API私钥；用户如坚持原始Key路径，需先补齐安全证据再实现。Binance测试环境完整权限证明不足时，建议拒绝持久保存；要改变规则必须经检查点确认。
+**初稿问题与后续决定**：HL没有CEX式只读Key权限模型，授权角色/过期查询不能独立证明全部资金转出能力。建议M1只读主地址观察，不收API私钥；用户如坚持原始Key路径，需先补齐安全证据再实现。用户已确认Binance测试环境允许保存但固定提示无法校验权限；实盘SAPI未知一律拒绝，环境不可原地切换。HL本期仅主地址观察，私钥及授权推迟M2。
 
 ## 4. 只读接口限流结论
 
@@ -55,7 +55,7 @@ OKX当前全球REST域名为openapi.okx.com；注册在app.okx.com的US/AU用us.
 
 OKX全球公共端点已核实：instruments为20次/2秒（IP＋instType），tickers为20次/2秒（IP），time为10次/2秒（IP）；各区域实现前仍须复核。来源：[公共产品](https://www.okx.com/docs-v5/en/#public-data-rest-api-get-instruments)、[Tickers](https://www.okx.com/docs-v5/en/#order-book-trading-market-data-get-tickers)、[系统时间](https://www.okx.com/docs-v5/en/#public-data-rest-api-get-system-time)。
 
-未完成核实：币安官方文档旧链接出现404/跳转，USDⓈ-M每个拟用端点的现行权重未完整取得。本次不伪填数值，技术方案将其列为开发上线前阻塞项。没有发送公开或私有交易所契约请求；本次研究访问的是文档/公开包源码，不是已通过测试网连通性验收。
+已解决：定位币安当前官方路径中的usd-s-m-futures。账户V3/余额V3/持仓V3权重各5，挂单单symbol1/全市场40，time和exchangeInfo各1，ticker V2单1/全部2；来源和完整表已写技术方案4.2节，实施前核实完成。没有发送公开或私有交易所契约请求；本次研究访问的是文档/公开包源码，不是已通过测试网连通性验收。
 
 ## 5. macOS钥匙串
 
@@ -74,7 +74,7 @@ Apple官方Security.framework generic-password可直接存凭据；查询/更新
 
 - 现有本机打包依赖只读确认dsh及web-app均0.2.2-rc.1；Tauri锁定2.12.7。没有启动或修改既有部署。
 - 本机公开包源码中，dsh-web-app、host-frontend-static、host-webserver检索未见主页面显式frame-ancestors/X-Frame-Options；**静态未检出不代表运行时可iframe嵌入**。账户平台返回页代码有frame-ancestors none，不能整体保证iframe登录链路。
-- 推荐独立原生子Webview，同窗显示导航与Harness；不修改Harness响应头、安全默认或网页内容。Tauri当前同窗add_child需要unstable功能，必须在检查点明确接受风险。
+- 推荐独立原生子Webview，同窗显示导航与Harness；不修改Harness响应头、安全默认或网页内容。Tauri当前同窗add_child需要unstable功能，已获用户明确接受风险，版本锁定；独立Harness窗口为备用。
 - Harness子Webview不授交易所/Keychain能力；本地shell精确能力授权，不用窗口级通配符。原生跨Webview边界比iframe注入同源桥接更容易审计，仍须实测焦点/快捷键/布局。
 - Mac自动化采用测试专用内嵌WebDriver；正式包不含驱动插件。不能写成“tauri-driver在Mac直接可用”。
 
