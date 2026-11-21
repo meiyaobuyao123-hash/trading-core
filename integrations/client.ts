@@ -1,11 +1,12 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import path from 'node:path';
 import type { TradingBridge, ConnectionInput, View, Draft, Settings } from '../packages/core/src/types.js';
 export class BrokerClient implements TradingBridge {
   private child: ChildProcessWithoutNullStreams;
   private pending = new Map<string, { resolve: (v: any) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>();
   constructor(executable: string, broker: string, data: string, bundle: string, helper: string) {
-    this.child = spawn(executable, [broker, data, bundle, helper], { env: { PATH: '/usr/bin:/bin', LANG: 'zh_CN.UTF-8',
+    this.child = spawn(executable, [broker, data, bundle, helper], { env: { PATH: '/usr/bin:/bin', LANG: 'zh_CN.UTF-8', TMPDIR: path.join(data, 'tmp'),
       ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}) }, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
     let buffer = '';
     this.child.stdout.on('data', chunk => {
@@ -42,7 +43,11 @@ export class BrokerClient implements TradingBridge {
       if (this.child.exitCode !== null) return resolve();
       const timer = setTimeout(() => {
         if (this.child.pid) { try { process.kill(-this.child.pid, 'SIGTERM'); } catch {} }
-        resolve();
+        const final = setTimeout(() => {
+          if (this.child.pid) { try { process.kill(-this.child.pid, 'SIGKILL'); } catch {} }
+          resolve();
+        }, 1500);
+        this.child.once('exit', () => { clearTimeout(final); resolve(); });
       }, 3000);
       this.child.once('exit', () => { clearTimeout(timer); resolve(); });
     });

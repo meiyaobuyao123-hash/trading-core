@@ -478,3 +478,5 @@ D1～D4见业务方案第10节。另有上线前硬门槛：OKX所选地区限�
 ## 实施记录
 
 元信息和资产缓存合并到trading/connections.json，通过一次原子rename提交，兼容旧cache.json只读迁移；不包含秘密。为匹配固定CCXT版本，专有fetch2使用api数组并合并模拟头，关闭请求历史。公开契约21项通过；源码覆盖率/产品集成以最终测试报告为准。
+
+Mac自动化实施补充：当前embedded WebDriver仅枚举单WebviewWindow；测试专用构建增加automation窗口复用相同React界面与Broker，并用测试命令独立断言真实主窗Harness子视图、HTTP就绪、本机origin和凭据访问拒绝。生产构建不包含automation窗口/驱动/测试命令，仍使用主窗原生子Webview；最终另做发行窗口检查。

@@ -55,6 +55,23 @@ function Shell({ bridge, options }: { bridge: TradingBridge; options: ShellOptio
     return () => { document.removeEventListener('keydown', key, true); window.removeEventListener('trading:navigate', navigate); };
   }, []);
   useEffect(() => {
+    if (!wizard && !disconnect) return;
+    const previous=document.activeElement as HTMLElement | null;
+    const key=(event:KeyboardEvent)=>{
+      if(event.key==='Escape'){event.preventDefault(); if(wizard)cancel();else setDisconnect(null);}
+      if(event.key==='Tab'){
+        const dialog=document.querySelector('.tc-overlay .tc-dialog');
+        const nodes=[...(dialog?.querySelectorAll<HTMLElement>('button:not(:disabled),input,select')??[])];
+        if(!nodes.length)return;
+        const index=nodes.indexOf(document.activeElement as HTMLElement);
+        event.preventDefault();nodes[(index+(event.shiftKey?-1:1)+nodes.length)%nodes.length].focus();
+      }
+    };
+    document.addEventListener('keydown',key,true);
+    const timer=setTimeout(()=>document.querySelector<HTMLElement>('.tc-dialog button')?.focus(),0);
+    return()=>{clearTimeout(timer);document.removeEventListener('keydown',key,true);previous?.focus();};
+  },[wizard,disconnect]);
+  useEffect(() => {
     let previous = Date.now(); const timer = setInterval(() => {
       setNow(Date.now()); const interval = document.hidden ? 120_000 : 30_000;
       if (Date.now() - previous >= interval) { previous = Date.now(); void refresh(); }
@@ -77,7 +94,10 @@ function Shell({ bridge, options }: { bridge: TradingBridge; options: ShellOptio
   const visible = view.connections.filter(c => c.environment === environment);
   const active = selected === 'all' ? visible : visible.filter(c => c.id === selected);
   const snapshots = view.snapshots.filter(s => active.some(c => c.id === s.connectionId));
-  const priced = snapshots.filter(s => now - s.fetchedAt <= 90_000 && s.estimate.valueUsdt !== null);
+  const unhealthy=active.filter(c=>c.state!=='connected');
+  const priced = snapshots.filter(s => now - s.fetchedAt <= 90_000 && s.estimate.valueUsdt !== null && active.find(c=>c.id===s.connectionId)?.state==='connected');
+  const quoteBuckets=new Map<string,Decimal>();
+  for(const s of snapshots)for(const q of s.quoteTotals)if(['USD','USDT','USDC'].includes(q.currency))quoteBuckets.set(q.currency,(quoteBuckets.get(q.currency)??new Decimal(0)).add(q.amount));
   const total = priced.length ? priced.reduce((sum,s) => sum.add(s.estimate.valueUsdt!), new Decimal(0)).toFixed(2) : null;
   const excluded = snapshots.flatMap(s => s.estimate.excluded.map(e => ({ ...e, alias: visible.find(c => c.id === s.connectionId)?.alias })));
   const old = snapshots.some(s => now - s.fetchedAt > 90_000);
@@ -115,12 +135,13 @@ function Shell({ bridge, options }: { bridge: TradingBridge; options: ShellOptio
           </article>)}</div>}
         </> : page==='assets' ? !visible.length ? blank('还没有可查看的资产','请先连接一个交易所，或切换查看环境。') : <>
           <section className="tc-summary"><p>USDT 估算总值 <span className="tc-tag">估算</span></p><strong data-testid="estimate">{total === null ? '—' : total} <small>USDT</small></strong><p className="tc-muted">仅使用同一交易所公开行情 · 不代表可提现金额 · {priced.length}/{snapshots.length} 个账户可估值</p></section>
-          {(old || snapshots.some(s => s.partial) || snapshots.length<active.length) && <p className="tc-warning">当前数据部分缺失或可能过期，估算总值不完整。请刷新后核对。</p>}
+          {(old || unhealthy.length>0 || snapshots.some(s => s.partial) || snapshots.length<active.length) && <p className="tc-warning">当前连接异常、数据部分缺失或可能过期，估算总值不完整。请刷新后核对。</p>}
+          {!!quoteBuckets.size && <section className="tc-quote-buckets"><p className="tc-muted">按报价币分别汇总（原币净权益，未换算）</p>{[...quoteBuckets].map(([currency,value])=><span className="tc-tag" key={currency}>{value.toFixed()} {currency}</span>)}</section>}
           {!!excluded.length && <details className="tc-excluded"><summary>未计入估算的币种（{excluded.length}）</summary>{excluded.map((e,i) => <p key={i}>{e.alias} · {e.asset} {e.quantity} · {e.reason==='missing_price'?'缺少同所换算行情':e.reason==='stale_price'?'行情已过期':'行情无效'}</p>)}</details>}
           {snapshots.map(s => <p className="tc-muted" key={s.connectionId}>{visible.find(c => c.id===s.connectionId)?.alias}：数据截至 {new Date(s.fetchedAt).toLocaleTimeString()} {now-s.fetchedAt>300_000?'（已过期）':now-s.fetchedAt>90_000?'（可能过期）':''}</p>)}
           <div className="tc-tabs" role="tablist">{[['balances','余额'],['positions','持仓'],['orders','普通挂单']].map(([id,title]) => <button key={id} role="tab" aria-selected={tab===id} onClick={() => setTab(id)}>{title}</button>)}</div>
-          <div className="tc-table-wrap"><table><thead><tr>{(tab==='balances'?['账户','币种','净额','可用','占用','负债']:tab==='positions'?['账户','标的','方向','数量','入场价','标记价','未实现盈亏','杠杆']:['账户','标的','方向','类型','价格','数量','剩余','状态']).map(x => <th key={x}>{x}</th>)}</tr></thead><tbody>
-            {snapshots.flatMap(s => (tab==='balances'?s.balances:tab==='positions'?s.positions:s.orders).map((row: any,i) => <tr key={s.connectionId+i}><td>{visible.find(c => c.id===s.connectionId)?.alias}</td>{(tab==='balances'?[row.asset,row.net,row.free,row.used,row.debt]:tab==='positions'?[row.market,row.side==='long'?'多':'空',row.quantity,row.entryPrice,row.markPrice,row.unrealizedPnl,row.leverage]:[row.market,row.side,row.type,row.price,row.quantity,row.remaining,row.status]).map((v,j) => <td key={j}>{amount(v)}</td>)}</tr>))}
+          <div className="tc-table-wrap"><table><thead><tr>{(tab==='balances'?['账户','币种','总量','净额','可用','占用','负债']:tab==='positions'?['账户','标的','方向','币数量','合约张数','入场价','标记价','强平价','保证金模式','未实现盈亏','杠杆']:['账户','标的','方向','类型','价格','数量','剩余','状态','创建时间']).map(x => <th key={x}>{x}</th>)}</tr></thead><tbody>
+            {snapshots.flatMap(s => (tab==='balances'?s.balances:tab==='positions'?s.positions:s.orders).map((row: any,i) => <tr key={s.connectionId+i}><td>{visible.find(c => c.id===s.connectionId)?.alias}</td>{(tab==='balances'?[row.asset,row.total,row.net,row.free,row.used,row.debt]:tab==='positions'?[row.market,row.side==='long'?'多':'空',row.quantity,row.contracts,row.entryPrice,row.markPrice,row.liquidationPrice,row.marginMode,row.unrealizedPnl,row.leverage]:[row.market,row.side,row.type,row.price,row.quantity,row.remaining,row.status,row.createdAt?new Date(row.createdAt).toLocaleString():undefined]).map((v,j) => <td key={j}>{amount(v)}</td>)}</tr>))}
           </tbody></table></div>
           {!snapshots.some(s => (tab==='balances'?s.balances:tab==='positions'?s.positions:s.orders).length) && <div className="tc-table-empty">{snapshots.length?'当前没有可展示的'+(tab==='balances'?'余额':tab==='positions'?'持仓':'普通挂单'):'尚未取得账户数据，请刷新或检查连接状态。'}</div>}
           {snapshots.flatMap(s => s.warnings).map((w,i) => <p key={i} className="tc-muted">{w}</p>)}<p className="tc-muted">只覆盖第一阶段支持的账户；挂单不含全部条件/算法订单。本页没有交易操作。</p>

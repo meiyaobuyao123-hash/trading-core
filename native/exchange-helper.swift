@@ -71,6 +71,11 @@ final class ConnectionPanel: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
 if operation == "collect" {
     let app = NSApplication.shared; app.setActivationPolicy(.accessory)
+    let menu=NSMenu(); let edit=NSMenuItem(); let submenu=NSMenu(title:"编辑")
+    for (title,action,key) in [("剪切","cut:","x"),("复制","copy:","c"),("粘贴","paste:","v"),("全选","selectAll:","a")] {
+        submenu.addItem(NSMenuItem(title:title,action:Selector(action),keyEquivalent:key))
+    }
+    edit.submenu=submenu; menu.addItem(edit); app.mainMenu=menu
     let delegate = ConnectionPanel(); app.delegate = delegate; app.run(); exit(0)
 }
 switch operation {
