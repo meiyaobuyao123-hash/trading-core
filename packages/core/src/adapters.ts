@@ -22,12 +22,15 @@ export class Adapter implements ReadAdapter {
       }
       // 最终网络出口替换：签名由CCXT负责，所有请求受白名单与禁止重定向约束。
       this.exchange.fetch = (url: string, method: string, headers: Record<string,string>, body?: string) =>
-        network.request(url, method, headers, body, this.signal);
+        network.request(url, method, { ...this.exchange.headers, ...headers }, body, this.signal);
+      this.exchange.setLastRequest = () => {};
+      this.exchange.fetchHistoryCacheSize = 0;
+      this.exchange.verbose = false;
     }
   }
   private async get(path: string, api: string, signal: AbortSignal, params = {}): Promise<any> {
     this.signal = signal; if (signal.aborted) throw new CoreError('CANCELED');
-    return this.exchange.fetch2(path, api, 'GET', params);
+    return this.exchange.fetch2(path, [api], 'GET', params);
   }
   private async info(type: string, signal: AbortSignal, user = false): Promise<any> {
     return this.network.request(ORIGINS.hyperliquid[this.input.environment] + '/info', 'POST', { 'Content-Type': 'application/json' },

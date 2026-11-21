@@ -11,7 +11,10 @@ export class TradingService implements TradingBridge {
   private identities = new Map<string, string>(); private closed = false;
   constructor(private repository: Repository, private credentials: CredentialStore, private factory: Factory) {
     this.state = repository.load();
-    for (const c of this.state.connections) validateInput(c);
+    for (const c of this.state.connections) {
+      const {venue, environment, kind, alias, region, address} = c;
+      validateInput({venue, environment, kind, alias, region, address});
+    }
   }
   async view(): Promise<View> { return structuredClone(this.state); }
   private persist(): void { this.repository.save(this.state); }
@@ -37,6 +40,7 @@ export class TradingService implements TradingBridge {
       if (controller.signal.aborted || epoch !== this.epoch || this.closed) throw new CoreError('CANCELED');
       const view: Draft = { id, input, permission, snapshot, expiresAt: Date.now() + 120_000 };
       this.drafts.set(id, { view, credential: secret, controller, epoch });
+      const expiry = setTimeout(() => { this.drafts.delete(id); this.identities.delete(id); }, 120_001); expiry.unref();
       this.identities.set(id, identity); this.repository.audit('validated', id);
       return structuredClone(view);
     } finally { await adapter?.close(); this.inflight.delete(id); }
@@ -79,7 +83,8 @@ export class TradingService implements TradingBridge {
     if (this.closed) throw new CoreError('CANCELED');
     if (id && !this.state.connections.some(c => c.id === id)) throw new CoreError('INVALID_INPUT');
     for (const c of this.state.connections.filter(c => !id || c.id === id)) {
-      if (this.inflight.has(c.id) || this.locked.has(c.id) || ['invalid', 'permission_mismatch'].includes(c.state)) continue;
+      if (this.inflight.has(c.id) || this.locked.has(c.id) || ['invalid', 'permission_mismatch'].includes(c.state)
+        || c.error?.retryAt && c.error.retryAt > Date.now()) continue;
       const controller = new AbortController(); this.inflight.set(c.id, controller); let adapter: ReadAdapter | undefined;
       try {
         const secret = c.venue === 'hyperliquid' ? undefined : await this.credentials.get(c);

@@ -62,11 +62,12 @@ export function parseJson(text: string): any {
   } catch { throw new CoreError('SCHEMA_CHANGED'); }
 }
 export class Network {
+  private minuteBudget = 600;
   constructor(private input: ConnectionInput, private fetcher: typeof fetch = fetch,
     private limiter: Limiter = sharedLimiter) {}
   async request(url: string, method: string, headers: Record<string, string> = {}, body?: string, signal?: AbortSignal): Promise<any> {
     const cost = assertReadRequest(this.input, url, method, body); const u = new URL(url);
-    this.limiter.take(u.origin, cost, this.input.venue === 'okx' ? 60 : 600, 60_000);
+    this.limiter.take(u.origin, cost, this.input.venue === 'okx' ? 60 : this.minuteBudget, 60_000);
     if (this.input.venue === 'okx') this.limiter.take(u.origin + u.pathname, 1,
       u.pathname.endsWith('/config') ? 2 : u.pathname.endsWith('/time') ? 5 : 5, 2000);
     let response: Response;
@@ -77,7 +78,11 @@ export class Network {
       if ((error as Error)?.name === 'TimeoutError') throw new CoreError('TIMEOUT');
       throw new CoreError('NETWORK');
     }
-    if ([429, 418].includes(response.status)) throw new CoreError('RATE_LIMIT');
+    if ([429, 418].includes(response.status)) {
+      const retry = response.headers.get('retry-after');
+      const milliseconds = retry && /^\d+$/.test(retry) ? Number(retry) * 1000 : retry ? Date.parse(retry) - Date.now() : 60_000;
+      throw new CoreError('RATE_LIMIT', Date.now() + Math.max(1000, Math.min(Number.isFinite(milliseconds) ? milliseconds : 60_000, 86_400_000)));
+    }
     if (response.status === 401) throw new CoreError('AUTH_INVALID');
     if ([403, 451].includes(response.status)) throw new CoreError('REGION_OR_IP_DENIED');
     if (response.status >= 500) throw new CoreError('VENUE_UNAVAILABLE');
@@ -91,6 +96,10 @@ export class Network {
       chunks.push(value);
     }
     const object = parseJson(Buffer.concat(chunks).toString('utf8'));
+    if (u.pathname.endsWith('/exchangeInfo') && Array.isArray(object?.rateLimits)) {
+      for (const limit of object.rateLimits) if (limit.rateLimitType === 'REQUEST_WEIGHT' && limit.interval === 'MINUTE'
+        && Number.isFinite(Number(limit.limit)) && Number(limit.limit) > 0) this.minuteBudget = Math.min(this.minuteBudget, Math.max(1, Math.floor(Number(limit.limit) / 2)));
+    }
     const code = String(object?.code ?? '0');
     if (['50011', '-1003', '-1015'].includes(code)) throw new CoreError('RATE_LIMIT');
     if (code === '-1021' || code === '50102') throw new CoreError('CLOCK_SKEW');

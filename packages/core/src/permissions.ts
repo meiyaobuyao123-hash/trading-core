@@ -3,6 +3,7 @@ import type { ConnectionInput, Permission } from './types.js';
 export const TEST_WARNING = '测试网无法校验权限（测试网无真实资金）';
 export function validateInput(value: unknown): ConnectionInput {
   const i = value as ConnectionInput;
+  if (!i || Object.keys(i).some(k => !['venue','environment','kind','alias','region','address'].includes(k))) throw new CoreError('INVALID_INPUT');
   const kinds = { binance: ['spot', 'usdm'], okx: ['trading'], hyperliquid: ['perpetual'] };
   if (!i || !Object.hasOwn(kinds, i.venue) || !['test', 'live'].includes(i.environment)
     || !kinds[i.venue].includes(i.kind) || typeof i.alias !== 'string'

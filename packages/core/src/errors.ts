@@ -21,7 +21,7 @@ const copy: Record<ErrorCode, string> = {
   UNKNOWN: '连接遇到未识别的问题，已安全停止。请更新客户端或反馈。'
 };
 export class CoreError extends Error {
-  constructor(public code: ErrorCode) { super(copy[code]); this.name = 'CoreError'; }
+  constructor(public code: ErrorCode, public retryAt?: number) { super(copy[code]); this.name = 'CoreError'; }
 }
 export function safeError(error: unknown): SafeError {
   let code: ErrorCode = error instanceof CoreError ? error.code : 'UNKNOWN';
@@ -36,7 +36,8 @@ export function safeError(error: unknown): SafeError {
     else if (/ExchangeNotAvailable|OnMaintenance/.test(name)) code = 'VENUE_UNAVAILABLE';
     else if (/Abort/.test(name)) code = 'CANCELED';
   }
-  return { code, message: copy[code], retryable: ['RATE_LIMIT', 'TIMEOUT', 'NETWORK', 'VENUE_UNAVAILABLE'].includes(code) };
+  return { code, message: copy[code], retryable: ['RATE_LIMIT', 'TIMEOUT', 'NETWORK', 'VENUE_UNAVAILABLE'].includes(code),
+    ...(error instanceof CoreError && error.retryAt ? { retryAt: error.retryAt } : {}) };
 }
 export function safeText(value: string): string {
   return value.replace(/sk-(?:ant-)?[\w-]+/gi, '[已过滤]')

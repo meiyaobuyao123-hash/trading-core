@@ -4,7 +4,7 @@ import { CoreError } from './errors.js';
 Decimal.set({ precision: 48, toExpNeg: -40, toExpPos: 40 });
 export function decimal(value: unknown): string {
   if (typeof value !== 'string' && typeof value !== 'number') throw new CoreError('SCHEMA_CHANGED');
-  if (!/^-?\d+(?:\.\d+)?$/.test(String(value)) || String(value).length > 100) throw new CoreError('SCHEMA_CHANGED');
+  if (!/^-?\d+(?:\.\d+)?$/.test(String(value)) || String(value).replace(/[-.]/g,'').length > 40) throw new CoreError('SCHEMA_CHANGED');
   const n = new Decimal(value); if (!n.isFinite()) throw new CoreError('SCHEMA_CHANGED'); return n.toFixed();
 }
 export const add = (a: string, b: string) => new Decimal(decimal(a)).add(decimal(b)).toFixed();

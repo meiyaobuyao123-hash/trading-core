@@ -26,7 +26,7 @@ export class FileRepository implements Repository {
     if (metadata && (!Array.isArray(metadata.connections) || metadata.schemaVersion !== 1)) throw new CoreError('LOCAL_STORAGE');
     const connections: Connection[] = metadata?.connections ?? [];
     if (cache && !Array.isArray(cache.snapshots)) throw new CoreError('LOCAL_STORAGE');
-    const snapshots: Snapshot[] = (cache?.snapshots ?? []).filter((s: Snapshot) => Date.now() - s.fetchedAt < 86_400_000 && connections.some(c => c.id === s.connectionId));
+    const snapshots: Snapshot[] = (metadata?.snapshots ?? cache?.snapshots ?? []).filter((s: Snapshot) => Date.now() - s.fetchedAt < 86_400_000 && connections.some(c => c.id === s.connectionId));
     return { connections, snapshots, settings };
   }
   save(view: View): void {
@@ -41,8 +41,8 @@ export class FileRepository implements Repository {
       fs.renameSync(temp, file);
     };
     try {
-      write('connections.json', { schemaVersion: 1, connections, settings: { appearance: view.settings.appearance } });
-      write('cache.json', { snapshots: view.snapshots });
+      // 一个原子rename同时提交元信息和资产缓存，避免两文件跨事务失败。
+      write('connections.json', { schemaVersion: 1, connections, settings: { appearance: view.settings.appearance }, snapshots: view.snapshots });
     } catch { throw new CoreError('LOCAL_STORAGE'); }
   }
   audit(event: Parameters<Repository['audit']>[0], id: string): void {
