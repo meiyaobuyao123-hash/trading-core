@@ -2,6 +2,8 @@
 
 日期：2026-11-20。状态：**检查点1已确认，按2026-11-20补充决定实施M1**。范围为两个独立 Mac 客户端的里程碑 1；第 9 节仅描述未来里程碑 2。技术依据和官方链接见 [调研记录](research.md)，实现边界见 [技术方案](tech-spec.md)。
 
+**2026-11-23 生效补充：** 用户已批准两个产品的币安 Agent 实盘自动交易，见 [ADR 0006](decisions/0006-approved-agent-live-trading.md) 与第 11 节。本次仅文档、尚未开发。第 1～8 节仍描述原只读连接；第 9 节的提案/逐笔确认/硬风控是历史可选模式，不是新增自动交易的强制前置条件。涉及新增路径的冲突以本补充为准；不改变只读 Broker。
+
 ## 1. 目标用户与场景
 
 面向自己管理交易所账户、希望在 Mac 上使用 Agent 并核对资产的个人用户。用户能手动在交易所创建凭据，客户端不会代为登录交易所、创建或修改 Key。
@@ -135,6 +137,8 @@ Agent 页：DeepSeek 显示 Harness 原版界面，不改 Harness；Claude 显�
 
 ## 9. 里程碑 2：仅业务设计
 
+以下保留历史“提案后人工确认”模式，供未来可选实现；用户现已批准的直持 Key 自动模式见第 11 节，无需逐笔确认，App 内限额无法成为该路径的硬限制。
+
 手动下单：选测试环境和账户 → 输入标的、方向、订单类型、数量、限价/滑点、杠杆、止损 → 获取新鲜行情与费用估算 → 显示预检查 → 用户逐项确认完整订单 → 独立风控再次检查 → 受信执行层提交一次 → 展示已受理/部分成交/完成/拒绝/结果待确认。结果未知先查单，禁止重复点击产生第二单。修改任何关键字段或确认过期必须重新预览和确认。
 
 Agent 只生成提案卡：提案编号、环境/账户、市场、买卖/开平方向、数量和名义金额、订单类型/价格/有效期、杠杆与保证金模式、止损和预估最大损失、预估费用与滑点、行情时间、理由与假设、独立风控结果及每条原因、提案到期时间。缺必要字段不进入确认。Agent 自述“风控通过”没有效力。
@@ -152,3 +156,70 @@ Agent 只生成提案卡：提案编号、环境/账户、市场、买卖/开平
 D1：HL仅主地址观察，固定“观察模式（只读）”。D2：币安测试允许保存并明确未校验权限，实盘严格查提现；所有平台环境不可切换，换环境重新填写校验。D3：Tauri2.12.7多Webview锁版本，回归覆盖嵌入；失效备用为独立Harness窗口，不改Harness。D4：四类账户范围与USDT估算已明确，币本位/期权/杠杆账户不做。
 
 检查点1已获用户确认。先提交本轮文档更新，再进入M1开发和严格测试。任何计划外偏离先报告。
+
+## 11. Agent 交易 Key（2026-11-23 批准，新增待开发）
+
+### 11.1 定位与入口
+
+用户本人已明确批准 Claude、DeepSeek 两个客户端的运行时 Agent 持币安实盘可交易 Key 全自动下单，包括使用官方 Binance Skills Hub 的 CEX Skill；不再默认强制测试网，不逐笔弹确认。此授权不等于让开发助手读取 Key 或替用户交易。本轮只出方案，现有发行版没有此能力。
+
+新增独立“Agent 自动交易”设置区，与“交易所 → 只读连接”分开。初期覆盖币安现货和 U 本位，其他交易所、币本位、期权、杠杆账户、链上与支付不扩展；现货交易权限本身可能含杠杆等范围，UI 不把 CLI 子集误写成交易所的硬权限隔离。常驻状态同时显示产品、账户别名、环境、已启用/已停用、最近权限检查时间，实盘使用醒目文字“实盘 · Agent 全自动”。
+
+**计划修改：** core 新增 `packages/ui/src/agent-trading/index.tsx`、`packages/core/src/agent-trading/types.ts`；Claude `src/renderer/index.ts`、`src/shared/types.ts`；DeepSeek `desktop/frontend/main.ts` 与新 `desktop/src-tauri/src/agent_trading.rs`。不修改原只读连接向导的许可规则。
+
+### 11.2 录入、验证、保存与启用
+
+1. 用户选择实盘/测试及所需市场。实盘页面解释“Agent 可直接下单，不会逐笔确认；App 限额不是硬风控”；不存在把现有只读连接直接升级的按钮。
+2. 原生安全面板接收用户自己创建的 HMAC API Key、Secret；录入阶段不经 React、Harness 网页、聊天或 AI 传值，不后台读剪贴板。启用后运行时 Agent 通过环境获得 Key 是明确批准的另一阶段。建议专用子账户、少量资金、专用 Key、固定出口 IP，仅读取与所需交易权限，关闭提现及不需要的划转等权限。
+3. 受信宿主在临时内存中签名查询 `GET /sapi/v1/account/apiRestrictions`。必须明确 `enableWithdrawals === false`，必要读取与所选交易权限匹配；缺字段、失败、未知或实盘认证不通过均不保存。`ipRestrict === false` 显著警告：“此 Key 未绑定 IP，泄漏后其他网络也可能使用。建议先在币安绑定固定出口 IP。”不是把无 IP 伪装成禁提现证据。
+4. 权限摘要显示读取、现货交易、期货交易、提现关闭、IP 是否限制及额外权限；用户可取消。用户保存后写本产品的 `<bundle>.agent-trading`，account 以环境/市场/随机 ID 分隔；原 `.trading` 项与模型 Key 完全不动。确认提现开启一律不能保存，不提供“仍然使用”。不回显、导出既有 Key。
+5. 保存与运行启用分开，保存本身不触发订单。用户明确开启该模式后，下次启动/重建 Agent 子进程才注入三个环境变量；运行中切换 Key 或环境先停进程、重新验证，不就地替换已有环境。没有全局导出环境变量，不写 `.env`、CLI profile 或 shell 历史。
+
+实盘必须实际有 SAPI 权限证据；M1 测试网不验证权限的历史例外不能拿来绕过实盘校验。新交易 Key 向导不支持缺少 SAPI 的测试网保存/注入，显示“该测试环境暂不能证明提现权限，尚不支持此交易 Key 向导”；合成离线测试仍可覆盖流程。后续若要支持该例外需单独明确范围，不能默认沿用。环境配置和账户命名空间始终分离。
+
+**计划修改：** core 新增 `native/agent-trading-helper.swift`（原生输入/Keychain/受限权限查询）、`packages/core/src/agent-trading/{permissions,credentials,validation}.ts`；Claude 新增 `src/main/agent-trading.ts`、修改 `src/main/index.ts`/`preload.ts`/`runtime.ts`/`agent.ts`；DeepSeek 新增 `desktop/src-tauri/src/agent_trading.rs`、修改 `main.rs`，后续由各构建脚本打包独立 helper。不复用只读 Broker 的秘密 getter 或扩大其协议。
+
+### 11.3 Agent、Skill 与自动执行
+
+只启用已审的官方 `skills/binance/binance` 的本地派生版，暴露现货分析/账户/订单管理与 U 本位分析/持仓/订单管理两个能力组。具体命令和 HTTP 接口见技术方案第 13 节；Convert、钱包、子账户、提现、划转、任意签名 URL 等不启用。上游原版要求实盘输入确认，未来本地派生文档需明确改成用户已启用的自动模式；不得宣称未改原版就自然支持全自动。
+
+Skill、参考文档和受限 CLI 构建时按固定提交打包，首次启动和运行时不下载，不执行 `npx skills add`、全局 npm 安装或 curl 安装脚本。CLI 只从本次进程环境读取 Key，不创建 `~/.binance` profile。Claude 对受审 CLI 调用自动授权，其他写文件/普通命令仍走现有策略；DeepSeek 通过官方 Cordis 服务扩展接入，不关闭 Harness 安全模式。
+
+**计划修改：** core 新增 `skills/binance/SKILL.md`、受控 `references/`、`native/binance-agent-cli/`、`agent-skills.lock.json` 和 `scripts/prepare-agent-skills.mjs`；Claude `agent.ts`/`permissions.ts`/`forge.config.cjs`/`scripts/build.py`；DeepSeek `desktop/runtime/desktop-entry.mjs`、新增 `desktop/runtime/agent-trading-subprocess.mjs` 与资源补丁、`desktop/src-tauri/src/trading.rs`、`desktop/scripts/build.py`。以上均为未来改动，本次不创建实现文件。
+
+### 11.4 停用与权限变化
+
+“一键停用”无需先完成模型回复：先持久化未启用状态、拒绝新的带 Key 启动 → 停止会话、所有终端及 Agent 后代 → 等待退出 → 以不含三个变量的环境重启 Agent，停用 Skill 自动交易授权。界面显示“本 App 已停止自动交易；请到币安删除此 Key，并检查已有挂单和持仓”。如果后代无法退出，不能显示成功或重新注入，保持失败状态并汇报。停用可保留加密 Keychain 项供用户重新验证启用；“移除交易 Key”才删除本用途项，不删除只读项。
+
+发现 `enableWithdrawals === true` 时立即进入同一停用流程并阻止重新启用，要求用户在交易所撤销/重建 Key；失效、权限证据过期、网络无法确认也暂停新交易启动。收到证据后立即停用不代表远端增权发生瞬间即可获知；定时复核、在途订单及已复制的 Key 都有窗口。停用不自动撤单、平仓、划转，也无法收回泄漏的 Key。
+
+两个 App 分别停用自己的实例与 Key，不伪称一个 App 按钮能停止另一个；建议不同专用 Key/子账户避免互相影响。
+
+**计划修改：** core 新增 `packages/core/src/agent-trading/{lifecycle,validation}.ts`；Claude `agent-trading.ts`、`agent.ts`、`processes.ts`、`index.ts`；DeepSeek `agent_trading.rs`、`main.rs`、`runtime/desktop-entry.mjs`；UI 新设置区提供停用/移除与失败状态。
+
+### 11.5 交易摘要、错误与风险呈现
+
+经打包 CLI 发起的请求在本产品数据目录 `agent-trading/audit.jsonl` 记录 UTC 时间、环境、非秘密账户/运行 ID、交易对、买卖方向、数量、动作、clientOrderId、交易所订单号和结果状态。响应未返回订单号用“未知/待核对”，不编造已成交。禁止 Key、Secret、签名、认证头、完整签名 URL、原始环境/请求/响应/终端全文入日志。该记录含交易隐私，不进 Git。
+
+持 Key 的 Agent 可绕过 CLI、篡改其发送的审计事件或复制 Key；App 只能提供经自身通路观察到的摘要，不能保证全量、不可抵赖。界面说明“本机记录仅供核对，请以币安订单和成交历史为准”。App 中设置的数量/日亏损/杠杆阈值如后续提供，只能标“建议性限制”，不能标强制风控。
+
+| 场景 | 提示与行为 |
+| --- | --- |
+| 提现开启 | “此 Key 含提现权限，不能保存或继续使用。请到币安关闭权限或删除后重建。” |
+| 权限无法确认 | “暂时无法确认这组交易 Key 的权限，尚未启用。请检查网络或重新创建专用 Key。” |
+| 交易权限缺失 | “此 Key 未开启所选市场的交易权限，请在币安核对后重新验证。” |
+| 无 IP 白名单 | 显著显示上述警告，保留真实 `ipRestrict` 结果，不把警告当已配置 |
+| 自动交易运行 | “Agent 可自动下单；任何继承环境的命令都能读取交易 Key，App 内限额不能强制约束全部请求。” |
+| 下单超时/响应未知 | “请求结果未知，正在查询订单；不会直接重发。请以币安订单记录为准。” |
+| 停用失败 | “尚未确认全部交易进程退出，自动交易保持阻断。请立即到币安删除 Key。” |
+| 审计无法写入 | 阻断后续受控 CLI 交易并停用；不能保证已经发出的或绕过 CLI 的请求被阻断 |
+
+**计划修改：** core 新增 `packages/core/src/agent-trading/audit.ts`、受限 CLI 摘要事件；Claude `diagnostics.ts`/`events.ts`/`src/shared/redaction.ts`/`agent-trading.ts`；DeepSeek 产品侧子进程适配器与 `agent_trading.rs`。不得向原只读审计文件混写完整交易内容。
+
+### 11.6 验收与未决限制
+
+后续开发需分别验证：原生安全输入/独立 service；提现 true/未知拒绝；无 IP 警告；子进程注入与所有后代回收；Claude Skill 发现与 Bash 自动授权；DeepSeek 环境清理后的显式传递；两端原只读边界不回退；禁用命令无网络调用；合成 Key 不落盘/日志/提示词；权限增权后停用；停用无 Key 重启。覆盖官方 Skill 与 CLI 的具体接口清单不能只靠名字判断。
+
+真实 Key 和实盘行为由用户自己操作，开发助手不参与。源码审计没有运行 CLI 或交易；本次不把待开发方案、离线审查或旧 M1 测试写成自动交易验收通过。全量审计与远端瞬时撤权无法由该架构保证，风险已在 ADR 明示。
+
+**计划修改：** core 新增 `packages/core/test/agent-trading/`、`scripts/audit-agent-skills.mjs`；Claude `scripts/tests.ts`/`scripts/smoke-initialize.mjs`；DeepSeek `desktop/src-tauri/src/agent_trading.rs` 测试及独立诊断脚本；各产品后续独立验收报告。

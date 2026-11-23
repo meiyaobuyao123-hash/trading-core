@@ -2,6 +2,8 @@
 
 日期：2026-11-20。状态：**检查点1已确认；此修订在代码开发前提交**。业务行为以 [业务方案](business-spec.md) 为准，事实来源见 [research.md](research.md)。按2026-11-20确认的四项决定和估值要求实施。
 
+**2026-11-23 补充优先级：** 新增第 13 节记录用户已批准的币安 Agent 实盘自动交易实施方案，见 [ADR 0006](decisions/0006-approved-agent-live-trading.md)。本次只改文档，不改产品代码或依赖 SHA。前文 M1 的秘密隔离/只读出口仍适用于原 Broker；第 10 节提案确认与硬风控是历史可选路径，不再是新增直持 Key 自动路径的强制要求。不得把两个路径的保证混用。
+
 ## 1. 架构与信任边界
 
 ```mermaid
@@ -423,6 +425,8 @@ B01：两端完整构建.app/.dmg、磁盘映像校验、arm64与捆绑Node/CLI�
 
 ## 10. 里程碑 2 技术设计（本次不实现）
 
+历史可选提案模式：以下“只取得提案工具/必须人工确认/硬风控”的约束不适用于第 13 节已批准的币安直持 Key 自动模式。可选模式也尚未实现。
+
 未来单独包/进程承载执行，不扩充M1只读适配器的运行时能力。Agent只取得 `submitProposal`，没有任何执行、签名或风险override工具。以下仅接口设计：
 
 ```ts
@@ -486,3 +490,333 @@ Mac自动化实施补充：当前embedded WebDriver仅枚举单WebviewWindow；�
 原生凭据面板允许用户停留最长120秒；仅其后的权限与资产网络校验受30秒总期限限制。连接刷新按顺序执行（并发1，比上限2更保守），连接内同样串行；网络/超时/5xx最多三次尝试，250/500毫秒指数基数加抖动，429/418不立即重试，遵守retryAt。OKX普通挂单首版固定最多100项，满页显示不完整，不静默视作完整列表。导航当前页仅进程内保留，重启回Agent；外观和连接持久化。刷新频率首版固定前台30秒/后台120秒，不提供可调刷新选项。
 
 实现说明：Electron的Agent内容保留在原受信renderer的独立DOM区域，只有模型文本渲染，不创建远端HTML。它与交易所UI不是两个WebContents；秘密输入在原生进程，Agent CLI在独立受限进程。每次刷新重验权限，比5分钟TTL更保守；定时到期API钱包不适用于M1。
+
+## 13. Agent 交易 Key（2026-11-23 实施方案，待开发）
+
+### 13.1 两条独立凭据通路
+
+```text
+用户 → 新原生安全输入 → 受信宿主权限校验 → <bundle>.agent-trading Keychain
+                                              ↓ 受信内存校验；仅启动时注入环境
+             Claude SDK / Harness 子进程 env：BINANCE_API_KEY / BINANCE_SECRET_KEY / BINANCE_API_ENV
+                                              ↓ Agent 及后代可读
+                      离线打包的派生 Skill → 受限 Binance CLI → 币安交易接口
+                                              ↓ 安全摘要
+                                  本产品 agent-trading/audit.jsonl
+
+原只读连接 → <bundle>.trading → 原只读 Broker → 原只读出口：保持不变
+```
+
+用户批准的暴露对象是**产品运行时 Agent**，不是开发本项目的 Codex/助手。不把 Key 作为模型提示词输入，但 Agent 可通过任何命令读环境变量并把结果交回模型，无法给出不外泄的绝对保证。CLI 限制和本地限额可绕过；交易所权限与账户资金隔离才是独立于此 App 的限制。
+
+**未来文件：** core 新增 `packages/core/src/agent-trading/{types,credentials,permissions,validation,lifecycle,audit}.ts` 和 `native/agent-trading-helper.swift`；现有 `protocol.ts`、`service.ts`、`network.ts`、`integrations/broker.ts` 不增加交易能力。两产品新增私有宿主接口，不在只读 Bridge 添加 getSecret/rawRequest。
+
+### 13.2 原生安全输入、Keychain 与验证
+
+- 新 helper 使用 NSSecureTextField 与 Security.framework。提供宿主私有的 collect/validate/store/load/remove 入口，秘密仅经匿名管道到宿主临时内存；UI 得到的只有 hasKey、别名、环境、市场、权限摘要与 enabled。禁止秘密进入 renderer、URL、参数、文件或全局 `process.env`。
+- service 分别为 `com.wenruiwei.tradingagent.claude.agent-trading`、`com.wenruiwei.tradingagent.deepseek.agent-trading`；account 为 `binance:<prod|testnet|demo>:<market>:<random-id>`。模型 Key、原 `.trading` 与另一产品项不复用。HMAC Key/Secret 作为一个受保护记录原子保存；不支持 PEM/文件私钥。保留 Keychain ACL 与 Agent 的 Security Mach 拒绝。
+- 一个 Agent 进程只选择一个 active Key 记录；market 可为 spot/usds/both，both 必须分别证实两种交易权限。不能把多个账户 Key 同时塞入同名变量或让 Agent 选 Key；换账户、市场许可或环境先停进程、递增 generation、重新验证后重启。
+- 受信 helper 用临时内存 HMAC-SHA256 签名查询固定 `https://api.binance.com/sapi/v1/account/apiRestrictions`，校时 GET `/api/v3/time`；拒绝重定向、任意 base URL、宽松 TLS、原始错误正文输出。实盘必要字段 `enableWithdrawals` 必须明确 false，`enableReading` 和所选 `enableSpotAndMarginTrading`/`enableFutures` 必须明确 true；`ipRestrict` 必须是 boolean，false 为显著警告。缺失/未知/网络失败不保存、不注入，不将 `canWithdraw` 等账户字段替代该证据。其他已知开关作为受限枚举摘要显示，不自动改交易所权限。
+- 建议关闭 `enableInternalTransfer`、`permitsUniversalTransfer` 等额外能力；显示其状态及风险。它们不是提现开关的别名；关闭提现不代表关闭划转。现货/杠杆共享权限也不能靠本 CLI 禁用 margin 命令就声称交易所已禁止杠杆。
+- 保存前与启用前重新校验，临时校验结果有效期最多 30 秒。没有权限接口的测试环境不适用 M1 只读例外，新交易向导暂不支持其保存/启用；合成测试无真实请求。权限查询的实际账户/地区支持仍由用户后续自行验证。
+- 非秘密状态放本产品 `agent-trading/state.json`，仅有 schemaVersion、opaque ref、环境、市场、enabled、generation、检查时间/原因码；不存真实 Key/Secret、签名、完整权限原文。该目录不加进 Agent 文件白名单。
+
+**未来文件：** 上述 core 新 helper/模块、`packages/ui/src/agent-trading/index.tsx`；Claude 新 `src/main/agent-trading.ts` 和现有 `index.ts`/`preload.ts`/`src/shared/types.ts`；DeepSeek 新 `desktop/src-tauri/src/agent_trading.rs`、现有 `main.rs`、新增 `permissions/agent-trading.json` 与本地 shell capability。调用方仍核对窗口/origin，Harness 远端 webview 没有秘密 getter。
+
+官方权限依据：[Get API Key Permission](https://developers.binance.com/en/docs/catalog/core-trading-wallet/api/rest-api/account)。接口权重按该固定官方端点/后续实现时最新官方资料建立预算，不沿用资产读取权重或猜测交易接口权重；本次未调用该接口。
+
+### 13.3 Claude 的具体注入点、Skills 与权限
+
+现状已读：`src/main/agent.ts` 的 `Agent.run()` 构建局部 `env`，`Options` 当前为 `skills: []`、`plugins: []`、`settingSources: []`；`PreToolUse` 和 `canUseTool` 都把写/命令交用户审批。`spawnClaudeCodeProcess` 通过 sandbox-exec 启动打包的原生 claude，`permissions.ts` 只允许工作区文件工具，系统 profile 也尚未放行额外 Skill/CLI 资源路径。
+
+计划改动：
+
+1. `index.ts` 在启动运行前从独立 manager 获取本次 generation 的交易凭据，在 `agent.ts` 的局部 env 里增加三个变量，`BINANCE_API_ENV` 必须为显式 `prod|testnet|demo`；仅传入本次原生 claude 子进程，不赋值 Electron 全局环境、不传 Broker/渲染进程。未启用、诊断无 Key、校验失效时完全不包含这三个键。`runtime.ts` 仅负责非秘密 PATH/资源和允许变量名称，不保存值。
+2. Forge 把固定 Skill 派生包、arm64 CLI、独立 helper 放 `Contents/Resources/agent-trading/`，原生二进制在 ASAR 外且为 0755。SDK 用显式 `plugins: [{type:'local', path:实际资源路径}]` 加载仅含该 Skill 的本地插件，`skills` 从空数组改为指定插件限定名，例如 `agent-trading:binance`，不是 `all`。保留 `settingSources: []`、独立 `CLAUDE_CONFIG_DIR`、关闭自动记忆、空 MCP；无需启用 user/project 源或访问 `~/.claude`。
+3. `permissions.ts` 为工具列表/工具策略增加仅该名称的 Skill 支持，并允许只读访问已校验的 bundle Skill/CLI 资源；不放宽 workspace 以外的任意用户路径。`agent.ts` 的 systemPrompt 删除“没有交易/禁止下单”的旧全局措辞，写明已启用自动模式及禁提现/不泄密规则。**只改 skills 数组不能完成集成。**
+4. 同时改 `PreToolUse` 和 `canUseTool`：受审 CLI 的绝对路径、固定已启用子命令、合法 schema/参数与新鲜许可满足时自动 allow，不逐笔询问。禁止只靠字符串前缀；完整解析 argv，拒绝管道、重定向、命令替换、复合命令、环境覆盖、`--profile`/base URL 覆盖等绕过。普通写文件/其他 Bash 保持原审批策略，`permissionMode` 保持 default，不使用 bypassPermissions。解析/校验失败拒绝该自动调用；不能据此承诺任意已获执行的脚本读不到 Key。
+5. 为 Bash 显式配置 SDK sandbox：`enabled: true`、`failIfUnavailable: true`、`allowUnsandboxedCommands: false`。网络只放行当前环境所需币安域名，采用 `strictAllowlist`，不为了运行 CLI 关闭文件隔离或全部网络限制。`autoAllowBashIfSandboxed` 不全局开启，自动批准在上述精确工具策略内完成。新 Binance 变量须可被这条命令继承，不被 credentials deny/mask 阻断；保留其他秘密（包括模型 Key）的子命令隔离。SDK 内层与现有外层 profile 叠加是否兼容，须以无真实 Key 的合成集成测试验证，不凭配置名字宣称通过。
+
+**未来文件：** Claude `src/main/{agent,agent-trading,runtime,permissions,index,processes,preload,diagnostics,events}.ts`、`src/shared/{types,redaction}.ts`、`forge.config.cjs`、`scripts/build.py`、新增插件资源。SDK 本地锁定 `0.3.329` 的类型声明已核对支持上述 `skills/plugins/sandbox` 项；官方 [Skills](https://code.claude.com/docs/en/agent-sdk/skills)、[Plugins](https://code.claude.com/docs/en/agent-sdk/plugins) 支持显式本地插件加载。发现的 Skill 名称与初始化事件必须实际验收，不能把示例限定名当已验证事实。
+
+### 13.4 DeepSeek 的具体注入点与环境清理适配
+
+现状已读：`desktop/src-tauri/src/main.rs` 的 `launch()` 使用局部 `Command` 与 `env_clear()`，随后设置 DSH/XDG/TMP；入口为 `desktop/runtime/desktop-entry.mjs` 的官方 `runProfile()`。本任务前的文件白名单继续有效，原只读 Broker 单独启动。
+
+**重要依赖事实：** 固定 `@deepseek-ai/dsh@0.2.2-rc.1` 的 `@deepseek-ai/dsh-subprocess` 使用 `/KEY|PASSWORD|SECRET|TOKEN/i` 清理子命令继承的环境。只向 Harness Node 注入两个秘密，工具 Bash/PTY 仍会丢失；`BINANCE_API_ENV` 本身不被这条名称规则过滤。官方服务允许显式 `spec.env` 在清理后覆盖，因此不修改包源码、不关闭清理规则，而使用产品侧扩展。
+
+计划：
+
+1. Rust `launch()` 在受信 manager 验证本次 generation 后，仅给 Harness 的 `Command.env` 注入三变量；不修改 HOME，不设 Rust 进程全局环境，不把变量交给 Broker。`--diagnostic-no-key` 和未启用模式不加载真实凭据。
+2. 新产品插件 `desktop/runtime/agent-trading-subprocess.mjs` 派生官方 `LocalSubprocessRuntime`，对 `spawn(spec)`/`spawnTerminal(spec)` 仅在已启用的这份 Harness 运行实例中显式补入三键，再委托原实现，保留同步/异步接口与终端/后代回收语义。通过 `runProfile.patchFiles` 的打包补丁替换原 subprocess provider，**不能在同一 Cordis context 同时挂两个 provider**（官方服务会拒绝重复注册）。该 service 不是天然的单会话身份边界，所有走该实例 provider 的工具/PTY/LSP 后代可能继承，所有同进程插件可读父环境；UI 必须说明启用/停用影响整个 Harness 实例，不能承诺只有一个 CLI/会话可见。不把秘密放补丁、JSON、持久配置或 spec 调试输出里。
+3. 本方案仅 Mac。已读本地提供方：darwin PTY 直接经 node-pty 启动；带环境的 `launch-request.json` 路径用于 Linux scope，不沿用为本产品方案。实现时必须以合成环境标记验证普通 spawn、Bash、PTY 和所有临时文件/日志没有意外序列化；有落盘就阻止启用并报告，不能把 0600 当作允许秘密文件的理由。
+4. 用官方 skill-filesystem 提供方的 `includeDefaultRoots: false` 和显式 `bundledSkillDir` 指向打包受控 Skill；只设 `DSH_BUNDLED_SKILL_DIR` 配合关闭默认根不够，因为该版本会忽略默认根环境值。通过同一产品资源补丁设置，不改现有用户 `.dsh/` 或旧部署。保留官方工具注册/安全模式；若自动命令能力需改官方可配置审批策略，限定于该自动交易模式，不使用全局不受限模式。
+5. `trading.rs` 的 Harness profile 只增加实际 bundle 内 CLI **文件**与 Skill **只读子树**，动态 canonicalize/转义；十个数据子目录、trading/Keychain 拒绝规则保持。新宿主 `agent-trading/` 状态/审计目录不开放给 Agent；不把整个资源目录、HOME 或用户配置加入白名单。
+
+**未来文件：** DeepSeek 新 `desktop/src-tauri/src/agent_trading.rs`、`desktop/runtime/agent-trading-subprocess.mjs`、`desktop/runtime/agent-trading.patch.yaml`；修改 `desktop/src-tauri/src/main.rs`、`trading.rs`、`desktop/runtime/desktop-entry.mjs`、`desktop/frontend/main.ts`、`desktop/scripts/build.py` 与资源声明。原 Harness npm 包与旧部署 `harness.py`/`.dsh/` 不改。环境适配器/patch 的运行兼容性尚未验证，是实施门槛。
+
+### 13.5 官方 Skill、CLI 与发布固定清单
+
+只计划启用 **一个**官方来源 Skill 的受审派生版，不把 spot/futures 两个参考页冒称两个独立官方 Skill：
+
+| 上游对象 | 固定版本/提交 | 计划用途与审核结果 |
+| --- | --- | --- |
+| `binance/binance-skills-hub` 的 `skills/binance/binance/SKILL.md` | `7d1b1f78d525f9e653b96819f91a549302fda1da`；frontmatter 2.1.0 | 已逐项阅读 SKILL、auth、spot/futures 参考页；派生后只保留现货/U 本位命令。现货用于行情/账户/订单，U 本位用于行情/持仓/订单与必要杠杆/保证金模式设置 |
+| `binance/binance-cli` | `f7c7e4ee5e36f27e7712cfa28c91b1bc2597ae87`；Cargo 2.3.0 | 已读 main、utils、custom_requests、profile；核对 spot/usds 命令分派到每个 SDK 调用，追查 wallet/sub_account 的危险分支；不运行 CLI |
+| `binance-sdk` | Cargo.lock 77.2.0；crate SHA-256 `b193f2f00dabd41539ba21afde0da32f28fc123fca016d74a9e7557b98b25c6d` | 已下载并按锁校验源码，无安装/执行；`binance-connector-rust` 对应 VCS `aec7a9d054821889474737ddba6cc0f38dbcf3cb`。逐一核对 spot 48、usds 95 个 REST method/path，另核对危险接口 |
+
+构建期获取以上固定提交，保存 provenance、许可证、派生补丁与每个文件/二进制哈希。新增 `agent-skills.lock.json`，产品构建从固定共享分发版本打包资源；本次不更新任何产品 Git SHA。未来共享功能提交后才分别升级产品锁文件，禁止相邻目录 link/file 生产依赖。
+
+上游与本产品的必要差异必须显式记录：删除运行时 curl/npm 安装元数据与教程；删除 profile create/view/active-file、`.env` 和任意 request 教程；只保留环境变量认证；将上游逐笔实盘确认改为已启用模式下自动执行，保留禁提现与不泄密要求。原上游文档/CLI 并不天然满足本产品规则。
+
+受限 CLI 由上述 Rust 源码派生后构建 macOS arm64 二进制，SDK 只开启 `spot`、`derivatives_trading_usds_futures` features，另用专用最小验证模块请求 apiRestrictions。删除未列出命令的分派/实现；不打包完整上游 CLI 再只隐藏帮助。完全去掉 profile 文件读写、任意 URL/签名 request、自定义 base path/private-key 文件、interactive/未校验 JSON 参数入口，HMAC 仅读三环境键，prod 不使用缺省推断。显式固定 API origin、method、path、query schema、禁止重定向；禁用写请求自动重试。必要 JSON 数组等参数须单独 schema 校验，不接受任意字段透传。源码/构建均不执行上游安装器。
+
+Claude 用 Forge extraResource；DeepSeek 用 Tauri 资源映射，二进制 0755、App 内自包含，构建检查不能链接用户 Homebrew 路径的 dylib。两个产品运行时 PATH 仅加入此二进制目录，不依赖宿主 Node/npm/Claude Code/CLI；不在运行时下载。
+
+**未来文件：** core 新 `agent-skills.lock.json`、`skills/binance/{SKILL.md,references/}`、`native/binance-agent-cli/{Cargo.toml,Cargo.lock,src/}`、`scripts/{prepare-agent-skills,audit-agent-skills}.mjs`；两产品构建文件见 13.3/13.4。锁定 SHA 是审查基线，不等于对其所有上游模块背书；未启用的其他 Hub Skill 不宣称已审计。
+
+### 13.6 出站、提现/划转禁用与能力限制
+
+生产仅使用 `api.binance.com`（现货与 SAPI 权限检查）、`fapi.binance.com`（U 本位）；测试/模拟常量经固定 SDK 源码核对为 `testnet.binance.vision`、`testnet.binancefuture.com`、`demo-api.binance.com`、`demo-fapi.binance.com`，按环境选择，不能混合试 Key。缺 SAPI 的测试交易向导仍按 13.2 阻止启用。这是计划地址清单，本次没有做公开或私有网络契约验证。
+
+受限 CLI 只保留附表标“计划启用”的接口；其余命令不分派、不构建成入口。整组 wallet、sub-account、margin-trading、convert、algo、coin/options/portfolio、支付/理财/链上及 WebSocket 命令均不开放；不把普通读取名称当成资金操作许可。特别禁止任意 `request --signed` 和 `BINANCE_*_BASE_PATH`，否则能够越过子命令限制或向任意服务器发送鉴权材料。
+
+CLI 出口/自动 Bash 白名单只是所带组件限制。Agent 已直接持 Key，即使只放币安域名，也可以自行对同域其他端点签名；域名过滤无法证明不调用提现/划转。提现硬底线依赖交易所确实不授予提现能力；建议关闭所有多余划转权限，无法由 App 保证交易所权限粗粒度限制之外的行为。不得把删掉 wallet 子命令写成“Agent 绝对无法提现/划转”的验收结论。
+
+**未来文件：** core `native/binance-agent-cli/src/{main,permissions,network,spot,futures_usds}.rs`、锁定清单与安全测试；Claude `permissions.ts`/`agent.ts`；DeepSeek 产品 subprocess 适配器和受控 profile 补丁。原 M1 `packages/core/src/network.ts`、只读 Broker 不变。
+
+### 13.7 权限复核与一键停用
+
+宿主记录 enabled 与 generation。启用前取新证据；每个受控 CLI 交易前校验新鲜证据（最多 30 秒），运行中宿主每 15 秒复核并在唤醒/回前台/鉴权失败时立即复核。429、超时、网络中断或证据过期进入暂停并停止带 Key Agent，不无限重试。轮询按官方限流和 Retry-After 调度，不能为了保证周期突破交易所限流。
+
+明确提现 true 的响应到达后：先持久化停用/递增 generation，阻断新启动与迟到响应，再 abort 当前查询，终止 Agent 的全部后代/PTY，确认退出，清除宿主临时引用，以无三变量环境重启；没有自动重新启用。启用需要新鲜无提现证据。若不能回收或状态无法持久化，保持失败/禁止新交易状态，提示用户立刻到币安撤销 Key。不得只改父进程 env 后把存活子进程当作已撤 Key。
+
+同一流程供一键停用使用；不自动撤单、平仓或划转。停用不等于删除交易所 Key；本机 remove 只删除该独立 service 项，可与保留但停用分开。App 崩溃、强制退出、系统睡眠或网络分区无法保证远端权限变化的实时发现，在途订单也无法回滚。不同产品的进程与 Key 互不控制。
+
+**未来文件：** core `agent-trading/{validation,lifecycle}.ts`；Claude `agent-trading.ts`/`agent.ts`/`processes.ts`/`index.ts`；DeepSeek `agent_trading.rs`/`main.rs`/`runtime/desktop-entry.mjs`；两端设置状态 UI。这些保证仅限本 App 管理的进程，不包括已泄漏 Key 的远端进程。
+
+### 13.8 审计、脱敏和订单结果
+
+在本产品 `agent-trading/audit.jsonl` 以 0600 记录受控通路的摘要：时间、产品/运行/环境/opaque 账户 ID、动作、交易对、方向、数量、clientOrderId、订单号、开始/成功/拒绝/结果未知。不记录 Key/Secret、签名、认证头、环境对象、完整 URL、请求体或原始响应。数量用 Decimal 字符串；只提交 quoteOrderQty 或 closePosition 时保留对应安全字段，未知基础数量与订单号为 null，不编造。摘要由 CLI 的参数/安全响应映射形成，宿主通过专用非秘密事件通路落盘，不让 Agent 获得日志目录写权限；事件不是不可伪造的交易所证明。
+
+执行前先写审计 intent，失败则阻断受控 CLI 后续交易；响应后写结果。超时或 ACK 丢失记 unknown，先按稳定 clientOrderId 查单，不自动重发写请求。同一 App 内序列与唯一 ID 降低重复风险，但两产品/绕过 CLI 的 Agent 无统一强制幂等。合约 algo 与普通订单分开字段/查询，不能把单个普通订单号当覆盖全部算法单。
+
+host stderr/SDK/tool 流先按 DTO 与内存中已知合成/真实秘密值过滤再记录/显示；需要精确值及常见编码过滤，币安 Key 没有 `sk-ant-` 前缀，不能沿用模型 Key 前缀过滤就算安全。过滤器不持久化秘密或指纹，原始 chunk 不进日志；禁止诊断输出整个 env。Agent 自编脚本仍可能编码/外传 Key 或绕开摘要，UI 明示本机审计不是完整账本，币安历史为准。
+
+**未来文件：** core `agent-trading/audit.ts`、CLI `src/audit.rs`、摘要 schema；Claude `events.ts`/`diagnostics.ts`/`src/shared/redaction.ts`/`agent-trading.ts`；DeepSeek 新 subprocess 适配器的输出过滤与非秘密摘要通路、Rust `agent_trading.rs`。不读取旧运行日志或连接文件做迁移，不向旧只读审计混写真实交易。
+
+### 13.9 实施验收与改动映射
+
+以下全是后续计划，**本次没有执行功能测试、构建、Skill/CLI 命令或任何交易所私有请求**。四仓一致性、固定源码审查与仅文档差异检查是本次能完成的验收。
+
+下表文件均为各自仓库内路径；core 的 `agent-trading/` 简写指 `packages/core/src/agent-trading/`，对应测试在 `packages/core/test/agent-trading/`；Claude 的主进程短文件名位于 `src/main/`；DeepSeek 的 Rust 短文件名位于 `desktop/src-tauri/src/`。标为新增的文件尚不存在。
+
+| 设计/测试点 | core 未来文件 | Claude 未来文件 | DeepSeek 未来文件 |
+| --- | --- | --- | --- |
+| 安全输入、独立 Keychain service、环境分离；原只读项不动 | `native/agent-trading-helper.swift`；`agent-trading/credentials.ts`；`test/agent-trading/credentials.test.ts` | `agent-trading.ts`、`index.ts`、`preload.ts`、`src/shared/types.ts` | `agent_trading.rs`、`main.rs`、`permissions/agent-trading.json` |
+| 提现 true/未知拒绝、交易权限、无 IP 警告；SAPI 缺失阻断 | `agent-trading/{validation,permissions}.ts`；对应合成测试 | `agent-trading.ts`；`scripts/tests.ts` | `agent_trading.rs` 的单元/诊断测试 |
+| 三变量仅注入 Agent；无 Key/诊断模式无值；不泄给 Broker/UI | `agent-trading/types.ts`；合成进程/秘密标记测试 | `agent.ts`、`runtime.ts`、`scripts/smoke-initialize.mjs` | `main.rs`、新 subprocess 适配器；普通 spawn/Bash/PTY 合成测试 |
+| Skill 发现、只加载指定 Skill、CLI 自动批准与越界拒绝 | `skills/binance/`、`agent-skills.lock.json`、CLI 解析/出站反向测试 | `agent.ts`/`permissions.ts`；真实无 Key 初始化验证 | 资源 patch、`desktop-entry.mjs`；官方服务挂载/清理回归 |
+| 官方 CLI 的提现/划转/任意签名 URL/profile 入口被删除 | `native/binance-agent-cli/`、`scripts/audit-agent-skills.mjs`、完整 method/path 快照/拒绝测试 | 发行资源/argv 与网络捕获测试 | 发行资源/profile/环境适配器测试 |
+| 一键停用、提现增权、网络过期、退出失败/重启/睡眠 | `agent-trading/lifecycle.ts` 及 fake-clock/竞态测试 | `processes.ts`、`agent.ts`、`index.ts`；后代检查 | `main.rs`/`agent_trading.rs`、PTY 树回收、无 Key 重启 |
+| 摘要/未知订单/不重试写请求；脱敏后才入流/日志 | `agent-trading/audit.ts`、CLI `audit.rs`；嵌套/分块/编码合成标记测试 | `events.ts`/`diagnostics.ts`/`redaction.ts` | 产品适配器/宿主摘要接收；不得采集正式日志原文 |
+| 原 M1 与 Agent 原功能回归、打包后离线资源/权限 | 原 M1 测试保持；新增 Agent 用例不得改其预期 | Forge/build、对话/普通审批/单实例/退出测试 | build、原 `cargo test`、M1 串行、Harness 嵌入/设置/PTY；文件白名单金丝雀 |
+
+测试使用自建合成凭据、mock/拦截传输、临时专用测试 Keychain 项及隔离数据，须在实际执行前按任务明确测试项创建/清理范围，不访问用户真实项。本次未创建或删除任何钥匙串项。用户自行做真实 Key/真实实盘验收；助手不代执行，源码审查不替代实际签名/账户接口可用性验证。任何失败按失败/跳过记录，不关闭内置安全机制换取通过。
+
+未解决的设计限制：Key 直接给 Agent 时，App 内硬限额、全量交易审计、全局幂等、远端瞬时撤权和不可泄漏都无法严格保证。这些不是待加一个正则即可消失的缺陷；若未来要强保证，需改成 Agent 不持签名 Key 的受控执行架构并另记录决定。
+
+### 13.10 固定源码审查与接口附表
+
+审查只读取官方公开源码，未安装/执行 Skill、CLI 或 SDK。拟启用来源唯一为 `binance` 的限定派生版；其余 Hub Skill 不加载。审查链条为 Skill 参考命令 → CLI enum/handler → `rest_client.<method>` → SDK `send_request` 的 HTTP method/path；下表不靠命令名猜路径。
+
+- [固定 SKILL.md](https://github.com/binance/binance-skills-hub/blob/7d1b1f78d525f9e653b96819f91a549302fda1da/skills/binance/binance/SKILL.md)、[auth.md](https://github.com/binance/binance-skills-hub/blob/7d1b1f78d525f9e653b96819f91a549302fda1da/skills/binance/binance/references/auth.md)、[spot.md](https://github.com/binance/binance-skills-hub/blob/7d1b1f78d525f9e653b96819f91a549302fda1da/skills/binance/binance/references/spot.md)、[futures-usds.md](https://github.com/binance/binance-skills-hub/blob/7d1b1f78d525f9e653b96819f91a549302fda1da/skills/binance/binance/references/futures-usds.md)。
+- [CLI main](https://github.com/binance/binance-cli/blob/f7c7e4ee5e36f27e7712cfa28c91b1bc2597ae87/src/main.rs)、[spot](https://github.com/binance/binance-cli/blob/f7c7e4ee5e36f27e7712cfa28c91b1bc2597ae87/src/spot.rs)、[U 本位](https://github.com/binance/binance-cli/blob/f7c7e4ee5e36f27e7712cfa28c91b1bc2597ae87/src/derivatives_trading_usds_futures.rs)、[utils](https://github.com/binance/binance-cli/blob/f7c7e4ee5e36f27e7712cfa28c91b1bc2597ae87/src/utils.rs)、[profile](https://github.com/binance/binance-cli/blob/f7c7e4ee5e36f27e7712cfa28c91b1bc2597ae87/src/profile.rs)、[custom request](https://github.com/binance/binance-cli/blob/f7c7e4ee5e36f27e7712cfa28c91b1bc2597ae87/src/custom_requests.rs)。
+- [SDK 固定源码](https://github.com/binance/binance-connector-rust/tree/aec7a9d054821889474737ddba6cc0f38dbcf3cb/src)：下表对应 `spot/rest_api/apis`、`derivatives_trading_usds_futures/rest_api/apis`，危险分支对应 wallet/sub_account。同名 GET 和 POST 必须按方法分别处理。
+
+上游原版并非无提现/划转：wallet 有外部提现、Travel Rule 提现、通用划转和 Dust 资产转换；sub-account 有主/子账户与托管子账户资金操作；通用 request 可签名任意 URL，profile create 会把 Key/Secret 写到 HOME 下的 `.binance` 文件。仅删除 Skill 教程或隐藏按钮不足以禁用。未来派生 CLI 删除这些分派/实现与 profile 文件功能，限定命令出口和环境；原 Skill 的在线安装、profile 认证与逐笔确认要求也必须在派生说明中逐条列出差异。
+
+以下“计划启用”只表示方案中保留，不是当前发行 App 已有该调用；其余全部从派生 CLI 删除。原版参考页中的其余命令组也全部关闭，不声称已逐行审计所有未启用组的每个 API。
+
+#### 现货：`binance-cli spot`
+
+| CLI 子命令 | 实际 HTTP 接口 | 派生版计划 |
+| --- | --- | --- |
+| `account-commission` | `GET /api/v3/account/commission` | 计划启用 |
+| `all-order-list` | `GET /api/v3/allOrderList` | 删除/不启用 |
+| `all-orders` | `GET /api/v3/allOrders` | 计划启用 |
+| `get-account` | `GET /api/v3/account` | 计划启用 |
+| `get-open-orders` | `GET /api/v3/openOrders` | 计划启用 |
+| `get-order` | `GET /api/v3/order` | 计划启用 |
+| `get-order-list` | `GET /api/v3/orderList` | 删除/不启用 |
+| `my-allocations` | `GET /api/v3/myAllocations` | 删除/不启用 |
+| `my-filters` | `GET /api/v3/myFilters` | 删除/不启用 |
+| `my-prevented-matches` | `GET /api/v3/myPreventedMatches` | 删除/不启用 |
+| `my-trades` | `GET /api/v3/myTrades` | 计划启用 |
+| `open-order-list` | `GET /api/v3/openOrderList` | 删除/不启用 |
+| `order-amendments` | `GET /api/v3/order/amendments` | 删除/不启用 |
+| `rate-limit-order` | `GET /api/v3/rateLimit/order` | 计划启用 |
+| `exchange-info` | `GET /api/v3/exchangeInfo` | 计划启用 |
+| `execution-rules` | `GET /api/v3/executionRules` | 删除/不启用 |
+| `ping` | `GET /api/v3/ping` | 计划启用 |
+| `time` | `GET /api/v3/time` | 计划启用 |
+| `agg-trades` | `GET /api/v3/aggTrades` | 计划启用 |
+| `avg-price` | `GET /api/v3/avgPrice` | 计划启用 |
+| `depth` | `GET /api/v3/depth` | 计划启用 |
+| `get-trades` | `GET /api/v3/trades` | 计划启用 |
+| `historical-block-trades` | `GET /api/v3/historicalBlockTrades` | 删除/不启用 |
+| `historical-trades` | `GET /api/v3/historicalTrades` | 计划启用 |
+| `klines` | `GET /api/v3/klines` | 计划启用 |
+| `reference-price` | `GET /api/v3/referencePrice` | 删除/不启用 |
+| `reference-price-calculation` | `GET /api/v3/referencePrice/calculation` | 删除/不启用 |
+| `ticker` | `GET /api/v3/ticker` | 删除/不启用 |
+| `ticker24hr` | `GET /api/v3/ticker/24hr` | 计划启用 |
+| `ticker-book-ticker` | `GET /api/v3/ticker/bookTicker` | 计划启用 |
+| `ticker-price` | `GET /api/v3/ticker/price` | 计划启用 |
+| `ticker-trading-day` | `GET /api/v3/ticker/tradingDay` | 删除/不启用 |
+| `ui-klines` | `GET /api/v3/uiKlines` | 计划启用 |
+| `delete-open-orders` | `DELETE /api/v3/openOrders` | 计划启用 |
+| `delete-order` | `DELETE /api/v3/order` | 计划启用 |
+| `delete-order-list` | `DELETE /api/v3/orderList` | 删除/不启用 |
+| `new-order` | `POST /api/v3/order` | 计划启用 |
+| `order-amend-keep-priority` | `PUT /api/v3/order/amend/keepPriority` | 计划启用 |
+| `order-cancel-replace` | `POST /api/v3/order/cancelReplace` | 计划启用 |
+| `order-list-oco` | `POST /api/v3/orderList/oco` | 删除/不启用 |
+| `order-list-opo` | `POST /api/v3/orderList/opo` | 删除/不启用 |
+| `order-list-opoco` | `POST /api/v3/orderList/opoco` | 删除/不启用 |
+| `order-list-oto` | `POST /api/v3/orderList/oto` | 删除/不启用 |
+| `order-list-otoco` | `POST /api/v3/orderList/otoco` | 删除/不启用 |
+| `order-oco` | `POST /api/v3/order/oco` | 删除/不启用 |
+| `order-test` | `POST /api/v3/order/test` | 计划启用 |
+| `sor-order` | `POST /api/v3/sor/order` | 删除/不启用 |
+| `sor-order-test` | `POST /api/v3/sor/order/test` | 删除/不启用 |
+
+#### U 本位：`binance-cli futures-usds`
+
+| CLI 子命令 | 实际 HTTP 接口 | 派生版计划 |
+| --- | --- | --- |
+| `account-information-v2` | `GET /fapi/v2/account` | 删除/不启用 |
+| `account-information-v3` | `GET /fapi/v3/account` | 计划启用 |
+| `futures-account-balance-v2` | `GET /fapi/v2/balance` | 删除/不启用 |
+| `futures-account-balance-v3` | `GET /fapi/v3/balance` | 计划启用 |
+| `futures-account-configuration` | `GET /fapi/v1/accountConfig` | 删除/不启用 |
+| `futures-trading-quantitative-rules-indicators` | `GET /fapi/v1/apiTradingStatus` | 删除/不启用 |
+| `get-bnb-burn-status` | `GET /fapi/v1/feeBurn` | 删除/不启用 |
+| `get-current-multi-assets-mode` | `GET /fapi/v1/multiAssetsMargin` | 计划启用 |
+| `get-current-position-mode` | `GET /fapi/v1/positionSide/dual` | 计划启用 |
+| `get-download-id-for-futures-order-history` | `GET /fapi/v1/order/asyn` | 删除/不启用 |
+| `get-download-id-for-futures-trade-history` | `GET /fapi/v1/trade/asyn` | 删除/不启用 |
+| `get-download-id-for-futures-transaction-history` | `GET /fapi/v1/income/asyn` | 删除/不启用 |
+| `get-futures-order-history-download-link-by-id` | `GET /fapi/v1/order/asyn/id` | 删除/不启用 |
+| `get-futures-trade-download-link-by-id` | `GET /fapi/v1/trade/asyn/id` | 删除/不启用 |
+| `get-futures-transaction-history-download-link-by-id` | `GET /fapi/v1/income/asyn/id` | 删除/不启用 |
+| `get-income-history` | `GET /fapi/v1/income` | 计划启用 |
+| `notional-and-leverage-brackets` | `GET /fapi/v1/leverageBracket` | 计划启用 |
+| `query-user-rate-limit` | `GET /fapi/v1/rateLimit/order` | 计划启用 |
+| `symbol-configuration` | `GET /fapi/v1/symbolConfig` | 计划启用 |
+| `toggle-bnb-burn-on-futures-trade` | `POST /fapi/v1/feeBurn` | 删除/不启用 |
+| `user-commission-rate` | `GET /fapi/v1/commissionRate` | 计划启用 |
+| `accept-the-offered-quote` | `POST /fapi/v1/convert/acceptQuote` | 删除/不启用 |
+| `list-all-convert-pairs` | `GET /fapi/v1/convert/exchangeInfo` | 删除/不启用 |
+| `order-status` | `GET /fapi/v1/convert/orderStatus` | 删除/不启用 |
+| `send-quote-request` | `POST /fapi/v1/convert/getQuote` | 删除/不启用 |
+| `adl-risk` | `GET /fapi/v1/symbolAdlRisk` | 删除/不启用 |
+| `asset-index` | `GET /fapi/v1/assetIndex` | 删除/不启用 |
+| `basis` | `GET /futures/data/basis` | 删除/不启用 |
+| `check-server-time` | `GET /fapi/v1/time` | 计划启用 |
+| `composite-index-symbol-information` | `GET /fapi/v1/indexInfo` | 删除/不启用 |
+| `compressed-aggregate-trades-list` | `GET /fapi/v1/aggTrades` | 计划启用 |
+| `continuous-contract-kline-candlestick-data` | `GET /fapi/v1/continuousKlines` | 删除/不启用 |
+| `exchange-information` | `GET /fapi/v1/exchangeInfo` | 计划启用 |
+| `get-funding-rate-history` | `GET /fapi/v1/fundingRate` | 计划启用 |
+| `get-funding-rate-info` | `GET /fapi/v1/fundingInfo` | 计划启用 |
+| `index-price-kline-candlestick-data` | `GET /fapi/v1/indexPriceKlines` | 删除/不启用 |
+| `kline-candlestick-data` | `GET /fapi/v1/klines` | 计划启用 |
+| `long-short-ratio` | `GET /futures/data/globalLongShortAccountRatio` | 删除/不启用 |
+| `mark-price` | `GET /fapi/v1/premiumIndex` | 计划启用 |
+| `mark-price-kline-candlestick-data` | `GET /fapi/v1/markPriceKlines` | 删除/不启用 |
+| `old-trades-lookup` | `GET /fapi/v1/historicalTrades` | 删除/不启用 |
+| `open-interest` | `GET /fapi/v1/openInterest` | 计划启用 |
+| `open-interest-statistics` | `GET /futures/data/openInterestHist` | 删除/不启用 |
+| `order-book` | `GET /fapi/v1/depth` | 计划启用 |
+| `premium-index-kline-data` | `GET /fapi/v1/premiumIndexKlines` | 删除/不启用 |
+| `quarterly-contract-settlement-price` | `GET /futures/data/delivery-price` | 删除/不启用 |
+| `query-index-price-constituents` | `GET /fapi/v1/constituents` | 删除/不启用 |
+| `query-insurance-fund-balance-snapshot` | `GET /fapi/v1/insuranceBalance` | 删除/不启用 |
+| `recent-trades-list` | `GET /fapi/v1/trades` | 删除/不启用 |
+| `rpi-order-book` | `GET /fapi/v1/rpiDepth` | 删除/不启用 |
+| `symbol-order-book-ticker` | `GET /fapi/v1/ticker/bookTicker` | 计划启用 |
+| `symbol-price-ticker` | `GET /fapi/v1/ticker/price` | 删除/不启用 |
+| `symbol-price-ticker-v2` | `GET /fapi/v2/ticker/price` | 计划启用 |
+| `taker-buy-sell-volume` | `GET /futures/data/takerlongshortRatio` | 删除/不启用 |
+| `test-connectivity` | `GET /fapi/v1/ping` | 计划启用 |
+| `ticker24hr-price-change-statistics` | `GET /fapi/v1/ticker/24hr` | 计划启用 |
+| `top-trader-long-short-ratio-accounts` | `GET /futures/data/topLongShortAccountRatio` | 删除/不启用 |
+| `top-trader-long-short-ratio-positions` | `GET /futures/data/topLongShortPositionRatio` | 删除/不启用 |
+| `trading-schedule` | `GET /fapi/v1/tradingSchedule` | 删除/不启用 |
+| `classic-portfolio-margin-account-information` | `GET /fapi/v1/pmAccountInfo` | 删除/不启用 |
+| `account-trade-list` | `GET /fapi/v1/userTrades` | 计划启用 |
+| `all-orders` | `GET /fapi/v1/allOrders` | 计划启用 |
+| `auto-cancel-all-open-orders` | `POST /fapi/v1/countdownCancelAll` | 删除/不启用 |
+| `cancel-algo-order` | `DELETE /fapi/v1/algoOrder` | 计划启用 |
+| `cancel-all-algo-open-orders` | `DELETE /fapi/v1/algoOpenOrders` | 计划启用 |
+| `cancel-all-open-orders` | `DELETE /fapi/v1/allOpenOrders` | 计划启用 |
+| `cancel-multiple-orders` | `DELETE /fapi/v1/batchOrders` | 删除/不启用 |
+| `cancel-order` | `DELETE /fapi/v1/order` | 计划启用 |
+| `change-initial-leverage` | `POST /fapi/v1/leverage` | 计划启用 |
+| `change-margin-type` | `POST /fapi/v1/marginType` | 计划启用 |
+| `change-multi-assets-mode` | `POST /fapi/v1/multiAssetsMargin` | 删除/不启用 |
+| `change-position-mode` | `POST /fapi/v1/positionSide/dual` | 删除/不启用 |
+| `current-all-algo-open-orders` | `GET /fapi/v1/openAlgoOrders` | 计划启用 |
+| `current-all-open-orders` | `GET /fapi/v1/openOrders` | 计划启用 |
+| `futures-tradfi-perps-contract` | `POST /fapi/v1/stock/contract` | 删除/不启用 |
+| `get-order-modify-history` | `GET /fapi/v1/orderAmendment` | 删除/不启用 |
+| `get-position-margin-change-history` | `GET /fapi/v1/positionMargin/history` | 删除/不启用 |
+| `modify-isolated-position-margin` | `POST /fapi/v1/positionMargin` | 删除/不启用 |
+| `modify-multiple-orders` | `PUT /fapi/v1/batchOrders` | 删除/不启用 |
+| `modify-order` | `PUT /fapi/v1/order` | 删除/不启用 |
+| `new-algo-order` | `POST /fapi/v1/algoOrder` | 计划启用 |
+| `new-order` | `POST /fapi/v1/order` | 计划启用 |
+| `place-multiple-orders` | `POST /fapi/v1/batchOrders` | 删除/不启用 |
+| `position-adl-quantile-estimation` | `GET /fapi/v1/adlQuantile` | 删除/不启用 |
+| `position-information-v2` | `GET /fapi/v2/positionRisk` | 删除/不启用 |
+| `position-information-v3` | `GET /fapi/v3/positionRisk` | 计划启用 |
+| `query-algo-order` | `GET /fapi/v1/algoOrder` | 计划启用 |
+| `query-all-algo-orders` | `GET /fapi/v1/allAlgoOrders` | 计划启用 |
+| `query-current-open-order` | `GET /fapi/v1/openOrder` | 计划启用 |
+| `query-order` | `GET /fapi/v1/order` | 计划启用 |
+| `test-order` | `POST /fapi/v1/order/test` | 计划启用 |
+| `users-force-orders` | `GET /fapi/v1/forceOrders` | 删除/不启用 |
+| `close-user-data-stream` | `DELETE /fapi/v1/listenKey` | 删除/不启用 |
+| `keepalive-user-data-stream` | `PUT /fapi/v1/listenKey` | 删除/不启用 |
+| `start-user-data-stream` | `POST /fapi/v1/listenKey` | 删除/不启用 |
+
+#### 原版危险分支：全部不启用
+
+这些是已追查的原版提现设置或资金操作接口，不能说原版 Skill 没有提现/划转，也不能把子账户资金移动都称为链上提现。以下分派与实现全部从派生 CLI 删除；其余 wallet/sub-account（包括只读入口）也不开放。
+
+| CLI 组/子命令 | 实际 HTTP 接口 | 禁用方法 |
+| --- | --- | --- |
+| `wallet disable-fast-withdraw-switch` | `POST /sapi/v1/account/disableFastWithdrawSwitch` | 删除整个组的命令分派、实现及 Skill 引用 |
+| `wallet enable-fast-withdraw-switch` | `POST /sapi/v1/account/enableFastWithdrawSwitch` | 删除整个组的命令分派、实现及 Skill 引用 |
+| `wallet dust-convert` | `POST /sapi/v1/asset/dust-convert/convert` | 删除整个组的命令分派、实现及 Skill 引用 |
+| `wallet dust-transfer` | `POST /sapi/v1/asset/dust` | 删除整个组的命令分派、实现及 Skill 引用 |
+| `wallet user-universal-transfer` | `POST /sapi/v1/asset/transfer` | 删除整个组的命令分派、实现及 Skill 引用 |
+| `wallet withdraw` | `POST /sapi/v1/capital/withdraw/apply` | 删除整个组的命令分派、实现及 Skill 引用 |
+| `wallet broker-withdraw` | `POST /sapi/v1/localentity/broker/withdraw/apply` | 删除整个组的命令分派、实现及 Skill 引用 |
+| `wallet withdraw-travel-rule` | `POST /sapi/v1/localentity/withdraw/apply` | 删除整个组的命令分派、实现及 Skill 引用 |
+| `sub-account futures-transfer-for-sub-account` | `POST /sapi/v1/sub-account/futures/transfer` | 删除整个组的命令分派、实现及 Skill 引用 |
+| `sub-account margin-transfer-for-sub-account` | `POST /sapi/v1/sub-account/margin/transfer` | 删除整个组的命令分派、实现及 Skill 引用 |
+| `sub-account sub-account-futures-asset-transfer` | `POST /sapi/v1/sub-account/futures/internalTransfer` | 删除整个组的命令分派、实现及 Skill 引用 |
+| `sub-account transfer-to-master` | `POST /sapi/v1/sub-account/transfer/subToMaster` | 删除整个组的命令分派、实现及 Skill 引用 |
+| `sub-account transfer-to-sub-account-of-same-master` | `POST /sapi/v1/sub-account/transfer/subToSub` | 删除整个组的命令分派、实现及 Skill 引用 |
+| `sub-account universal-transfer` | `POST /sapi/v1/sub-account/universalTransfer` | 删除整个组的命令分派、实现及 Skill 引用 |
+| `sub-account withdrawl-assets-from-the-managed-sub-account` | `POST /sapi/v1/managed-subaccount/withdraw` | 删除整个组的命令分派、实现及 Skill 引用 |
+| `request <method> <url> --signed` | 任意 method/host/path，包括上述危险路径 | 删除 `custom_requests` 与通用请求入口；禁止 base URL 覆盖 |
+| `profile create/view` | 本地文件操作，非交易所接口 | 删除 `profile.rs` 与 profile 文件读写/fallback；仅从三环境变量取值 |
+
+已对照两组上游 REST 调用共 143 项，计划保留 66 项，其余删除。保留集合没有提现或账户划转 endpoint；`modify-isolated-position-margin`、Convert、批量单、WebSocket 与其他写设置也未纳入首批。字段或枚举中的 `maxWithdrawAmount`、`TRANSFER` 不等于资金接口，按 HTTP method/path 分类，不能靠关键词误报或漏报。
+
+权限校验另外由受信宿主/helper（受限 CLI 如需自行复核则用单独最小实现）调用 `GET /api/v3/time` 与 `GET /sapi/v1/account/apiRestrictions`，不为此开放 wallet 整组。
+
+源码出处：[wallet](https://github.com/binance/binance-cli/blob/f7c7e4ee5e36f27e7712cfa28c91b1bc2597ae87/src/wallet.rs)、[sub_account](https://github.com/binance/binance-cli/blob/f7c7e4ee5e36f27e7712cfa28c91b1bc2597ae87/src/sub_account.rs)、SDK `wallet/rest_api/apis/{capital,travel_rule,asset,account}_api.rs` 与 `sub_account/rest_api/apis/*`。禁用方法是后续实现要求，本次没有修改或构建派生 CLI。
