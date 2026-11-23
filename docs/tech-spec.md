@@ -820,3 +820,275 @@ host stderr/SDK/tool 流先按 DTO 与内存中已知合成/真实秘密值过�
 权限校验另外由受信宿主/helper（受限 CLI 如需自行复核则用单独最小实现）调用 `GET /api/v3/time` 与 `GET /sapi/v1/account/apiRestrictions`，不为此开放 wallet 整组。
 
 源码出处：[wallet](https://github.com/binance/binance-cli/blob/f7c7e4ee5e36f27e7712cfa28c91b1bc2597ae87/src/wallet.rs)、[sub_account](https://github.com/binance/binance-cli/blob/f7c7e4ee5e36f27e7712cfa28c91b1bc2597ae87/src/sub_account.rs)、SDK `wallet/rest_api/apis/{capital,travel_rule,asset,account}_api.rs` 与 `sub_account/rest_api/apis/*`。禁用方法是后续实现要求，本次没有修改或构建派生 CLI。
+## 14. 只读数据源工具层（2026-11-23 设计，未实施）
+
+本节与业务第 12 节及 [ADR 0007](decisions/0007-readonly-data-tools.md) 配套，须用户确认后另行实施。本轮仅修改方案文档；没有安装供应商 Skill、执行 CLI、读取真实 Key、发认证数据请求、改产品代码或产品锁定 SHA。第 13 节币安 Agent 交易 Key 的注入例外**不适用于本节**。
+
+### 14.1 调研基线和官方依据
+
+| 编号 | 官方来源与本次核对范围 |
+| --- | --- |
+| G1 | [GMGN Agent API](https://docs.gmgn.ai/index/gmgn-agent-api)：查询/交易凭据区别、IPv4 限制。网页示例含安装 Skill 和写 `.env` 的建议，本方案不执行、不沿用。 |
+| G2 | [GMGNAI/gmgn-skills 固定源码](https://github.com/GMGNAI/gmgn-skills/tree/3a8cd516d640dd6d5322b9890ff819f860b61280)：逐项阅读 `skills/gmgn-token/SKILL.md`、`gmgn-market/SKILL.md`、`gmgn-track/SKILL.md` 的查询/限流部分及[OpenApiClient.ts](https://github.com/GMGNAI/gmgn-skills/blob/3a8cd516d640dd6d5322b9890ff819f860b61280/src/client/OpenApiClient.ts)、[signer.ts](https://github.com/GMGNAI/gmgn-skills/blob/3a8cd516d640dd6d5322b9890ff819f860b61280/src/client/signer.ts)，核对路径、权重和认证；只是只读研究，未运行。 |
+| H1 | [Cohort intelligence](https://docs.coinmarketman.com/endpoints/cohort-intelligence)：当前分群 ID、summary、bias-history、coin/segment metrics 及时间窗语义。 |
+| H2 | [Position/market data](https://docs.coinmarketman.com/endpoints/positions-and-market-data)、[Wallet data](https://docs.coinmarketman.com/endpoints/trader-and-wallet-data)：全市场指标、钱包结构、快照周期。 |
+| H3 | [限流/套餐](https://docs.coinmarketman.com/endpoints/rate-limits-and-pricing)、[API dashboard](https://docs.coinmarketman.com/api-dashboard-how-to-use)：额度、头部与重置日；不读取用户后台。 |
+| H4 | [官方使用条款](https://coinmarketman.com/terms-of-service/)：按适用要求注明 Powered by HyperTracker；再分发、转售或对外发布前核对许可，不把个人订阅当商用授权。 |
+| A1 | [AiCoin 快速开始](https://docs.aicoin.com/quickstart)、[签名](https://docs.aicoin.com/apis/generate-signature)：API base、HmacSHA1 与认证参数，只核对算法，不复制示例 Key。 |
+| A2 | [币种接口](https://docs.aicoin.com/apis/coins)：资金费率、聚合持仓、实际爆仓历史；[特色接口](https://docs.aicoin.com/apis/features)：多空比、大单、信号及禁止的提醒写接口。 |
+| A3 | [公开套餐表](https://www.aicoin.com/zh-Hans/opendata)：每分钟/月额度；端点权限仍需另查，不以总配额推断全部接口可用。 |
+| D1 | [Harness tools 服务文档](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/core/tools/README.md)、[官方 MCP client](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/mcp/mcp-client/README.md)。master 会变化，以下结论以本机已打包 **0.2.2-rc.1** 的公开类型/实现核对为准，不声称核验了未安装的稳定版 0.2.2。 |
+| C1 | [Claude Agent SDK 自定义工具](https://code.claude.com/docs/en/agent-sdk/custom-tools)；已打包 SDK **0.3.329** 的 `sdk.d.ts` 中 `createSdkMcpServer`/`tool`/`mcpServers`。不升级 SDK。 |
+
+官方文档公开响应仅用于理解契约，不作为未经去敏的用户样本提交。研究用克隆/下载在忽略的 `.build/` 下，不进版本控制。供应商可能改变字段和套餐，实施前复核；缺失的错误码/计费语义列为未知，不编造。
+
+### 14.2 分层与拟建目录
+
+```text
+原生设置面板 ──保存/删除──> 本产品 Keychain（<bundle>.data-providers）
+                                 │ 仅可信 Broker 读取
+Claude 主进程 MCP handler ─┐       v
+                         ├──> 固定 data.query -> DataService
+Harness 产品 Cordis Tool ──┘        │ schema/权限/预算/缓存/归一化
+  （匿名管道经 Rust 宿主转发）      v
+                         GMGN / HyperTracker / AiCoin（预留）
+                                 │ 固定 HTTPS 只读路径
+                                 v
+                         有上限的安全 DTO -> Agent / 模型
+未来 Collector ──同一接口+单独额度──┘（本次只定义接口）
+```
+
+每个 App 运行自己的 Broker；新数据方法与已有只读交易所方法分域、分能力授权。数据凭据不进 Agent/MCP 插件进程、Rust 宿主、Electron 主进程、renderer 或环境变量。原生安全输入 helper 在保存时必然短暂持有输入，只以受控管道交给 Broker 或直接保存 Keychain；不经 UI IPC 返回秘密。Broker 查询时才从本产品 Keychain 取秘密，内存不落盘。不能承诺 JS 字符串可可靠原地擦除，最小存活期、禁止 dump 是必要缓解。
+
+```text
+packages/core/src/data/
+  types.ts          # 输入/输出与 consumer 契约，无框架类型
+  registry.ts       # 15 个精选工具及固定 endpoint allowlist；首批 active=9
+  service.ts        # schema -> budget/cache/provider -> DTO
+  auth.ts           # Broker 私有凭据句柄与供应商认证
+  limits.ts         # 权重桶、429 冷却，不向 Agent 导出
+  budget.ts         # 账期/进程间协调和每 App 月份额
+  cache.ts          # 仅短期内存 LRU、并发去重
+  errors.ts         # 对外错误码/固定人话文案
+  normalize.ts      # 小数、时间、三态、单位与截断
+  gmgn.ts           # 固定查询适配
+  hypertracker.ts  # 固定 JSON 查询适配
+  aicoin.ts         # 预留契约；第一版拒绝执行，不发送请求
+  collector.ts      # 仅采集复用类型，无任务调度
+packages/core/test/data/  # 合成测试与严格去敏的结构样本
+packages/ui/src/data-providers/ # 状态/套餐/删除 UI，不含秘密输入框
+native/data-provider-helper.swift # 原生输入/Keychain，按产品 service 隔离
+integrations/broker.ts           # 可信数据服务实例与宿主能力分流
+```
+
+以上都是**计划新建/修改**，本次不创建这些实现。core provider 不 import Electron、Tauri、Claude SDK、Cordis、React 或供应商 CLI。现有 pnpm workspace/Git SHA 引用方式不变，开发通过后才在两产品各自升级固定完整 SHA；没有相邻目录运行依赖。
+
+### 14.3 类型与 Broker 能力契约（文档示意）
+
+```ts
+type Provider = 'gmgn' | 'hypertracker' | 'aicoin';
+type Consumer = 'claude-agent' | 'deepseek-agent' | 'collector';
+type ActiveTool =
+  | 'gmgn.token_overview' | 'gmgn.token_security' | 'gmgn.trending'
+  | 'gmgn.smart_money_activity' | 'gmgn.kol_activity'
+  | 'hypertracker.cohort_bias_current' | 'hypertracker.cohort_bias_history'
+  | 'hypertracker.coin_position_metrics' | 'hypertracker.wallet_profile';
+type ReservedTool =
+  | 'aicoin.funding_compare' | 'aicoin.open_interest' | 'aicoin.liquidations'
+  | 'aicoin.long_short_ratio' | 'aicoin.big_orders' | 'aicoin.market_signals';
+// ToolInputs/ToolOutputs 为 14.4 各行的逐工具 schema 映射，不是 Record<string, any>。
+interface DataQuery {
+  query<T extends ActiveTool | ReservedTool>(
+    toolName: T, args: ToolInputs[T], signal?: AbortSignal
+  ): Promise<DataResult<ToolOutputs[T]>>;
+}
+interface DataResult<T> {
+  provider: Provider; tool: ActiveTool | ReservedTool; queryId: string;
+  asOf: number | null; fetchedAt: number; expiresAt: number;
+  freshness: 'fresh' | 'stale' | 'unknown'; cacheAgeMs: number;
+  partial: boolean; truncated: boolean; warnings: string[];
+  requestedRange?: [number, number]; returnedRange?: [number, number];
+  nextCursor?: string; sourceSemantics: string; data: T;
+}
+interface ProviderAdapter {
+  readonly provider: Provider;
+  // 仅 Broker 内部；plan 产生固定 endpointId，不接受 URL/method/headers。
+  plan(tool: ActiveTool | ReservedTool, validatedArgs: unknown): ReadPlan;
+  execute(plan: ReadPlan, context: TrustedQueryContext): Promise<NormalizedResult>;
+}
+interface CredentialVault { // 仅 Broker 内部，不导出到 Agent/UI 的包入口
+  withCredential<T>(ref: CredentialRef, use: (value: ProviderCredential) => Promise<T>): Promise<T>;
+  remove(ref: CredentialRef): Promise<void>;
+}
+interface CollectorPort { // 仅接口预留；首批 consumer 配额=0
+  queryBatch(requests: readonly CuratedQuery[], context: CollectorContext): AsyncIterable<DataResult<unknown>>;
+}
+```
+
+`Consumer`、credentialRef、quotaGroupId 来自宿主绑定，不能由模型参数选择或冒充；取消信号不通过 JSON 序列化，协议另有绑定 queryId 的 cancel。统一金额/价格/比率为十进制字符串或 null，时间 UTC 毫秒，单位显式字段；计数须安全整数，否则十进制整数字符串。供应商未给单位或基准用 `unknown`，不把 null 变 0。
+
+Broker Agent capability 只放行 `data.query(toolName,args)` 和取消自己查询，不向其开放原管理协议或秘密读取。宿主设置 capability 才有固定 `data.beginConnect(provider)`、`data.status()`、`data.configureQuota(nonSecretConfig)`、`data.removeCredential(provider,ref)`；原生录入结果只返回凭据引用/保存成功。宿主来源校验、管道角色、方法白名单均需在服务端做，不能靠前端隐藏按钮。不存在 `getKey`、`rawRequest`、`sign`、任意 host/path/header 或可由调用方指定的 Keychain service。
+
+Keychain service：`com.wenruiwei.tradingagent.claude.data-providers` 和 `com.wenruiwei.tradingagent.deepseek.data-providers`；account=`provider:random-id`。元数据只存 provider、随机引用、套餐、额度组、hasCredential/状态，路径为各自数据目录 `trading/data-providers/`；该目录继续处于 Agent 文件拒绝范围。删除后递增 generation、取消请求、丢弃缓存/迟到响应，防旧结果重新变成“已连接”。钥匙串移除不是供应商撤销，也不删除另一产品保存项。
+
+### 14.4 工具、实际接口、字段和上限
+
+公共参数：拒绝未知字段/任意 URL/超长地址和字符串；链/分群/时间窗/排序/信号类型均受 schema 约束。EVM 地址和 Solana 地址按链验证，保留用于查询的用户目标地址只在请求和受控工具结果中，不写日志。limit 有默认和硬上限。游标由 Broker 返回有时效的本地随机引用，绑定 provider/tool/参数/凭据 generation，不让模型传任意上游 URL 或跨查询复用 token；不自动翻完全部页面。
+
+**GMGN base `https://openapi.gmgn.ai`，来源 G1/G2；仅以下 6 条路径。** 首批链 `sol/bsc/base`，其他链待独立验证，不从源码枚举直接全开。
+
+| 工具 | 固定 GET 路径与上游参数 | 字段映射和语义 | 出站成本 / 模型输出上限 |
+| --- | --- | --- | --- |
+| `gmgn.token_overview` | `/v1/token/info` + `/v1/token/pool_info`；`chain,address` | `price.price→priceUsd`（不是把 price 对象直接转数字）；`circulating_supply,total_supply,holder_count,liquidity`；主池来自 pool info。市值仅在价格/流通量齐全时 Decimal 相乘，`marketCapDerived=true`，不猜 FDV；creation/open timestamp 秒转 ms。 | 最多 2 GET，各权重 1；1 对象 4 KiB |
+| `gmgn.token_security` | `/v1/token/security`；`chain,address` | `is_honeypot,owner_renounced` 的 yes/no/unknown；`renounced_mint,renounced_freeze_account` 按官方类型映射三态；`buy_tax,sell_tax` 保留分数单位；`top_10_holder_rate,rug_ratio`。不支持某链的字段为 null。 | 1 GET，权重 1；12 标志/4 KiB |
+| `gmgn.trending` | `/v1/market/rank`；`chain,interval`，仅固定排序与受限 limit | 排名/合约/符号和可用的价格、成交、流动性、持有人字段；缺字段不计算伪精确排名指标。 | 1 GET，权重 3；默认10、最多20行/12 KiB |
+| `gmgn.smart_money_activity` | `/v1/user/smartmoney`；`chain,limit≤100` | `maker,side,base_address,base_token.symbol,amount_usd,token_amount,price_usd,timestamp,maker_info.tags`；side 在本地筛选，不伪造上游 side 参数。 | 1 GET，权重 1；默认10、最多20行/8 KiB |
+| `gmgn.kol_activity` | `/v1/user/kol`；`chain,limit≤100` | 同上，额外可用的 KOL 昵称限长；只标“最近样本”，不宣称全部交易或穷尽历史。 | 1 GET，权重 1；默认10、最多20行/8 KiB |
+
+`overview` 组合请求逐跳预算，不因一次工具调用算 1；部分失败注明哪个子结果缺失，不把缺失池数据当零流动性。GMGN 成功 JSON envelope `code===0` 后才解析 `data`，HTTP 200 不能单独作为成功证据。名称/社交文本只作不可信数据，不附可执行命令、不自动访问外链。字段兼容性实施时用合成 schema 测试锁定。
+
+**HyperTracker base `https://ht-api.coinmarketman.com`，来源 H1/H2。** 当前文档用 segments 路径，不采用旧文章中的 `/cohorts/metrics`。只用 JSON，不启用 CSV/S3 重定向导出。
+
+| 工具 | 固定 GET 路径与上游参数 | 字段映射和语义 | 出站成本 / 模型输出上限 |
+| --- | --- | --- | --- |
+| `hypertracker.cohort_bias_current` | `/api/external/segments/{segmentId}/summary`；`positionAge`；分群目录 `/api/external/segments` 最多每日取一次并缓存 | ID 目前1–16且须存在于目录；`openPerpsSummary.perpBias,exposureRatio,countOpenPositions,countTradersInPosition,totalValue,totalLongValue,totalActivePerpEquity,bySide`。bias 有符号，非0–1份额；全市场，不接收 coin。重叠汇总字段不相加。 | 每个 cohort 1 GET，最多4；冷目录额外1；4组/8 KiB |
+| `hypertracker.cohort_bias_history` | scope=market：`/api/external/segments/{segmentId}/bias-history`；scope=coin：`/api/external/position-metrics/coin/{coin}/segment/{segment}`；`start,end` ISO8601、`limit,nextCursor,positionRecencyTimeframe` | market 按 `historySnapshotStructure` 列名解码 `history`，得到 timestamp/bias/exposureRatio/openValue/openLongValue/openShortValue/activePerpEquity；coin 用 metrics 中长短仓数量/价值/规模。不得为 coin 模式伪造供应商 bias。 | 1 GET；默认24、最多96点/16 KiB，时间窗≤7天 |
+| `hypertracker.coin_position_metrics` | `/api/external/position-metrics/coin/{coin}`；必需 start，可选 end、limit、nextCursor | `metrics[].createdAt,coin,positionCount,positionCountLong,totalPositionValue,totalPositionValueLong,totalPositionSize,totalPositionSizeLong,totalFunding,totalUnrealizedPnl`；short 仅在总数与 long 都可用且语义相同才相减并标 derived。总值包含双方，不冒充单边 OI 或直接据此判断看多。 | 1 GET；默认24、最多96点/16 KiB，时间窗≤7天 |
+| `hypertracker.wallet_profile` | `/api/external/wallets`；`address` 精确匹配、`limit=1` | `items[0]` 的 segments、showName/verified、perpEquity、perpMarginEquity、totalEquity、perpBias、openValue、sumUpnl、countOpenPerps、closestLiq.{coin,progress}、exposureRatio；两种权益分别保留，不互相替代；空 items 明确 not_found。 | 1 GET；1画像/6 KiB，不拉 fills/历史批量导出 |
+
+market 时间窗是“每个快照按最近开仓资格筛钱包，再计算这些钱包的完整状态”；coin/segment metrics 的滚动仓位窗口按该接口说明呈现，不能当完全相同群体。`positionAge/positionRecencyTimeframe` 只取 all/24h/7d/30d。快照约 15–20 分钟不是实时 tick；响应没有可证实的供应商时点就 `asOf=null`、freshness=unknown，不用 fetchedAt 冒充。
+
+**AiCoin base origin `https://open.aicoin.com`，来源 A1/A2。以下是完整路径，已经包含 `/api`。全部只预留，不注册/调用。**
+
+| 工具 | 固定 GET 路径与参数 | 字段映射和模型上限 |
+| --- | --- | --- |
+| `aicoin.funding_compare` | `/api/upgrade/v2/futures/funding-rate/history`；每个供应商格式 symbol（如合约+交易所）、interval=`15m/30m/8h`、limit、start_time/end_time 毫秒；最多3合约 | `data` 的 time/open/high/low/close，保持资金费率 OHLC 口径；每合约最多12点，总36点/12 KiB。非结算周期未知时不年化，不把 close 说成当前结算费率。 |
+| `aicoin.open_interest` | `/api/upgrade/v2/futures/open-interest/aggregated-stablecoin-history` 或 `/api/upgrade/v2/futures/open-interest/aggregated-coin-margin-history`（按 margin 二选一）；symbol=币种、interval=`1m/15m/30m`、limit、start_time/end_time | time/OHLC 和保证金类别；公开说明未明确数值单位的部分用 unit=unknown，不猜 USD；最多48点/8 KiB。 |
+| `aicoin.liquidations` | `/api/upgrade/v2/futures/liquidation/history`；合约 symbol、interval=`2m/15m/30m`、limit、start_time/end_time | time/long_liquidation_usd/short_liquidation_usd；实际强平 USD，不接“预计强平图”冒充已发生；最多48点/8 KiB。 |
+| `aicoin.long_short_ratio` | `/api/v2/mix/ls-ratio`；无业务参数，不能添加文档没有的 coin/exchange 过滤 | `data.detail.last,last_day,last_week`；ratioBasis=provider_unspecified，不当作 HT bias；1对象/2 KiB。 |
+| `aicoin.big_orders` | `/api/v2/order/bigOrder`；symbol=供应商交易对标识；上游文档是最近100条，没有假定 server limit | list 的 start_time、trade_type（spot/futures/others市场类型，非方向）、depth_type（委单方向）、depth_price/depth_state、depth_amount（合约为张）、depth_vol（币量）、depth_turnover（USD）、last_amount/trade_amount 等；本地只取20行/8 KiB，未知方向枚举保留unknown。 |
+| `aicoin.market_signals` | `/api/v2/signal/changeSignal`；type 固定枚举1–12/17/18/23/24内最多3项、currency=usd | list 的 id/key/created_at/type/price/trade/degree_24h，加受限说明字段；合并排序后20行/8 KiB；不创建个性化提醒。 |
+
+所有 AiCoin 时间范围默认24小时、硬限7天；有时间参数的接口才传时间，不向多空比/大单/异动接口臆造过滤。limit 默认≤工具上限；历史需分页时只返回游标，不自动遍历。新增 endpoint 的套餐权限/单位需实施前再确认，未确认不启用。
+
+**写接口不能只按 HTTP 方法判断。** AiCoin 官方 `GET /api/v2/signal/addSignalAlert`、`GET /api/v2/signal/delSignalAlert` 也是写操作，始终不在 allowlist；提醒配置/订阅列表也非本期用途。GMGN `/v1/trade/*`、条件单/发币/钱包签名接口不进入库；不提供通用请求兜底。为避免归一化错误造成交易语义，以上工具也不挂接任何订单动作。
+### 14.5 认证、错误映射与出站边界
+
+固定 HTTPS origin/path + URLSearchParams 构建请求；禁止调用方 URL、重定向（含跨主机 302）、代理配置、任意请求头/正文及自动跟随响应链接。响应体限 512 KiB、单跳超时 10 秒、整个工具 30 秒，全部受取消信号控制；fan-out 串行或有限并发，不能产生无限排队。HTTP 只在 Broker 内；原始认证头、签名 URL、响应正文、错误栈中的请求对象不出 Broker。
+
+| 供应商 | 认证与成功契约 | 错误映射与行动 |
+| --- | --- | --- |
+| GMGN | 查询只用 `X-APIKEY`；每次 `timestamp` 为 Unix 秒、`client_id` 为 UUID（源码说明时间容差±5秒）；不收 GMGN_PRIVATE_KEY、不生成签名。JSON `code===0` 才成功。 | 401/AUTH_KEY_INVALID/AUTH_INVALID→AUTH_INVALID；403/AUTH_IP_BLOCKED→IP_BLOCKED；403/PLAN_UPGRADE_REQUIRED→NOT_ENTITLED；400/CHAIN_NOT_SUPPORTED/BAD_REQUEST→INVALID_INPUT；429/RATE_LIMIT_EXCEEDED、RATE_LIMIT_BANNED、RATE_LIMIT_BANNED_MAX→COOLDOWN；500/502→UPSTREAM_UNAVAILABLE。遇未知签名要求为契约异常，停止而非索要私钥。**本 provider 所有错误均不自动重试**。 |
+| HyperTracker | `Authorization: Bearer <token>`；结构校验后才归一化；只限固定 JSON 路径。 | 401→AUTH_INVALID；403→ACCESS_DENIED（只有明确套餐证据才映射 NOT_ENTITLED）；429 或已文档化 rate_limit_exceeded→COOLDOWN，尊重 retry_after 与 X-RateLimit-Reset 较晚值；5xx/网络/超时→对应可恢复错误。仅网络/5xx 可做至多1次带抖动的 GET 重试，每次重新占预算；429/月用尽不自动重放。官方未公布完整月额度错误码，不杜撰状态码，证据不足→UPSTREAM_REJECTED。 |
+| AiCoin（预留） | 认证 query：AccessKeyId、SignatureNonce、Timestamp、Signature。按官方样例，`AccessKeyId=<id>&SignatureNonce=<nonce>&Timestamp=<秒>` 做 HmacSHA1，**先转小写 hex，再对 hex 的 ASCII 文本做 Base64**，不是 Base64 原始20字节摘要。nonce 用安全随机数；时间有效约30秒；逐值 URL 编码一次。 | 旧 `/api/v2` 家族以 `success`/`errorCode` 判业务结果，upgrade 家族以 `code==="0"` 判结果；HTTP200也可能业务失败。401/明确认证失败→AUTH_INVALID；明确权限证据→NOT_ENTITLED；429→COOLDOWN；月额度明确耗尽→QUOTA_EXHAUSTED。完整业务错误目录未公开核实，未知→UPSTREAM_REJECTED；不按消息子串推测后循环签名重试。首批直接 FEATURE_RESERVED，0 HTTP。 |
+
+通用错误还包括 NOT_CONFIGURED、UNVERIFIED、QUOTA_UNKNOWN、BUDGET_COORDINATION_UNAVAILABLE、TIMEOUT、NETWORK_UNAVAILABLE、SCHEMA_CHANGED、NOT_FOUND、CANCELLED、RESPONSE_TOO_LARGE。对外只返回固定 code、人话 message、可用时 retryAt 和 requestId，不转发供应商原始 message/响应/URL。日志白名单字段为 UTC、provider、工具名、内部 endpointId、状态、耗时、缓存命中、估计成本、剩余预算/冷却；**不记地址、账户、金额、参数、完整 URL、正文、认证头或 Key/Secret**。过滤是第二层，不代替不采集：丢弃已知秘密值和 Bearer/X-APIKEY/AccessKeyId/Signature 等形态，未知栈/文本不写入。
+
+GMGN 的 `X-RateLimit-Reset` 为 Unix 秒；同时有 body.reset_at/Retry-After 时取较晚截止，再加1秒时钟余量。头缺失/非法不立即解封，进入至少5分钟保守暂停并提示“准确恢复时间未知”；服务明确更长则服从更长。任一429立刻取消同组尚未发送的请求、写入共享 cooldown，结束当前查询；到期不自动重试。本地时钟漂移不能使截止提前。官方描述冷却中继续请求会逐次延长，最严重情况下重置5分钟封禁，故不能复用上游 CLI 的短等待后自动重试逻辑。
+
+### 14.6 限流预算表与两个 App 共用 Key
+
+**单位和假设：** 每个真实出站请求计次，缓存命中不计次；重试、验证连接、目录刷新也计费。工具 fan-out 在计划阶段显示成本上界，发送前逐跳原子预留，不因“一个工具”算一次。未证实退款的失败/取消在途请求照计，不在异常时返还额度。HyperTracker 的 API token 不是模型 token，所选普通 JSON 路径暂按每出站1 token预留，实施前须以官方后台/接口说明确认倍率；未知倍率不显示精确可用，不能拿假设当计费保证。
+
+拟用 40% Claude + 40% DeepSeek + 20% 预留；各 App 不自动挪用，未来采集首期仍为0。每分钟是节流上限，不要求把额度花满；同时遵守供应商秒级/滑动窗口、账号/Key总桶和账期额度。
+
+**GMGN（G2）：rate/capacity 的单位分别为权重/秒、最大突发权重；下表分钟是补充权重换算，不是请求数。**
+
+| 套餐 | 官方 rate / capacity | 每分钟补充权重 | Claude / DeepSeek / 预留（权重/分钟） | 官方月额度 |
+| --- | --- | --- | --- | --- |
+| Free（暂定保守配置，非账户确认） | 5 / 5 | 300 | 120 / 120 / 60 | 本次官方资料未公布 |
+| Plus | 20 / 20 | 1,200 | 480 / 480 / 240 | 未公布 |
+| Pro | 50 / 50 | 3,000 | 1,200 / 1,200 / 600 | 未公布 |
+
+全局突发始终≤5/20/50，不将容量简单分成40%导致权重3的热门永远不能执行；各 App 另受分钟份额、调度和全局桶制约。每次 overview 权重最多2、security1、trending3、smartmoney1、kol1。月预算建议 **本地 30,000 出站次/月**，两端各12,000、预留6,000；待用户批准并定义本地月界，**与官方未公布月限额不同**。未知官方限制仍需服从动态响应，不承诺30,000一定可用；用户“100U个人条件”不能换算成 Plus/Pro 权益。
+
+**HyperTracker（H3）：请求/分钟；月单位为供应商 API tokens。用户暂称 Surge，待核对。**
+
+| 套餐 | 官方每分钟 | 官方月额度 | 每 App 每分钟 / 每 App 月份额 | 20%预留每分钟 / 月 |
+| --- | --- | --- | --- | --- |
+| Free | 未公布（表中 X） | 非月制：100/日 | 日份额40；分钟需确认，不猜数 | 20/日，分钟待确认 |
+| Pulse | 60 | 50,000 | 24 / 20,000 | 12 / 10,000 |
+| Surge（暂定） | 100 | 150,000 | 40 / 60,000 | 20 / 30,000 |
+| Flow | 200 | 400,000 | 80 / 160,000 | 40 / 80,000 |
+| Stream | 500 | 2,000,000 | 200 / 800,000 | 100 / 400,000 |
+
+Free 不虚构“每月3,000”，不把未公布分钟限额设为无限。首次实际启用前确认请求/token 倍率、resetDate/时区与已用量；后台有其他调用也要扣除，不能只看本机。预留额度不是额外赠送，当前不启用 WebSocket/Webhook。
+
+**AiCoin（A3）：请求数；仅容量设计，不代表六个接口的套餐授权。当前未开通，实际分配0。**
+
+| 套餐 | 官方每分钟 | 官方月次数 | 每 App 每分钟 / 月份额 | 20%预留每分钟 / 月 |
+| --- | --- | --- | --- | --- |
+| 免费 | 15 | 20,000 | 6 / 8,000 | 3 / 4,000 |
+| 基础 | 30 | 20,000 | 12 / 8,000 | 6 / 4,000 |
+| 标准 | 80 | 500,000 | 32 / 200,000 | 16 / 100,000 |
+| 高级 | 300 | 1,500,000 | 120 / 600,000 | 60 / 300,000 |
+| 专业 | 1,200 | 3,500,000 | 480 / 1,400,000 | 240 / 700,000 |
+
+AiCoin 月请求量必须持久化、发送前预留；所有返回错误/重试也纳入保守统计。账期不假定每月1日/UTC，后续根据供应商 reset 元信息配置，跨账期原子切换。应用重装、计数丢失、系统时间回退不能自动把已用量归零，状态 QUOTA_UNKNOWN，待用户仅录入非秘密后台用量/重置日期。
+
+**不同用法的分配：** 单 App 独占独立额度池可80%给该 App、20%保留；两个 App 共用 Key 按上表40/40/20。两把 Key 但同账户套餐仍按共享池；仅供应商明确两份独立额度时，两池分别80/20。不能通过轮换 Key 绕过账号限流。外部脚本/第三台设备使用同一 Key 不受本机协调器控制，UI 明示本地用量是估计，需预留和后台核对。
+
+**跨进程方案（待确认）：** 单靠静态40/40无法让另一端及时停在429之后。建议在用户已有允许写入的 `$TMPDIR/com.wenruiwei.tradingagent.data-budget/<quotaGroupId>.sqlite` 建立**无密钥协调器**，而不是访问另一个产品数据目录或新增共享 HOME 目录。quotaGroupId 为用户复制的随机额度组编号，非 Key/Key哈希。文件仅包含组/成员/配置版本、分钟桶、在途租约和 cooldownUntil；无地址、金额、请求参数、缓存正文或凭据。目录0700、文件0600，拒绝符号链接，校验所有者；它不是秘密存储或抵御同用户恶意程序的强边界。
+
+SQLite 原子事务在实际发送前预留；GMGN 同组最多一个在途请求，429截止写入后才释放租约，另一端发送前必检。取消未发送队列、异常进程租约超时保守处理，短期状态缺失/损坏/成员配置不一致先暂停，不偷偷各自退回独立桶。新建组按 GMGN 最坏5分钟冷却起步；没有可恢复的截止证据不提前恢复。协调器不能收回已发出的网络包，也不能让第三方调用自动停止，文档不承诺这些能力。
+
+月计数由每 App 自己的 `trading/data-providers/budgets.json` 原子持久化其40%份额，临时 SQLite 不是月用量权威；每次真实发送同时扣自己的持久份额和共享速率租约。崩溃允许多计不允许漏计，临时状态丢失不能恢复月配额；重复扣减用 requestId 幂等。变更份额需同组版本一致并延续已用量，不自动借额。删除 Key 不删除同组计费记录；采集尚未实现，不启动第三进程。协调器不是新常驻服务，无凭据监听端口，随着 App 关闭停止。
+
+### 14.7 缓存、归一化和模型输出
+
+每 Broker 内存 LRU 最多128条、总16 MiB；Key为 provider+credentialRef/generation+canonicalArgs，绝不含原始Key/认证头。相同输入合并在途请求；单调用取消不错误取消其他订阅者。仅 schema 通过的成功响应可缓存；认证/限流错误不作为成功数据缓存。过期默认不返回，冷却时仍可返回**尚有效**缓存并附冷却提示；删除凭据立即失效。
+
+| 数据 | 建议 TTL（秒） | 说明 |
+| --- | --- | --- |
+| GMGN overview / security / trending / 两种活动 | 15 / 60 / 15 / 10 | 不把 TTL 当链上最终性保证 |
+| HT 分群目录 / summary / history / coin metrics / wallet | 86,400 / 60 / 300 / 60 / 60 | 上游15–20分钟快照和本地缓存年龄分别展示 |
+| AiCoin 未来资金费/OI/强平/比例/大单/信号 | 60 / 60 / 60 / 60 / 30 / 15 | 预留参数，无运行缓存/请求 |
+
+十进制用精确计算库/字符串，归一化时明确币/张/USD/比率/百分比；价格缺失不推零。GMGN security 未知/不适用保留三态；HT signed bias、曝光比和 AiCoin 多空比各有 sourceSemantics，不能混成统一“看多百分比”。数据只归一，不生成投资保证。
+
+每工具有固定行数和 2–16 KiB 上限（业务表/14.4）；输出按时间/排名确定排序，逐条删尾直到**完整 UTF-8 线缆消息**在限额内，含元信息、转义、MCP包装，不用字符数代替字节数，不截坏 JSON。description/name 等外来文本限长并转义，不渲染 HTML/远程图片、不跟随 URL；最多少量枚举 warnings，阻止上游长错误撑满。工具返回一种结果表示，避免 content 和 structuredContent 重复全文。截断后返回计数、覆盖区间及可用游标；未取的页面不称不存在。
+
+### 14.8 两产品薄适配器与 Harness 调研结论
+
+**Claude：** Electron 主进程 `createSdkMcpServer`+`tool` 创建进程内 `market_data` 服务，9个固定 MCP 工具（例如 `mcp__market_data__gmgn_token_overview`），逐一映射点号 Broker 名；annotation `readOnlyHint=true` 只是提示，实质只读由 Broker endpoint allowlist 保证。handler 只获得 DataQuery capability，不持 Key，不启动供应商 CLI，也不把 Key 放 MCP env。
+
+当前 `src/main/agent.ts` 的 `mcpServers:{}`、`strictMcpConfig:true` 将改为显式本地 server；`permissions.ts`/PreToolUse/canUseTool 对这9个确切名字放行并校验参数，不将未知MCP名称当普通读文件，也不开放所有MCP。普通 Bash/写文件审批保持，`settingSources:[]`、`skills:[]`、配置目录/记忆隔离不因本工具层放宽；网络只在 Broker 出站。模型 Key 路径不动。读数据仍消耗供应商额度，预算不足由 Broker 拒绝，非 SDK 权限自动允许即无限查询。
+
+**DeepSeek，已读实际部署公开代码的结论：**
+
+- `desktop/runtime/node_modules/@deepseek-ai/dsh-tools/package.json` 为 **0.2.2-rc.1**；其 `lib/types/index.d.ts`、`contracts.d.ts`、`schema.d.ts` 明确提供 `ToolsService.register()`、`defineTool()`、工具 parameters、必需 output.schema/render、execute、timeoutMs/isConcurrencySafe 等契约；注册返回 disposer。官方 `dsh-tool-skill/lib/index.js` 有实际 defineTool→ctx.tools.register 示例。只读这些包文件，没读取 `.dsh/`。
+- 同版本 `@deepseek-ai/dsh-mcp-client` 的公开类型支持 stdio / streamable-http 外部 MCP，所以官方 MCP 也可行；不是声称 Harness 没外部工具接口。原版 MCP 支持 env 不能成为向供应商透传 Key 的理由。
+- 首选**产品自有 Cordis Tool 插件**：新 `desktop/runtime/data-tools-plugin.mjs` 注入 `tools` 服务，注册9个固定 ToolDefinition，parameters/output 严格 schema、execute 走管道，转发取消信号。插件定义的 schema 不能替代 Broker 再次验证；插件销毁注销工具，需合成集成测试确认可见性/namespace，不宣称已运行通过。
+- 在现有 `desktop/runtime/desktop-entry.mjs` 的 `runProfile({patchFiles:[]})` 用官方资源配置 patch 挂载本产品插件；不改 `node_modules` 源码、不改旧部署 `.dsh` 或 HOME，不引入 deepbyte-brand、不改 Harness 原版界面。
+- Rust 宿主为 Harness 创建**独立匿名继承管道**，`data_bridge.rs` 只接 data.query/取消并转发已有可信 Broker。插件仅拿该查询管道，不拿 Broker 管理管道；FD号非秘密，协议有请求ID、大小/并发/超时限制和关闭回收。不能将现有全功能 Broker stdin 直接交给 Agent，也不开任意本地 HTTP 代理。
+- 安全profile只增加实际 bundle 中本插件所需的精确只读资源路径/继承FD验证；继续拒绝 trading/、Keychain/Mach、task port、Apple Events，保持现有数据子目录白名单。不增加用户目录读取或 Harness 的供应商网络出口；只有可信 Broker 发 HTTPS。若现有匿名FD方案不兼容，先汇报并修订方案，不自行关闭安全规则。
+
+**备选：** 官方 stdio MCP 本地 relay（同样只用无密钥 Broker 查询通道）也可实现，代价是新增一个子进程、生命周期/消息封装和权限回归；HTTP MCP 还需监听器和会话认证，不首选。两方案均不允许供应商远程 MCP 持有 Key。选择 Cordis 是少一层 relay、能复用已打包官方接口；这是实施建议，兼容性未实测。
+
+### 14.9 采集层预留与安全边界
+
+未来采集用同一个 ProviderAdapter/DataService/registry，传受信 consumer=collector、since/cursor/批次；额度由相同预算服务分配。认证、429、schema、缓存、归一化不复制实现，禁止采集器绕过 provider 直接请求。当前 collector 的份额=0，只有接口文档，不启动 scheduler、守护进程、长期数据库、CSV 导出或模型循环。
+
+只读数据仍有隐私/提示注入风险：钱包查询结果会传给所选模型，UI需说明，Key不随结果传输；外部文本一律不可信，不解析成系统提示、不触发命令。数据 Key 放在 Broker 是防止正常 Agent 读取，不是对管理员/同用户恶意程序的绝对保护。未来币安自动交易 Agent 已获准持其他用途Key，不能以此扩大本库能力或在供应商报错时降级为有Key CLI。再分发/商业授权、数据源延迟/完整性、供应商账户共享条款须在对外发行前核对。
+
+### 14.10 实施文件映射、测试和确认门槛
+
+| 设计点 | 未来改动文件（本次均不改） |
+| --- | --- |
+| provider、精确路径、schema、归一化/错误/缓存/预算/采集类型 | core `packages/core/src/data/` 上述文件；`packages/core/src/index.ts` 只导出安全类型/受限工具入口，不导出认证；`packages/core/test/data/` |
+| Broker 数据方法和能力隔离、凭据输入、日志 | core `integrations/broker.ts`、`packages/core/src/protocol.ts`、新增 `native/data-provider-helper.swift`、现 `scripts/build.mjs` 的打包入口 |
+| 状态、套餐/共享组、删除 UI | core 新 `packages/ui/src/data-providers/`，现 `packages/ui/src/index.tsx` |
+| Claude 进程内 MCP、主进程/renderer衔接、构建资源 | `src/main/data-tools.ts`（新）、`agent.ts`、`permissions.ts`、`trading.ts`、`index.ts`、`src/shared/types.ts`、`src/renderer/index.ts`、`forge.config.cjs`；维持设置安全输入原生化 |
+| DeepSeek Cordis插件/资源patch、查询管道、动态资源只读 | `desktop/runtime/data-tools-plugin.mjs`（新）、`desktop-entry.mjs`、`desktop/src-tauri/src/data_bridge.rs`（新）、`main.rs`、`trading.rs`、`desktop/frontend/main.ts`、`desktop/scripts/build.py` |
+| 最终依赖版本、验证和文档 | 两产品 package/lock 固定新完整SHA（开发通过后）；各 README/roadmap/ADR；core测试报告，总仓库整体进度 |
+
+测试要求（均为未来门槛，**本轮未执行功能测试**）：
+
+1. **合成单元/契约：** 15工具schema/9active/6reserved、每条固定路径/参数、供应商成功与错误envelope、空/缺字段/畸形响应/大响应/超时/取消。GMGN嵌套price、派生市值、税率三态；HT按列名解码、时间窗差异/双边OI/权益不混算；AiCoin合成HmacSHA1向量与hex→Base64、秒/ms、双envelope及“GET也能写”的拒绝用例。AiCoin reserved 必须0 HTTP，未配置不能偷试请求。
+2. **预算/并发：** 假时钟覆盖各套餐单位、权重/fan-out、缓存不计费、每跳预留/失败不退、周期切换/时钟回退/崩溃/重启/重装未知；两 Broker 同组并发，GMGN429后无新的出站、无自动重试/队列重放，协调器损坏/租约失效/成员不一致fail closed；后台其他客户端用量偏差明确显示未知。AiCoin未来月预算不能超额，采集consumer本期0。
+3. **秘密/权限：** 全程假Key，验证正常主进程/插件/工具返回/环境/日志/缓存/共享SQLite不含Key；任意toolName/URL/header/管理方法/伪造consumer被拒；原生输入不经过renderer；删Key后迟到结果不复活、同组计数不归零。用合成金丝雀验证Agent读不到trading/，不读真实凭据或其他App数据。编译包/源码/测试历史扫描不包含写接口调用和真Key，不把禁止路径文本当实际调用。
+4. **适配/回归：** Claude进程内MCP九工具名/审批保留/停止取消；DeepSeek真实Cordis加载、工具目录、参数/输出和继承管道、取消/退出回收、Harness设置/新会话/PTY。不依赖日志首行，无Key、无模型调用；真实带Key/模型工具链由用户自行测，不能用mock标为通过。
+5. **上限/缓存：** 最大UTF-8转义和多字节字符、MCP封装后字节限制、确定性截断/游标绑定、去重取消、TTL/供应商时点unknown、Key generation隔离、可信缓存与429提示共存。core行覆盖率目标仍≥80%，新增安全/限流分支逐项测试，不以总体覆盖替代行为验收。
+6. **用户自行录制、自动去敏：** 后续录制脚本只由用户在本机通过本产品Broker/native输入执行，不从环境/.env/CLI参数接收Key。原始headers/URL/body只在内存，绝不先落HAR/日志再清洗。输出使用字段白名单：删地址/钱包/账户ID/UID/交易哈希、Key/签名/认证头、URL/社交文本和未知字段，**价格、数量、金额、盈亏、成交量等真实金融值全部移除**。保留结构/类型/null/枚举；若测试需数值或地址，重新生成明确synthetic值，标 `syntheticValues:true`，不对真实地址做可关联hash。仅去敏样本写本App导出目录，扫描+用户复核后才可能入测试库；助手不接触原始内容。本次未编写/运行录制脚本，没有录制用户数据。
+
+确认门槛：用户同意15工具/9active、40/40/20及TMPDIR无密钥协调器、本地GMGN月预算建议；提供套餐/账期等非秘密信息或接受未知时暂停。之后先做合成协议与双进程限流测试，再做产品适配，最后由用户自行带Key验收。不在本轮写实现或把文档研究冒充集成通过。

@@ -41,6 +41,8 @@ pnpm run test:security
 
 ## 文档与验收
 
+2026-11-23新增只读数据源工具层**设计，等待确认后开发**：GMGN/HyperTracker共9个首启Tool，AiCoin6个仅预留；见[业务第12节](docs/business-spec.md#12-只读数据源工具层2026-11-23待用户确认后开发)、[技术第14节](docs/tech-spec.md#14-只读数据源工具层2026-11-23-设计未实施)及[ADR0007](docs/decisions/0007-readonly-data-tools.md)。两个App共用Key但独立Keychain/Broker，拟40/40/20预算并协调429冷却；不把Key交给Agent，不使用交易Skill。这些工具尚未实现，以下M1测试不能作为新工具验收。
+
 先读[规则](AGENTS.md)→[业务方案](docs/business-spec.md)→[技术方案](docs/tech-spec.md)→[设计规范](packages/ui/DESIGN.md)。官方来源见[调研](docs/research.md)。准确结果见[M1测试报告](docs/test-report-m1.md)、[人工清单](docs/manual-acceptance-m1.md)和[12张实际窗口截图](docs/screenshots/m1/README.md)。
 
 当前限制：未签名/未公证、仅Apple芯片；OKX普通挂单最多100条并显式提示；估算不是可提现金额；重启回Agent，外观和连接保留；交易权限/私钥/风控执行只在M2方案中。用户拒绝钥匙串授权时安全失败；不承诺防御本机管理员或全部同用户恶意软件。
