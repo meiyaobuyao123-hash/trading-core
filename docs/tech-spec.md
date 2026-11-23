@@ -515,11 +515,11 @@ Mac自动化实施补充：当前embedded WebDriver仅枚举单WebviewWindow；�
 
 - 新 helper 使用 NSSecureTextField 与 Security.framework。提供宿主私有的 collect/validate/store/load/remove 入口，秘密仅经匿名管道到宿主临时内存；UI 得到的只有 hasKey、别名、环境、市场、权限摘要与 enabled。禁止秘密进入 renderer、URL、参数、文件或全局 `process.env`。
 - service 分别为 `com.wenruiwei.tradingagent.claude.agent-trading`、`com.wenruiwei.tradingagent.deepseek.agent-trading`；account 为 `binance:<prod|testnet|demo>:<market>:<random-id>`。模型 Key、原 `.trading` 与另一产品项不复用。HMAC Key/Secret 作为一个受保护记录原子保存；不支持 PEM/文件私钥。保留 Keychain ACL 与 Agent 的 Security Mach 拒绝。
-- 一个 Agent 进程只选择一个 active Key 记录；market 可为 spot/usds/both，both 必须分别证实两种交易权限。不能把多个账户 Key 同时塞入同名变量或让 Agent 选 Key；换账户、市场许可或环境先停进程、递增 generation、重新验证后重启。
+- 一个Agent进程只选择一个active Key记录；market可为spot/usds/both，实盘both须证实两种交易权限，测试/demo须分别通过所选环境的只读鉴权，不声称核实了SAPI开关。不能把多个账户Key塞进同名变量或让Agent选Key；换账户/市场/环境先停进程、递增generation、重新验证后重启。
 - 受信 helper 用临时内存 HMAC-SHA256 签名查询固定 `https://api.binance.com/sapi/v1/account/apiRestrictions`，校时 GET `/api/v3/time`；拒绝重定向、任意 base URL、宽松 TLS、原始错误正文输出。实盘必要字段 `enableWithdrawals` 必须明确 false，`enableReading` 和所选 `enableSpotAndMarginTrading`/`enableFutures` 必须明确 true；`ipRestrict` 必须是 boolean，false 为显著警告。缺失/未知/网络失败不保存、不注入，不将 `canWithdraw` 等账户字段替代该证据。其他已知开关作为受限枚举摘要显示，不自动改交易所权限。
 - 建议关闭 `enableInternalTransfer`、`permitsUniversalTransfer` 等额外能力；显示其状态及风险。它们不是提现开关的别名；关闭提现不代表关闭划转。现货/杠杆共享权限也不能靠本 CLI 禁用 margin 命令就声称交易所已禁止杠杆。
-- 保存前与启用前重新校验，临时校验结果有效期最多 30 秒。没有权限接口的测试环境不适用 M1 只读例外，新交易向导暂不支持其保存/启用；合成测试无真实请求。权限查询的实际账户/地区支持仍由用户后续自行验证。
-- 非秘密状态放本产品 `agent-trading/state.json`，仅有 schemaVersion、opaque ref、环境、市场、enabled、generation、检查时间/原因码；不存真实 Key/Secret、签名、完整权限原文。该目录不加进 Agent 文件白名单。
+- 实盘保存/首次启用前重新校验，证据有效期最多30秒；已启用运行中的临时复核失败按13.7降级，不终止Agent。**testnet/demo允许保存/启用**：环境固定到非实盘origin，显著提示“测试网无法校验权限（无真实资金）”，记录`permissionEvidenceSource=test_environment_exception`、`withdrawals=unknown`，不伪造false。仅向该环境的`GET /api/v3/account`（spot）/`GET /fapi/v3/account`（usds）做只读鉴权；不为验证下单、不向prod SAPI发送测试Key。预期无SAPI不触发循环复核失败；有效鉴权与必要账户状态恢复可支持测试态许可。任何可信提现true仍拒绝。A阶段manager/CLI均硬编码阶段能力仅testnet/demo，prod在保存/注入/出站三处拒绝，不能只隐藏UI。
+- 非秘密状态放本产品`agent-trading/state.json`：schemaVersion、opaque账户/凭据ref、环境/市场、enabled、generation、evidenceSource、permissionMode、最近成功检查/原因、policyVersion；另存限额和UTC计数，不存Key/Secret/签名/原始权限正文。该目录不加进Agent文件白名单；不因暂时降级清空Keychain或计数。
 
 **未来文件：** 上述 core 新 helper/模块、`packages/ui/src/agent-trading/index.tsx`；Claude 新 `src/main/agent-trading.ts` 和现有 `index.ts`/`preload.ts`/`src/shared/types.ts`；DeepSeek 新 `desktop/src-tauri/src/agent_trading.rs`、现有 `main.rs`、新增 `permissions/agent-trading.json` 与本地 shell capability。调用方仍核对窗口/origin，Harness 远端 webview 没有秘密 getter。
 
@@ -531,10 +531,10 @@ Mac自动化实施补充：当前embedded WebDriver仅枚举单WebviewWindow；�
 
 计划改动：
 
-1. `index.ts` 在启动运行前从独立 manager 获取本次 generation 的交易凭据，在 `agent.ts` 的局部 env 里增加三个变量，`BINANCE_API_ENV` 必须为显式 `prod|testnet|demo`；仅传入本次原生 claude 子进程，不赋值 Electron 全局环境、不传 Broker/渲染进程。未启用、诊断无 Key、校验失效时完全不包含这三个键。`runtime.ts` 仅负责非秘密 PATH/资源和允许变量名称，不保存值。
+1. `index.ts` 启动前从独立manager取得本次generation的交易凭据，在`agent.ts`局部env增加三变量，`BINANCE_API_ENV`显式prod/testnet/demo；A只接受后两者。仅传原生claude子进程，不赋Electron全局环境、不传Broker/renderer。未启用/诊断无Key/首次实盘验证未通过/完整停用时不含三键；**运行中一级降级保留现有env，不停Agent也不假称已撤Key**。`runtime.ts`只保存允许变量名称/资源，不保存值。
 2. Forge 把固定 Skill 派生包、arm64 CLI、独立 helper 放 `Contents/Resources/agent-trading/`，原生二进制在 ASAR 外且为 0755。SDK 用显式 `plugins: [{type:'local', path:实际资源路径}]` 加载仅含该 Skill 的本地插件，`skills` 从空数组改为指定插件限定名，例如 `agent-trading:binance`，不是 `all`。保留 `settingSources: []`、独立 `CLAUDE_CONFIG_DIR`、关闭自动记忆、空 MCP；无需启用 user/project 源或访问 `~/.claude`。
 3. `permissions.ts` 为工具列表/工具策略增加仅该名称的 Skill 支持，并允许只读访问已校验的 bundle Skill/CLI 资源；不放宽 workspace 以外的任意用户路径。`agent.ts` 的 systemPrompt 删除“没有交易/禁止下单”的旧全局措辞，写明已启用自动模式及禁提现/不泄密规则。**只改 skills 数组不能完成集成。**
-4. 同时改 `PreToolUse` 和 `canUseTool`：受审 CLI 的绝对路径、固定已启用子命令、合法 schema/参数与新鲜许可满足时自动 allow，不逐笔询问。禁止只靠字符串前缀；完整解析 argv，拒绝管道、重定向、命令替换、复合命令、环境覆盖、`--profile`/base URL 覆盖等绕过。普通写文件/其他 Bash 保持原审批策略，`permissionMode` 保持 default，不使用 bypassPermissions。解析/校验失败拒绝该自动调用；不能据此承诺任意已获执行的脚本读不到 Key。
+4. 同时改PreToolUse/canUseTool：受审CLI绝对路径、固定子命令、合法schema与对应策略通过才自动allow，不逐笔确认；一级降级时仍能调用纯撤单/可证明减仓，不能用“所有CLI都需新鲜SAPI”的总闸误封。CLI自身再次执行权限/限额/减仓判断。完整解析argv并拒绝管道、重定向、替换、复合命令、env覆盖、profile/base URL覆盖；普通写/其他Bash保留审批、permissionMode=default，不用bypassPermissions。失败拒绝这条调用，不据此承诺任意脚本读不到Key。
 5. 为 Bash 显式配置 SDK sandbox：`enabled: true`、`failIfUnavailable: true`、`allowUnsandboxedCommands: false`。网络只放行当前环境所需币安域名，采用 `strictAllowlist`，不为了运行 CLI 关闭文件隔离或全部网络限制。`autoAllowBashIfSandboxed` 不全局开启，自动批准在上述精确工具策略内完成。新 Binance 变量须可被这条命令继承，不被 credentials deny/mask 阻断；保留其他秘密（包括模型 Key）的子命令隔离。SDK 内层与现有外层 profile 叠加是否兼容，须以无真实 Key 的合成集成测试验证，不凭配置名字宣称通过。
 
 **未来文件：** Claude `src/main/{agent,agent-trading,runtime,permissions,index,processes,preload,diagnostics,events}.ts`、`src/shared/{types,redaction}.ts`、`forge.config.cjs`、`scripts/build.py`、新增插件资源。SDK 本地锁定 `0.3.329` 的类型声明已核对支持上述 `skills/plugins/sandbox` 项；官方 [Skills](https://code.claude.com/docs/en/agent-sdk/skills)、[Plugins](https://code.claude.com/docs/en/agent-sdk/plugins) 支持显式本地插件加载。发现的 Skill 名称与初始化事件必须实际验收，不能把示例限定名当已验证事实。
@@ -577,7 +577,9 @@ Claude 用 Forge extraResource；DeepSeek 用 Tauri 资源映射，二进制 075
 
 ### 13.6 出站、提现/划转禁用与能力限制
 
-生产仅使用 `api.binance.com`（现货与 SAPI 权限检查）、`fapi.binance.com`（U 本位）；测试/模拟常量经固定 SDK 源码核对为 `testnet.binance.vision`、`testnet.binancefuture.com`、`demo-api.binance.com`、`demo-fapi.binance.com`，按环境选择，不能混合试 Key。缺 SAPI 的测试交易向导仍按 13.2 阻止启用。这是计划地址清单，本次没有做公开或私有网络契约验证。
+生产仅用`api.binance.com`（spot/SAPI）、`fapi.binance.com`（usds）；spot testnet用`testnet.binance.vision`，spot demo用`demo-api.binance.com`。2026-11-23复核[官方U本位General Info](https://developers.binance.com/en/docs/products/derivatives-trading-usds-futures/general-info)现将testnet REST写为`demo-fapi.binance.com`，不能继续把固定SDK旧`testnet.binancefuture.com`常量视为当前可用承诺；后续受控CLI须显式核实并映射官方非实盘地址，保留派生差异，不自动升级上游SHA。testnet/demo在U本位如落到同一官方模拟服务，不代表两份独立账户/配额；本地Key记录仍按环境隔离。所选环境不支持则明示不支持，绝不混合试Key或退回prod。A阶段prod host禁止出站。
+
+testnet/demo可按13.2环境例外启用。参考[官方现货Testnet](https://developers.binance.com/en/docs/products/spot/testnet/general-info)、[现货Demo](https://developers.binance.com/en/docs/products/spot/demo-mode/general-info)核对入口/模拟规则；本次只读文档，没有调用公开/私有数据接口或验证真实Key。
 
 受限 CLI 只保留附表标“计划启用”的接口；其余命令不分派、不构建成入口。整组 wallet、sub-account、margin-trading、convert、algo、coin/options/portfolio、支付/理财/链上及 WebSocket 命令均不开放；不把普通读取名称当成资金操作许可。特别禁止任意 `request --signed` 和 `BINANCE_*_BASE_PATH`，否则能够越过子命令限制或向任意服务器发送鉴权材料。
 
@@ -587,13 +589,34 @@ CLI 出口/自动 Bash 白名单只是所带组件限制。Agent 已直接持 Ke
 
 ### 13.7 权限复核与一键停用
 
-宿主记录 enabled 与 generation。启用前取新证据；每个受控 CLI 交易前校验新鲜证据（最多 30 秒），运行中宿主每 15 秒复核并在唤醒/回前台/鉴权失败时立即复核。429、超时、网络中断或证据过期进入暂停并停止带 Key Agent，不无限重试。轮询按官方限流和 Retry-After 调度，不能为了保证周期突破交易所限流。
+**状态与复核源：** 宿主记录enabled/generation与`verified | test_exception | restricted_reduce_only | disabled`。prod首次保存/启动必须有新鲜合格SAPI，运行证据TTL最多30秒，宿主正常每15秒复核并在唤醒/回前台触发；testnet/demo使用环境例外及对应只读鉴权，不去请求不存在的SAPI。轮询服从官方限流/Retry-After，单一在途、退避，不承诺固定周期必达。新开仓每次通过宿主策略快照复核，而不是每个CLI各无界轮询。
 
-明确提现 true 的响应到达后：先持久化停用/递增 generation，阻断新启动与迟到响应，再 abort 当前查询，终止 Agent 的全部后代/PTY，确认退出，清除宿主临时引用，以无三变量环境重启；没有自动重新启用。启用需要新鲜无提现证据。若不能回收或状态无法持久化，保持失败/禁止新交易状态，提示用户立刻到币安撤销 Key。不得只改父进程 env 后把存活子进程当作已撤 Key。
+| 级别/事件 | 触发与处理 | 恢复与远端影响 |
+| --- | --- | --- |
+| 一级 `restricted_reduce_only` | 权限复核429/418、超时、断网、5xx、证据过期/字段不完整、所需许可暂缺/无法确认；保留enabled和当前Agent/env，更新policyVersion。CLI拒绝新开/加仓/增风险修改/增加杠杆，仅放行读、纯撤单、可证明减仓。UI精确显示“权限暂时无法确认，已暂停开新仓”。 | prod同环境/账户/generation取得≤30秒合格SAPI；测试例外在对应环境鉴权/必要状态恢复后返回test_exception。更新版本后允许新请求，不自动重发被拒/未知订单，不清计数。挂单仍可能成交、持仓不自动变，主动撤单/减仓仍受网络/交易所限流。 |
+| 二级 `disabled` | 受信权限结果明确enableWithdrawals=true，或官方明确Key失效/认证失败；持久化禁用并执行完整停用。用户停用/退出也用此生命周期，但不是把临时复核失败升级成失效。 | 无自动恢复。修复/重录后由用户明确重新启用：prod重新取得合格SAPI，testnet/demo按环境例外鉴权；新generation。停用不会自动撤单/平仓/划转；提示到交易所核对并处理，Key泄漏无法收回。 |
+
+明确认证失败以可信接口的已核实认证错误码为准，不能只靠HTTP401/403、WAF页或模型叙述；普通订单参数/余额错误、429和模糊失败不当Key删除。实施时为认证错误建固定映射/合成夹具；例如供应商把Key/IP/权限共用一个认证错误时提示“认证失败，请核对Key/IP/权限”，不捏造具体原因。测试环境按预期无SAPI不进入一级；若API真的返回提现true则仍二级。首次prod验证未知仍不注入，这与已运行Agent的一级降级有别。
+
+明确提现true或可信Key失效/认证失败后：先持久化停用/递增generation，阻断新启动与迟到响应，再abort查询、终止Agent全后代/PTY，确认退出、清除宿主临时引用，以无三变量环境重启；不自动启用。用户修复后明确启用须遵守13.2：prod有新鲜无提现等证据，testnet/demo按环境例外及鉴权；已知提现违规未解决不能用例外覆盖。若不能回收或持久化状态，保持失败/禁止新交易并提示到币安撤销Key，不能只改父进程env就声称子进程已撤Key。
 
 同一流程供一键停用使用；不自动撤单、平仓或划转。停用不等于删除交易所 Key；本机 remove 只删除该独立 service 项，可与保留但停用分开。App 崩溃、强制退出、系统睡眠或网络分区无法保证远端权限变化的实时发现，在途订单也无法回滚。不同产品的进程与 Key 互不控制。
 
-**未来文件：** core `agent-trading/{validation,lifecycle}.ts`；Claude `agent-trading.ts`/`agent.ts`/`processes.ts`/`index.ts`；DeepSeek `agent_trading.rs`/`main.rs`/`runtime/desktop-entry.mjs`；两端设置状态 UI。这些保证仅限本 App 管理的进程，不包括已泄漏 Key 的远端进程。
+**如何证明减仓（不是只看side）：** 受控CLI仅对普通MARKET/LIMIT收敛路径做首版许可。spot限无借贷现货SELL，数量不超过已确认可用持币/相应减仓预留，不调用margin；U本位单向模式必须`reduceOnly=true`，对冲模式按`LONG+SELL`或`SHORT+BUY`并绑定positionSide，禁止附对冲模式不支持的reduceOnly。读取同环境持仓/余额/既有平仓单，做并发数量预留，不能超量翻仓；无法刷新/证明时只拒绝该条为REDUCTION_NOT_PROVEN，Agent仍运行。混合批量、撤后重开、增量改单/换方向、条件单未经专门证明不得借减仓标签放行。恢复不补发旧单；旧开仓挂单是否撤由用户/Agent主动选择，系统不自动撤。[官方U本位订单约束](https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/trade)用于核对参数；应用许可不表示断网/418时交易所仍能执行撤单。
+
+**第一版受控CLI建议限额（待用户确认，不是本轮启用）：**
+
+| 项/字段 | 建议默认值与计算 | 拒绝码/界面 |
+| --- | --- | --- |
+| `maxOrderNotionalUsdt` | **100 USDT**，限制新增风险订单。LIMIT用quantity×price；spot MARKET BUY优先quoteOrderQty；其他MARKET用≤5秒参考价估算，标估算，成交滑点不能保证绝对上限。U本位按名义额非保证金；未知换算/缺价不发新增风险。 | ORDER_NOTIONAL_LIMIT：“预计名义金额X USDT超过上限100 USDT，未发送”；估值不可用为NOTIONAL_UNAVAILABLE。交易所minNotional高于上限则拒绝，不自动抬上限。 |
+| `maxFuturesLeverage` | **3倍**；受控杠杆设置不得超过3，新风险订单前确认实际symbol杠杆≤3。已有高杠杆持仓只允许收敛，不强制平仓/自动改配置。 | LEVERAGE_LIMIT：“当前/请求杠杆X倍超过3倍，未发送”；无法确认实际杠杆则不新增风险。 |
+| `maxDailyOrders` | **20次/UTC日**，口径为新增风险出站子订单；按产品+opaque账户范围+环境持久化，spot/usds共用。批量逐子单、撤后新单另计；同一requestId重试查结果不重复计，未知发送状态保守保留占额。 | DAILY_ORDER_LIMIT：“今日新增风险下单已达20次，UTC次日恢复”；计数缺失/损坏显示COUNTER_UNAVAILABLE，不自动当0。 |
+
+所有纯撤单和可证明减仓不占新增风险次数，也不受开仓金额/杠杆值拦截，另记审计数量；这个减风险豁免与数值一并待确认。普通交易所数量/最小额/限流仍适用。计数按实际尝试发送而非只按成交，交易所拒单/取消后不退，出站前本地校验失败不计；重启/停用/更换generation不归零，同账户换Key应沿用scope。两个App各自计数，不宣称全账户/跨App强制20次。
+
+设置页只允许用户显式改三项正值和确认版本，不接受Agent聊天或CLI覆盖limit/日期/计数、0或无限值。宿主保存非秘密`agent-trading/limits.json`/`counters.json`，Agent不可读写；独立agent-trading策略通道（非只读Broker）向打包CLI提供当前generation/permissionMode/policyVersion和原子次数/减仓预留，宿主审计交易摘要。CLI复核后拒绝超限，不信argv/env自报限额；多CLI并发、批量子订单、崩溃/回执丢失须保守且幂等。设置调小只约束后续请求，不自动撤单/平仓；缺策略通道时返回策略不可用，不伪称通过。Agent直持Key仍可完全绕过此CLI/通道，自编请求不受本限额或降级状态强制约束。
+
+**未来文件：** core `agent-trading/{validation,lifecycle,policy,limits}.ts`，CLI `src/{permissions,limits,policy_client,spot,futures_usds}.rs`；Claude `agent-trading.ts`/`agent.ts`/`permissions.ts`/`processes.ts`/`index.ts`；DeepSeek `agent_trading.rs`/`main.rs`/`runtime/desktop-entry.mjs`；共享设置UI/类型/审计schema。临时降级不得让PreToolUse总闸禁掉撤单/减仓；完整停用须回收本App全后代。这些不覆盖泄漏Key的远端进程。
 
 ### 13.8 审计、脱敏和订单结果
 
@@ -607,22 +630,36 @@ host stderr/SDK/tool 流先按 DTO 与内存中已知合成/真实秘密值过�
 
 ### 13.9 实施验收与改动映射
 
-以下全是后续计划，**本次没有执行功能测试、构建、Skill/CLI 命令或任何交易所私有请求**。四仓一致性、固定源码审查与仅文档差异检查是本次能完成的验收。
+以下全是后续计划，**本次没有执行功能测试、构建、Skill/CLI命令或任何交易所私有请求**。本轮只做四仓规则/方案一致性、文档链接与仅Markdown差异检查；固定源码/接口审查沿用13.10历史记录，不声称本轮重跑了源码或新功能验收。
 
 下表文件均为各自仓库内路径；core 的 `agent-trading/` 简写指 `packages/core/src/agent-trading/`，对应测试在 `packages/core/test/agent-trading/`；Claude 的主进程短文件名位于 `src/main/`；DeepSeek 的 Rust 短文件名位于 `desktop/src-tauri/src/`。标为新增的文件尚不存在。
 
 | 设计/测试点 | core 未来文件 | Claude 未来文件 | DeepSeek 未来文件 |
 | --- | --- | --- | --- |
 | 安全输入、独立 Keychain service、环境分离；原只读项不动 | `native/agent-trading-helper.swift`；`agent-trading/credentials.ts`；`test/agent-trading/credentials.test.ts` | `agent-trading.ts`、`index.ts`、`preload.ts`、`src/shared/types.ts` | `agent_trading.rs`、`main.rs`、`permissions/agent-trading.json` |
-| 提现 true/未知拒绝、交易权限、无 IP 警告；SAPI 缺失阻断 | `agent-trading/{validation,permissions}.ts`；对应合成测试 | `agent-trading.ts`；`scripts/tests.ts` | `agent_trading.rs` 的单元/诊断测试 |
+| 实盘提现true/首次未知拒绝；测试/demo环境例外、鉴权、固定host；无IP警告 | `agent-trading/{validation,permissions}.ts`；对应合成测试 | `agent-trading.ts`；`scripts/tests.ts` | `agent_trading.rs` 的单元/诊断测试（C） |
 | 三变量仅注入 Agent；无 Key/诊断模式无值；不泄给 Broker/UI | `agent-trading/types.ts`；合成进程/秘密标记测试 | `agent.ts`、`runtime.ts`、`scripts/smoke-initialize.mjs` | `main.rs`、新 subprocess 适配器；普通 spawn/Bash/PTY 合成测试 |
 | Skill 发现、只加载指定 Skill、CLI 自动批准与越界拒绝 | `skills/binance/`、`agent-skills.lock.json`、CLI 解析/出站反向测试 | `agent.ts`/`permissions.ts`；真实无 Key 初始化验证 | 资源 patch、`desktop-entry.mjs`；官方服务挂载/清理回归 |
 | 官方 CLI 的提现/划转/任意签名 URL/profile 入口被删除 | `native/binance-agent-cli/`、`scripts/audit-agent-skills.mjs`、完整 method/path 快照/拒绝测试 | 发行资源/argv 与网络捕获测试 | 发行资源/profile/环境适配器测试 |
-| 一键停用、提现增权、网络过期、退出失败/重启/睡眠 | `agent-trading/lifecycle.ts` 及 fake-clock/竞态测试 | `processes.ts`、`agent.ts`、`index.ts`；后代检查 | `main.rs`/`agent_trading.rs`、PTY 树回收、无 Key 重启 |
+| 一级429/断网/过期保留Agent，撤单/减仓可用/无法证明拒绝；证据恢复不重放 | `agent-trading/{validation,policy}.ts`；fake-clock/状态转换/订单分类/竞态测试 | `agent-trading.ts`、`agent.ts`、`permissions.ts`；PID/generation不变 | C复验普通spawn/PTY/策略状态，不用重启实现降级 |
+| 二级提现true/明确失效/认证失败，一键停用、退出失败/重启/睡眠 | `agent-trading/lifecycle.ts`及可信错误分类/竞态测试 | `processes.ts`、`agent.ts`、`index.ts`；全后代与无Key重启 | `main.rs`/`agent_trading.rs`、PTY树回收、无Key重启 |
+| 建议100 USDT/3倍/20次限额，设置版本、并发/批量/UTC持久计数、减风险豁免 | `agent-trading/{limits,policy}.ts`、CLI `src/{limits,policy_client}.rs`与测试 | 设置UI/manager/类型；阈值前后/改值/重启用例 | C复用核心并验证策略通道，计数不跨产品冒充统一 |
 | 摘要/未知订单/不重试写请求；脱敏后才入流/日志 | `agent-trading/audit.ts`、CLI `audit.rs`；嵌套/分块/编码合成标记测试 | `events.ts`/`diagnostics.ts`/`redaction.ts` | 产品适配器/宿主摘要接收；不得采集正式日志原文 |
 | 原 M1 与 Agent 原功能回归、打包后离线资源/权限 | 原 M1 测试保持；新增 Agent 用例不得改其预期 | Forge/build、对话/普通审批/单实例/退出测试 | build、原 `cargo test`、M1 串行、Harness 嵌入/设置/PTY；文件白名单金丝雀 |
 
 测试使用自建合成凭据、mock/拦截传输、临时专用测试 Keychain 项及隔离数据，须在实际执行前按任务明确测试项创建/清理范围，不访问用户真实项。本次未创建或删除任何钥匙串项。用户自行做真实 Key/真实实盘验收；助手不代执行，源码审查不替代实际签名/账户接口可用性验证。任何失败按失败/跳过记录，不关闭内置安全机制换取通过。
+
+**A阶段测试网/demo端到端验收清单（计划，全部尚未执行）：** 每个实际支持的非实盘市场逐项记录，不支持/失败不可填通过。
+
+1. 原生录入→独立service→测试例外标记/醒目提示；A阶段prod UI/manager/CLI均拒绝；错环境Key无跨host重试。对应credentials/validation测试及Claude设置。
+2. 合成子进程捕获器断言只向本次Agent/受审CLI注入三变量、无Key诊断不注入；Broker/UI/日志/持久文件无秘密，正常普通审批/配置隔离不回退。对应agent.ts/runtime.ts及env合成测试。
+3. 唯一打包Skill可发现并实际经受控CLI发往固定非实盘host；不在线安装、不加载其他Skill、无任意URL/profile。先合成网络截获，再由用户自行带测试Key操作，助手不运行Skill/CLI。
+4. 用户自行做一笔符合交易所filters与已确认限额的模拟撮合订单，查询结果、纯撤单/减仓；验证订单号/环境，而不以`order/test`参数校验接口代替真实模拟撮合。合成覆盖超100 USDT/3倍/20次和修改设置后的拒绝、未发送、减仓豁免、批量/并发计数。
+5. 合成摘要包含时间/环境/标的/方向/数量/订单号/拒绝码，unknown先查单不重发；用户核对真实测试审计，助手只看合成样本。日志/界面不可出现Key/Secret/签名/完整URL。
+6. 合成复核429/超时/断网/字段缺失→一级，PID/generation/env保留，新风险被拒、撤单/可证明减仓通路可用；无法证明减仓须准确拒绝。模拟恢复→仅接收新请求，不自动补单、不清计数；测试无SAPI不被错判为一级。
+7. 合成提现true/明确Key失效/认证失败→二级；用户一键停用同样回收全后代/PTY并无Key重启。对已提交挂单/持仓不自动发撤单/平仓；停止失败不显示成功，用户去交易所处理。用户可自行做测试Key删除/恢复验收，不向助手提供Key。
+
+**分期发布门槛：** A仅core+Claude testnet/demo，完成上述合成与用户非实盘端到端记录；B在A通过后为Claude加prod保存/注入/出站和SAPI证据，专项验收两级状态/限额/IP警告，实盘由用户自行操作；C再做DeepSeek，须A/B门槛及DeepSeek沙箱收紧任务完成。C开工前核对产品ADR0005/对应提交与验收记录，新增资源路径/环境适配/PTY仍须重新回归；现有白名单任务已有提交不等于本功能C通过。每阶段更新报告/路线图、失败如实记录，不以政策批准跳过门槛。本次四仓只改文档，不进入A。
 
 未解决的设计限制：Key 直接给 Agent 时，App 内硬限额、全量交易审计、全局幂等、远端瞬时撤权和不可泄漏都无法严格保证。这些不是待加一个正则即可消失的缺陷；若未来要强保证，需改成 Agent 不持签名 Key 的受控执行架构并另记录决定。
 
