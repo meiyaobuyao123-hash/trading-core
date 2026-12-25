@@ -6,7 +6,15 @@ import {fileURLToPath} from 'node:url';
 
 export const testID = 'com.wenruiwei.tradingagent.deepseek.test';
 export const desktop = fileURLToPath(new URL('../../deepseek-agent/desktop/', import.meta.url));
-export const testBinary = path.join(desktop, 'target/aarch64-apple-darwin/debug/bundle/macos/DeepSeek Trading Agent Test.app/Contents/MacOS/deepseek-harness-desktop');
+const testTarget = process.env.DSH_UI_SEPARATE_TARGET==='1' ? 'target/ui-review' : 'target';
+// Use only an exact, paired test/release name; a display-name change must never launch production.
+const readConfig = suffix => JSON.parse(fs.readFileSync(path.join(desktop,'src-tauri','tauri'+suffix+'.conf.json'),'utf8'));
+const production=readConfig(''), test=readConfig('.test');
+if(!['DeepSeek Trading Agent','MoneyAgent'].includes(production.productName) ||
+   test.productName!==production.productName+' Test' || test.identifier!==testID ||
+   production.identifier+'.test'!==testID)throw Error('测试包名称或标识不匹配');
+export const testBinary = path.join(desktop,testTarget,'aarch64-apple-darwin/debug/bundle/macos',test.productName+'.app','Contents/MacOS/deepseek-harness-desktop');
+export const releaseRuntime = path.join(desktop,'target/aarch64-apple-darwin/release/bundle/macos',production.productName+'.app','Contents/Resources/runtime');
 export const fixtureBroker = path.join(desktop,'.build/m1-fixture/test-broker.mjs');
 const root = path.join(os.userInfo().homedir,'Library/Application Support',testID);
 function checked(dir) {

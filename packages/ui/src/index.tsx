@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import {amount,money,marginMode,leverage,localTime,short} from './format.js';
 import Decimal from 'decimal.js';
 import type { Connection, ConnectionInput, Draft, Environment, Snapshot, TradingBridge, Venue, View } from '../../core/src/types.js';
 export type Page = 'agent' | 'exchanges' | 'assets' | 'settings';
@@ -17,8 +18,6 @@ const states: Record<string,string> = { disconnected: '未连接', validating: '
 const kindNames: Record<string,string> = { spot: '现货', usdm: 'U 本位合约', trading: '交易账户', perpetual: '永续合约' };
 const empty: View = { connections: [], snapshots: [], settings: { appearance: 'system' } };
 const envName = (e: Environment) => e === 'test' ? '测试网' : '实盘';
-const amount = (s?: string | null) => s == null || s === '' ? '—' : s.replace(/^-/, '−');
-const short = (s:string) => [...s].length > 12 ? [...s].slice(0,12).join('')+'…' : s;
 const reason = {missing_price:'缺少同所换算行情', stale_price:'行情已过期', invalid_price:'行情无效'};
 const codes = {binance:'BN',okx:'OK',hyperliquid:'HL'};
 const nav = {
@@ -37,18 +36,31 @@ function guide(i: ConnectionInput): string {
   return i.environment === 'test' ? 'https://www.okx.com/docs-v5/en/#overview-demo-trading-services' : 'https://www.okx.com/account/my-api';
 }
 
+function Select(props:React.ComponentProps<'select'>) {
+  return <span className="tc-select"><select {...props}/>
+    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+      <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+    </svg>
+  </span>;
+}
+
+const apiPages={
+  binance:{test:'在币安测试网的 API 管理页', live:'在币安官网的 API 管理页'},
+  okx:{test:'在 OKX 模拟盘的 API 管理页', live:'在 OKX 官网的 API 管理页'}
+};
 type Column = string | undefined;
-function AssetsTable({title,columns,rows,numeric,pnl,received}:{
-  title:string;columns:string[];rows:Column[][];numeric:number[];pnl?:number;received:boolean;
+function AssetsTable({title,columns,widths,rows,numeric,pnl,received}:{
+  title:string;columns:string[];widths:number[];rows:Column[][];numeric:number[];pnl?:number;received:boolean;
 }) {
   return <section className="tc-ledger" aria-label={title}>
     <h2>{title} <small>{rows.length}</small></h2>
     <div className="tc-table-wrap" tabIndex={0}><table>
+      <colgroup>{widths.map((width,i)=><col key={i} style={{width:width+'%'}} />)}</colgroup>
       <thead><tr>{columns.map((c,i)=><th key={c} className={numeric.includes(i)?'num':''}>{c}</th>)}</tr></thead>
       <tbody>{rows.map((row,n)=><tr key={n}>{row.map((v,i)=>{
-        const sign = i===pnl && v!=null ? Math.sign(Number(v)) : 0;
-        const formatted = numeric.includes(i) ? amount(v) : v || '—';
-        return <td key={columns[i]} className={(numeric.includes(i)?'num ':'')+(sign>0?'gain':sign<0?'loss':'')}>
+        const sign = i===pnl && v ? new Decimal(v).cmp(0) : 0;
+        const formatted = i===pnl ? money(v) : i===1 && v ? short(v) : numeric.includes(i) ? amount(v,title==='余额'?row[0]:undefined) : v || '—';
+        return <td key={columns[i]} title={i===0||i===1||i===pnl?v:undefined} className={(numeric.includes(i)?'num ':'')+(sign>0?'gain':sign<0?'loss':'')}>
           {sign>0 && !formatted.startsWith('+')?'+':''}{formatted}
         </td>;
       })}</tr>)}</tbody>
@@ -63,7 +75,7 @@ function Assets({active,now,snapshots}:{active:Connection[];now:number;snapshots
   const priced = snapshots.filter(s => now - s.fetchedAt <= 90_000 && s.estimate.valueUsdt !== null && active.find(c=>c.id===s.connectionId)?.state==='connected');
   const quoteBuckets=new Map<string,Decimal>();
   for(const s of snapshots)for(const q of s.quoteTotals)if(['USD','USDT','USDC'].includes(q.currency))quoteBuckets.set(q.currency,(quoteBuckets.get(q.currency)??new Decimal(0)).add(q.amount));
-  const total = priced.length ? priced.reduce((sum,s) => sum.add(s.estimate.valueUsdt!), new Decimal(0)).toFixed(2) : null;
+  const total = priced.length ? priced.reduce((sum,s) => sum.add(s.estimate.valueUsdt!), new Decimal(0)).toFixed() : null;
   const excluded = snapshots.flatMap(s => s.estimate.excluded.map(e => ({ ...e, alias: active.find(c => c.id === s.connectionId)?.alias })));
   const old = snapshots.some(s => now - s.fetchedAt > 90_000);
 
@@ -74,27 +86,28 @@ function Assets({active,now,snapshots}:{active:Connection[];now:number;snapshots
     {(old || unhealthy.length>0 || snapshots.some(s => s.partial) || snapshots.length<active.length) &&
       <p className="tc-warning">当前连接异常、数据部分缺失或可能过期，估算总值不完整。请刷新后核对。</p>}
     <div className="tc-summary">
-      <section><p>USDT 估算总值</p><strong data-testid="estimate">{amount(total)} <small>USDT</small></strong>
+      <section><p>估算总值</p><strong data-testid="estimate" title={total??undefined}>{money(total)} <small>USDT</small></strong>
         <p>{active.length} 个账户里有 {priced.length} 个能换算，不等于可提金额</p></section>
       {!!omitted.size && <section><p>没有换算的</p>
-        {[...omitted].sort().map(([currency,v])=><strong key={currency}>{amount(v.toFixed())} <small>{currency}</small></strong>)}
+        {[...omitted].sort().map(([currency,v])=><strong key={currency} title={v.toFixed()}>{money(v.toFixed())} <small>{currency}</small></strong>)}
         <p>{[...new Set(snapshots.filter(s=>!priced.includes(s)).flatMap(s=>s.estimate.excluded.map(e=>reason[e.reason])))].join('、') || '不在当前可估值账户内'}</p>
       </section>}
     </div>
-    <p className="tc-muted">仅使用同一交易所公开行情 · 不代表可提现金额</p>
-    {!!quoteBuckets.size && <div className="tc-buckets">按报价币分别汇总（原币净权益，未换算）
-      {[...quoteBuckets].map(([currency,value])=><span key={currency}>{amount(value.toFixed())} {currency}</span>)}</div>}
-    {!!excluded.length && <details><summary>没计入估算的币种（{excluded.length}）</summary>
-      {excluded.map((e,i)=><p key={i}>{e.alias} · {e.asset} <span className="num">{amount(e.quantity)}</span> · {reason[e.reason]}</p>)}</details>}
-    <AssetsTable title="余额" columns={['币种','账户','总量','净额','可用','占用','负债']} received={!!snapshots.length}
+    <AssetsTable title="余额" widths={[11,21,14,14,14,14,12]} columns={['币种','账户','总量','净额','可用','占用','负债']} received={!!snapshots.length}
       numeric={[2,3,4,5,6]} rows={snapshots.flatMap(s=>s.balances.map(r=>[r.asset,alias(s),r.total,r.net,r.free,r.used,r.debt]))}/>
-    <AssetsTable title="持仓" columns={['标的','账户','方向','币数量','合约张数','入场价','标记价','强平价','保证金模式','杠杆','未实现盈亏']}
+    <AssetsTable title="持仓" widths={[10,15,6,8,6,10,10,10,8,6,11]} columns={['标的','账户','方向','数量','张数','入场价','标记价','强平价','保证金','杠杆','未实现盈亏']}
       numeric={[3,4,5,6,7,9,10]} pnl={10} received={!!snapshots.length}
-      rows={snapshots.flatMap(s=>s.positions.map(r=>[r.market,alias(s),r.side==='long'?'多':'空',r.quantity,r.contracts,r.entryPrice,r.markPrice,r.liquidationPrice,r.marginMode,r.leverage,r.unrealizedPnl]))}/>
-    <AssetsTable title="普通挂单" columns={['标的','账户','方向','类型','价格','数量','剩余','状态','创建时间']}
-      numeric={[4,5,6,8]} received={!!snapshots.length}
-      rows={snapshots.flatMap(s=>s.orders.map(r=>[r.market,alias(s),r.side,r.type,r.price,r.quantity,r.remaining,r.status,r.createdAt?new Date(r.createdAt).toLocaleString():undefined]))}/>
-    <footer className="tc-notes">{snapshots.map(s=><span key={s.connectionId}>{alias(s)} · 数据截至 <time>{new Date(s.fetchedAt).toLocaleTimeString()}</time>
+      rows={snapshots.flatMap(s=>s.positions.map(r=>[r.market,alias(s),r.side==='long'?'多':'空',r.quantity,r.contracts,r.entryPrice,r.markPrice,r.liquidationPrice,marginMode(r.marginMode),leverage(r.leverage),r.unrealizedPnl]))}/>
+    <AssetsTable title="普通挂单" widths={[11,17,8,8,11,10,10,10,15]} columns={['标的','账户','方向','类型','价格','数量','剩余','状态','下单时间']}
+      numeric={[4,5,6]} received={!!snapshots.length}
+      rows={snapshots.flatMap(s=>s.orders.map(r=>[r.market,alias(s),r.side,r.type,r.price,r.quantity,r.remaining,r.status,localTime(r.createdAt,now)]))}/>
+    <details className="tc-more">
+      <summary>换算明细（{new Set(excluded.map(e=>e.asset)).size} 个币种没计入）</summary>
+      <p>只用同一交易所的公开行情。按报价币分别汇总（原币净权益，未换算）</p>
+      <p>{[...quoteBuckets].map(([unit,v])=><span className="num" key={unit} title={v.toFixed()}>{money(v.toFixed())} {unit}</span>)}</p>
+      {excluded.map((e,i)=><p key={i}>{e.alias} · {e.asset} <span className="num">{amount(e.quantity,e.asset)}</span> · {reason[e.reason]}</p>)}
+    </details>
+    <footer className="tc-notes">{snapshots.map(s=><span key={s.connectionId}>{alias(s)} · 数据截至 <time>{localTime(s.fetchedAt,now)}</time>
       {now-s.fetchedAt>300_000?'（已过期）':now-s.fetchedAt>90_000?'（可能过期）':''}</span>)}
       {snapshots.flatMap(s=>s.warnings).map((w,i)=><span key={i}>{w}</span>)}
       <span>挂单不含条件单和算法单，本页不能交易</span></footer>
@@ -240,9 +253,9 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
               {(['test','live'] as const).map(v=><button key={v} aria-pressed={environment===v} onClick={()=>{setEnvironment(v);setSelected('all');setManage('');}}>{envName(v)}</button>)}
             </div>
             {page==='assets' && !!visible.length && (visible.length>4 ?
-              <select aria-label="查看账户" title={visible.find(c=>c.id===selected)?.alias??'全部账户'} value={selected} onChange={e=>setSelected(e.target.value)}>
+              <Select aria-label="查看账户" title={visible.find(c=>c.id===selected)?.alias??'全部账户'} value={selected} onChange={e=>setSelected(e.target.value)}>
                 <option value="all">全部账户</option>{visible.map(c=><option key={c.id} value={c.id} title={c.alias}>{short(c.alias)}</option>)}
-              </select> :
+              </Select> :
               <div className="tc-segments" role="group" aria-label="查看账户"><button aria-pressed={selected==='all'} onClick={()=>setSelected('all')}>全部账户</button>
                 {visible.map(c=><button key={c.id} aria-pressed={selected===c.id} title={c.alias} onClick={()=>setSelected(c.id)}>{short(c.alias)}</button>)}</div>)}
             <div className="tc-tools"><button onClick={()=>void run(refresh)} disabled={busy}>刷新</button>
@@ -257,24 +270,34 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
               <thead><tr><th>账户</th><th>只读连接</th><th>最近检查</th><th>操作</th></tr></thead>
               <tbody>{visible.map(c=>{
                 const unknown=c.state==='connected' && c.permission.source==='binance_test_unverified';
-                return <tr key={c.id} className={manage===c.id?'tc-selected':''}>
-                  <td><div className="tc-identity"><b>{codes[c.venue]}</b><div><strong>{c.alias}</strong><p>{names[c.venue]} · {kindNames[c.kind]}</p></div></div></td>
+                const line=c.error?.message ?? (c.venue==='hyperliquid'?'地址观察，只能看':
+                  c.permission.source==='binance_test_unverified'?'测试网查不到权限':'权限已校验，只读');
+                return <tr key={c.id}>
+                  <td><div className="tc-identity"><b>{codes[c.venue]}</b><div><strong title={c.alias}>{short(c.alias)}</strong><p>{names[c.venue]} · {kindNames[c.kind]}</p></div></div></td>
                   <td><i className={'tc-dot '+(unknown?'degraded':c.state)}/>{unknown?'权限未校验':states[c.state]}
-                    <p>{notice(c)}</p>{c.error && <p className="tc-error" role="alert">{c.error.message}</p>}</td>
-                  <td><time>{c.checkedAt?new Date(c.checkedAt).toLocaleString():'—'}</time></td>
+                    <p title={line} className={c.error?'tc-wrong':undefined} role={c.error?'alert':undefined}>{line}</p></td>
+                  <td><time>{localTime(c.checkedAt,now)}</time></td>
                   <td><button aria-expanded={manage===c.id} onClick={()=>setManage(manage===c.id?'':c.id)}>管理</button></td>
                 </tr>;
               })}
               {(Object.keys(names) as Venue[]).filter(v=>!visible.some(c=>c.venue===v)).map(v=><tr key={v}>
                 <td><div className="tc-identity"><b className="tc-missing">{codes[v]}</b><div><strong>{names[v]}</strong>
-                  <p>{v==='hyperliquid'?'永续合约 · 地址观察':v==='okx'?'交易账户 · 只读':'现货 / U 本位 · 只读'}</p></div></div></td>
-                <td><i className="tc-dot"/>未连接</td><td>—</td><td><button className="tc-link" onClick={e=>start(e.currentTarget,v)}>连接</button></td>
+                  <p>还没有连接</p></div></div></td>
+                <td>—</td><td>—</td><td><button className="tc-link" onClick={e=>start(e.currentTarget,v)}>连接</button></td>
               </tr>)}</tbody>
             </table></div>
-            {management && <section className="tc-manage"><div><h2>管理 {management.alias}</h2>
-              <p>环境不可直接切换。断开后，交易所的 Key 仍然有效。</p></div>
-              <button className="tc-danger" onClick={e=>{trigger.current=e.currentTarget;setDisconnect(management);setError('');}}>断开</button></section>}
-            <footer className="tc-notes">凭据仅存本 App 钥匙串，不会交给 Agent</footer>
+            {management && <section className="tc-manage">
+              <h2>管理 {management.alias}</h2>
+              <div>
+                <section><h3>连接权限</h3><p>{notice(management)}</p>
+                  {management.error && <p className="tc-wrong" role="alert">{management.error.message}</p>}
+                </section>
+                <section><h3>断开只读连接</h3><p>不再更新余额和持仓，删除本机凭据与资产缓存。环境不可直接切换。断开后，交易所的 Key 仍然有效。</p>
+                  <button className="tc-danger" onClick={e=>{trigger.current=e.currentTarget;setDisconnect(management);setError('');}}>断开</button>
+                </section>
+              </div>
+            </section>}
+            <footer className="tc-notes"><span>凭据仅存本 App 钥匙串，不会交给 Agent</span><span>能提现的 Key 一律不保存</span></footer>
           </>}
           {!loading && page==='assets' && !!visible.length && <Assets active={active} snapshots={snapshots} now={now}/>}
           {page==='settings' && <div className="tc-preferences"><aside>
@@ -288,33 +311,56 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
       </div>
     </div>
     {wizard>0 && <div className="tc-overlay"><section className="tc-dialog" role="dialog" aria-modal="true" aria-labelledby="tc-wizard-title">
-      <div className="tc-dialog-heading"><h2 id="tc-wizard-title">连接{wizard===1?'交易所':names[input.venue]}</h2>
-        <button aria-label="取消连接" onClick={cancel}>×</button></div>
-      <ol>{steps.map((v,i)=><li key={v} aria-current={wizard===i+1?'step':undefined} className={i<wizard?'tc-progress':''}>{v}</li>)}</ol>
+      <div className="tc-dialog-heading"><h2 id="tc-wizard-title">连接{wizard===1?'交易所':names[input.venue].replace(/^[A-Za-z]/,' $&')}</h2>
+        <button aria-label="取消连接" onClick={cancel}><svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18"><path d="M4 4l10 10M4 14L14 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/></svg></button></div>
+      <ol>{steps.map((v,i)=><li key={v} aria-current={wizard===i+1?'step':undefined} className={i+1<wizard?'tc-done':''}>{v}</li>)}</ol>
       <div className="tc-dialog-body" key={wizard}>
         {error && <p className="tc-error" role="alert">{error}</p>}
-      {wizard===1 && <><label>交易所<select aria-label="交易所" value={input.venue} onChange={e => { const v=e.target.value as Venue; setInput({...input,venue:v,kind:v==='binance'?'spot':v==='okx'?'trading':'perpetual',address:undefined}); }}>
-        {(Object.keys(names) as Venue[]).map(v => <option key={v} value={v}>{names[v]}</option>)}</select></label>
-        <div className="tc-pair"><label>环境<select aria-label="连接环境" value={input.environment} onChange={e => setInput({...input,environment:e.target.value as Environment})}><option value="test">测试网 / 模拟盘</option><option value="live">实盘（仅查看）</option></select></label>
-        {input.venue==='binance' && <label>账户类型<select aria-label="账户类型" value={input.kind} onChange={e => setInput({...input,kind:e.target.value as ConnectionInput["kind"]})}><option value="spot">币安现货</option><option value="usdm">币安 U 本位合约</option></select></label>}
-        {input.venue==='okx' && <label>注册地区<select aria-label="注册地区" value={input.region??'global'} onChange={e => setInput({...input,region:e.target.value as ConnectionInput["region"]})}><option value="global">全球站</option><option value="us_au">美国 / 澳洲</option><option value="eea">欧洲</option></select></label>}
+      {wizard===1 && <><label>交易所<Select aria-label="交易所" value={input.venue} onChange={e => { const v=e.target.value as Venue; setInput({...input,venue:v,kind:v==='binance'?'spot':v==='okx'?'trading':'perpetual',address:undefined}); }}>
+        {(Object.keys(names) as Venue[]).map(v => <option key={v} value={v}>{names[v]}</option>)}</Select></label>
+        <div className="tc-pair"><label>环境<Select aria-label="连接环境" value={input.environment} onChange={e => setInput({...input,environment:e.target.value as Environment})}><option value="test">测试网 / 模拟盘</option><option value="live">实盘（仅查看）</option></Select></label>
+        {input.venue==='binance' && <label>账户类型<Select aria-label="账户类型" value={input.kind} onChange={e => setInput({...input,kind:e.target.value as ConnectionInput["kind"]})}><option value="spot">币安现货</option><option value="usdm">币安 U 本位合约</option></Select></label>}
+        {input.venue==='okx' && <label>注册地区<Select aria-label="注册地区" value={input.region??'global'} onChange={e => setInput({...input,region:e.target.value as ConnectionInput["region"]})}><option value="global">全球站</option><option value="us_au">美国 / 澳洲</option><option value="eea">欧洲</option></Select></label>}
         </div><label>连接名称<input aria-label="连接名称" value={input.alias} maxLength={40} onChange={e => setInput({...input,alias:e.target.value})}/></label>
         <p className="tc-muted">保存后不能直接切换环境。换环境需要重新填写并校验；两个客户端分别连接。</p>
       </>}
-      {wizard===2 && <><h3>{names[input.venue]} · {envName(input.environment)} · {kindNames[input.kind]}</h3>
-        {input.venue==='hyperliquid' ? <><p className="tc-tag">观察模式（只读）</p><p>只填写主钱包公开地址。无需私钥或API钱包授权，不验证地址所有权。</p><label>主钱包地址<input aria-label="主钱包地址" placeholder="0x…" value={input.address??''} onChange={e => setInput({...input,address:e.target.value.trim()})}/></label></> : <>
-          <p>在交易所的 API 管理页面手动创建专用 Key，仅保留读取；禁止提现和交易/划转权限。</p>
-          {input.environment==='test' && input.venue==='binance' ? <p className="tc-warning">测试网无法校验权限（测试网无真实资金）</p> : <p>保存前会核对当前权限，无法确认时不保存。</p>}
-          <p>{input.venue==='okx'?'模拟盘需单独创建模拟API；需要 API Key、Secret、Passphrase。':'现货与合约测试Key来自对应测试环境；需要 API Key、Secret。'}</p>
-          <button onClick={() => options.openGuide?.(guide(input))}>打开官方创建说明 ↗</button><p className="tc-muted">下一步将在 macOS 原生安全面板输入，凭据不会进入聊天或网页表单。</p></>}
+      {wizard===2 && (hl ? <>
+        <p className="tc-muted">Hyperliquid · {envName(input.environment)} · 永续合约 · 观察模式（只读）</p>
+        <label>主钱包地址<input aria-label="主钱包地址" placeholder="0x…" value={input.address??''} onChange={e=>setInput({...input,address:e.target.value.trim()})}/></label>
+        <ul className="tc-perms"><li>只能看，不能下单</li><li>不需要私钥，也不要填私钥</li><li>不验证这个地址是不是你的</li></ul>
+      </> : <>
+        <p className="tc-lead">{input.venue!=='hyperliquid' && apiPages[input.venue][input.environment]}，新建一个<strong>只读 Key</strong>，用于{kindNames[input.kind]}。</p>
+        <ul className="tc-perms">
+          <li>读取<b className="gain">打开</b></li>
+          <li>交易和划转<span className="tc-muted">关闭</span></li>
+          <li>提现<b className="loss">必须关闭</b></li>
+        </ul>
+        <button className="tc-doc-link" onClick={()=>options.openGuide?.(guide(input))}>打开官方创建说明<span aria-hidden="true">↗</span></button>
+        {input.environment==='test' && input.venue==='binance'
+          ? <p className="tc-warning">测试网无法校验权限（测试网无真实资金），请自己确认提现已经关闭。</p>
+          : <p>保存前会核对当前权限，无法确认时不保存。</p>}
+        <p className="tc-muted">{input.venue==='okx'
+            ? (input.environment==='test'?'模拟盘需单独创建模拟 API。':'请确认注册地区。')+'需要 API Key、Secret、Passphrase。'
+            : (input.environment==='test'?'现货与合约的测试 Key 来自不同的测试环境。':'')+'需要 API Key、Secret。'}</p>
+      </>)}
+      {wizard===3 && <><h3>{hl?'校验观察地址':'安全输入与校验'}</h3>
+        <p>校验所选环境的读取连接，尚不保存凭据。请勿输入主钱包私钥或账户登录密码。</p>
+        <p className="tc-muted">{hl?'只读取公开信息。':'请在 macOS 原生安全面板中输入，页面不会收集凭据。'}</p>
+        {busy&&<div className="tc-skeleton" aria-label="正在校验"><div/><div/></div>}</>}
+      {wizard===4 && draft && <>
+        <h3>连接可用，请核对后保存</h3>
+        <dl className="tc-confirm">
+          <div><dt>名称</dt><dd>{draft.input.alias}</dd></div>
+          <div><dt>账户</dt><dd>{names[draft.input.venue]} · {kindNames[draft.input.kind]}</dd></div>
+          <div><dt>环境</dt><dd>{envName(draft.input.environment)}</dd></div>
+          <div><dt>权限</dt><dd className={draft.permission.verified?'':'tc-warn'}>{draft.permission.source==='binance_test_unverified'?'测试网无法校验权限（测试网无真实资金）':hl?'观察模式（只读）':'权限已校验 · 不含提现权限'}</dd></div>
+        </dl>
+        <p className="tc-muted">数据已取得。保存后仅用于本机，已有环境不能直接切换。</p>
       </>}
-      {wizard===3 && <><h3>{input.venue==='hyperliquid'?'校验观察地址':'安全输入与校验'}</h3><p>校验所选环境的读取连接，尚不保存凭据。请勿输入主钱包私钥或账户登录密码。</p><p className="tc-muted">{hl?'只读取公开信息。':'请在 macOS 原生安全面板中输入，页面不会收集凭据。'}</p>{busy&&<div className="tc-skeleton" aria-label="正在校验"><div/><div/></div>}</>}
-      {wizard===4 && draft && <><h3>连接可用，请核对后保存</h3><p>{draft.input.alias} · {names[draft.input.venue]} · {envName(draft.input.environment)} · {kindNames[draft.input.kind]}</p>
-        <p className={draft.permission.verified?'tc-muted':'tc-warning'}>{draft.permission.source==='binance_test_unverified'?'测试网无法校验权限（测试网无真实资金）':draft.input.venue==='hyperliquid'?'观察模式（只读）':'权限已校验 · 不含提现权限'}</p>
-        <p>数据已取得。保存后仅用于本机，已有环境不能直接切换。</p> </>}
       </div>
-      <footer><button onClick={cancel}>取消</button>
-        {(wizard===2 || wizard===3) && <button disabled={busy} onClick={()=>setWizard(wizard-1)}>返回</button>}
+      <footer>
+        {wizard===2 && !hl && <span className="tc-muted">下一步将在 macOS 原生安全面板输入，凭据不会进入聊天或网页表单。</span>}
+        {wizard===2||wizard===3 ? <button disabled={busy} onClick={()=>setWizard(wizard-1)}>上一步</button> : <button onClick={cancel}>取消</button>}
         {wizard<3 && <button className="tc-primary" disabled={!input.alias.trim() || (wizard===2 && hl && !/^0x[a-fA-F0-9]{40}$/.test(input.address??''))} onClick={()=>setWizard(wizard+1)}>下一步</button>}
         {wizard===3 && <button className="tc-primary" disabled={busy} onClick={validate}>{busy?'正在校验…':input.venue==='hyperliquid'?'读取公开账户':'打开安全输入面板'}</button>}
         {wizard===4 && draft && <button className="tc-primary" disabled={busy} onClick={() => void run(async () => { apply(await bridge.save(draft.id)); setWizard(0); setDraft(null); setSelected('all'); setPage('exchanges'); setEnvironment(draft.input.environment); })}>{busy?'保存中…':draft.input.venue==='hyperliquid'?'保存观察地址':'保存到钥匙串'}</button>}
