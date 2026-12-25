@@ -24,6 +24,7 @@
       "types": "./dist/types/integrations/client.d.ts",
       "import": "./dist/client.js"
     },
+    "./entrances.json": "./packages/core/src/entrances.json",
     "./broker": "./dist/broker.mjs",
     "./style.css": "./packages/ui/src/style.css",
     "./helper": "./dist/exchange-helper"

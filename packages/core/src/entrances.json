@@ -1,0 +1,14 @@
+{
+  "pages": ["agent", "exchanges", "assets", "settings"],
+  "actions": ["connect", "replace", "openBrowser", "openSafari"],
+  "methods": {
+    "view": "direct",
+    "refresh": "direct",
+    "disconnect": "direct",
+    "validate": "desktop",
+    "save": "desktop",
+    "cancel": "desktop"
+  },
+  "presets": ["trading"],
+  "tools": ["ask_user_question", "web_fetch", "web_search"]
+}

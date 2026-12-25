@@ -3,12 +3,18 @@ import { createRoot } from 'react-dom/client';
 import {amount,money,marginMode,leverage,localTime,short} from './format.js';
 import Decimal from 'decimal.js';
 import type { Connection, ConnectionInput, Draft, Environment, Snapshot, TradingBridge, Venue, View } from '../../core/src/types.js';
+import entrances from '../../core/src/entrances.json';
+export { entrances };
+export type EntryRequest = { venue:Venue; environment:Environment; replace?:string };
 export type Page = 'agent' | 'exchanges' | 'assets' | 'settings';
-type Bridge = Omit<TradingBridge, 'appearance'>;
+type Bridge = Omit<TradingBridge, 'appearance'|'refresh'> & {
+  refresh(id?:string, source?:'manual'|'timer'):Promise<View>
+};
 export interface AgentRect { x:number; y:number; width:number; height:number }
 export interface ShellOptions {
   onAgentLayout?: (rect:AgentRect, visible:boolean) => void;
   agentPane?: HTMLElement;
+  portal?: { status:()=>Promise<string>; open:()=>Promise<void>; handoff?:(entry:EntryRequest)=>Promise<void> };
   bindConnectionDialog?: (open:(trigger:HTMLElement)=>void) => void;
   productName: string; onPage?: (page: Page) => void;
   openAgentSettings?: () => void; openGuide?: (url: string) => void;
@@ -123,20 +129,41 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
   const [input, setInput] = useState<ConnectionInput>({ venue: 'binance', environment: 'test', kind: 'spot', alias: '币安测试' });
   const [selected, setSelected] = useState('all');
   const [now, setNow] = useState(Date.now()); const attempt = useRef(0); const refreshing = useRef(false);
-  const apply = (v: View) => { setView(v); setError(''); };
+  const revision=useRef(0);
+  const apply = (v: View) => { revision.current++;setView(v); setError(''); };
   const run = async (action: () => Promise<void>) => { setBusy(true); setError(''); try { await action(); } catch (e) { setError(safeMessage(e)); } finally { setBusy(false); } };
-  const refresh = async () => {
+  const refresh = async (source:'manual'|'timer'='manual') => {
     if (refreshing.current || !navigator.onLine) return; refreshing.current = true;
-    try { apply(await bridge.refresh()); } catch (e) { setError(safeMessage(e)); } finally { refreshing.current = false; setNow(Date.now()); }
+    const before=revision.current;
+    try {
+      const latest=await bridge.refresh(undefined,source);
+      if(before===revision.current)apply(latest);
+    } catch (e) { setError(safeMessage(e)); } finally { refreshing.current = false; setNow(Date.now()); }
   };
   useEffect(() => { void bridge.view().then(apply).catch(e => setError(safeMessage(e))).finally(() => setLoading(false)); }, []);
+  useEffect(()=>{
+    const update=()=>{
+      const ticket=++revision.current;
+      void bridge.view().then(v=>{if(ticket===revision.current)apply(v)}).catch(e=>setError(safeMessage(e)));
+    };
+    window.addEventListener('trading:updated',update);
+    return ()=>window.removeEventListener('trading:updated',update);
+  },[]);
   useEffect(() => { options.onPage?.(page); }, [page]);
 
   const modal = !!(wizard || disconnect);
   const pane = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLElement | null>(null);
   const [online,setOnline] = useState(navigator.onLine);
-  const [section,setSection] = useState('刷新');
+  const [section,setSection] = useState(options.portal?'网页版':'刷新');
+  const [webState,setWebState]=useState('starting');
+  const [replacing,setReplacing]=useState(false);
+  useEffect(()=>{
+    if(!options.portal)return;
+    const update=()=>void options.portal!.status().then(setWebState).catch(()=>setWebState('offline'));
+    update(); window.addEventListener('trading:portal',update);
+    return ()=>window.removeEventListener('trading:portal',update);
+  },[page]);
   useEffect(()=>{
     const update=()=>setOnline(navigator.onLine);
     window.addEventListener('online',update); window.addEventListener('offline',update);
@@ -144,7 +171,7 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
   },[]);
   useLayoutEffect(()=>{
     const host=pane.current!;
-    if(options.agentPane)host.append(options.agentPane);
+    if(options.agentPane && options.agentPane.parentElement!==host)host.append(options.agentPane);
     const measure=()=>{
       const {x,y,width,height}=host.getBoundingClientRect();
       if(width>=1 && height>=1) options.onAgentLayout?.({x,y,width,height},page==='agent' && !modal);
@@ -171,14 +198,14 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
       const target = ({ '1': 'agent', '2': 'exchanges', '3': 'assets', ',': 'settings' } as Record<string,Page>)[event.key];
       if (target) { event.preventDefault(); event.stopPropagation(); setPage(target); }
     };
-    const navigate = (event: Event) => { if(modal)return; const p = (event as CustomEvent).detail; if (['agent','exchanges','assets','settings'].includes(p)) setPage(p); };
+    const navigate = (event: Event) => { if(modal)return; const p = (event as CustomEvent).detail; if (entrances.pages.includes(p)) setPage(p); };
     document.addEventListener('keydown', key, true); window.addEventListener('trading:navigate', navigate);
     return () => { document.removeEventListener('keydown', key, true); window.removeEventListener('trading:navigate', navigate); };
   }, [modal]);
   useEffect(() => {
     if (!wizard && !disconnect) return;
     const key=(event:KeyboardEvent)=>{
-      if(event.key==='Escape'){event.preventDefault(); if(wizard)cancel();else {setDisconnect(null);setError("");}}
+      if(event.key==='Escape'){event.preventDefault(); if(wizard)cancel();else {setDisconnect(null);setReplacing(false);setError("");}}
       if(event.key==='Tab'){
         const dialog=document.querySelector('.tc-overlay .tc-dialog');
         const nodes=Array.from(dialog?.querySelectorAll<HTMLElement>('button:not(:disabled),input,select')??[]);
@@ -192,21 +219,48 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
   },[wizard,disconnect]);
   useEffect(() => {
     let previous = Date.now(); const timer = setInterval(() => {
-      setNow(Date.now()); const interval = document.hidden ? 120_000 : 30_000;
-      if (Date.now() - previous >= interval) { previous = Date.now(); void refresh(); }
+      setNow(Date.now());
+      if(options.portal)return;
+      const interval = document.hidden ? 120_000 : 30_000;
+      if (Date.now() - previous >= interval) { previous = Date.now(); void refresh('timer'); }
     }, 1000);
-    const resume = () => { if (!document.hidden) void refresh(); };
+    // Both MoneyAgent views subscribe to the same host clock. A hidden page
+    // refreshes only on every fourth tick. Other integrations keep local timers.
+    const tick=(event:Event)=>{
+      if(options.portal && (!document.hidden || (event as CustomEvent).detail==='background'))void refresh('timer');
+    };
+    window.addEventListener('trading:tick',tick);
+    const resume = () => { if (!document.hidden) void refresh('timer'); };
     window.addEventListener('online', resume); document.addEventListener('visibilitychange', resume);
-    return () => { clearInterval(timer); window.removeEventListener('online', resume); document.removeEventListener('visibilitychange', resume); };
+    return () => { clearInterval(timer); window.removeEventListener('trading:tick',tick);window.removeEventListener('online', resume); document.removeEventListener('visibilitychange', resume); };
   }, []);
   const cancel = () => { attempt.current++; setWizard(0); setDraft(null); setBusy(false); setError(''); void bridge.cancel().catch(() => {}); };
 
-  const start = (button:HTMLElement,venue:Venue='binance') => {
+  const start = (button:HTMLElement,venue:Venue='binance',env=environment,replace?:Connection) => {
+    if(options.portal?.handoff){
+      void run(()=>options.portal!.handoff!({venue,environment:env,replace:replace?.id}));return;
+    }
+    if(modal || busy)return;
+    setEnvironment(env);setPage('exchanges');
+    if(replace){
+      trigger.current=button;setReplacing(true);setDisconnect(replace);return;
+    }
     trigger.current=button; attempt.current++;
-    setInput({venue,environment,kind:venue==='binance'?'spot':venue==='okx'?'trading':'perpetual',alias:'新连接'});
+    setInput({venue,environment:env,kind:venue==='binance'?'spot':venue==='okx'?'trading':'perpetual',alias:'新连接'});
     setDraft(null);setWizard(1);setError('');
   };
   useLayoutEffect(()=>{options.bindConnectionDialog?.(button=>start(button));},[environment]);
+  useEffect(()=>{
+    if(!options.portal || options.portal.handoff)return;
+    const receive=(event:Event)=>{
+      const entry=(event as CustomEvent<EntryRequest>).detail;
+      const c=view.connections.find(c=>c.id===entry.replace && c.venue===entry.venue && c.environment===entry.environment);
+      if(entry.replace && !c)return;
+      start(document.querySelector<HTMLButtonElement>('.tc-rail button[aria-label="交易所"]')!,entry.venue,entry.environment,c);
+    };
+    window.addEventListener('trading:connect',receive);
+    return ()=>window.removeEventListener('trading:connect',receive);
+  },[modal,busy,view]);
   const validate = () => {
     const version = ++attempt.current;
     void run(async () => {
@@ -231,7 +285,7 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
   return <div className="tc-shell">
     <nav className="tc-rail" aria-label="主导航" inert={modal}>
       <svg width="32" height="32" viewBox="0 0 32 32" role="img" aria-label={options.productName}><rect width="32" height="32" rx="8" fill="var(--tc-text)"></rect><path d="M8 9h5M8 13h9M8 17h5M8 21h9" stroke="var(--tc-bg)" strokeWidth="1.8" strokeLinecap="round"></path><path d="M25 15l-5 3 5 3z" fill="var(--tc-logo)" transform="translate(0 -3)"></path></svg>
-      {(Object.keys(nav) as Page[]).map(id=>{
+      {(entrances.pages as Page[]).map(id=>{
         const [title,key,icon]=nav[id];
         return <button key={id} aria-label={title} title={title+'（'+key+'）'} aria-current={id===page?'page':undefined} onClick={()=>setPage(id)}>
           <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{icon}</svg>{title}
@@ -290,10 +344,11 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
               <h2>管理 {management.alias}</h2>
               <div>
                 <section><h3>连接权限</h3><p>{notice(management)}</p>
+                  {options.portal && management.venue!=='hyperliquid' && <button onClick={e=>start(e.currentTarget,management.venue,management.environment,management)}>更换 Key</button>}
                   {management.error && <p className="tc-wrong" role="alert">{management.error.message}</p>}
                 </section>
                 <section><h3>断开只读连接</h3><p>不再更新余额和持仓，删除本机凭据与资产缓存。环境不可直接切换。断开后，交易所的 Key 仍然有效。</p>
-                  <button className="tc-danger" onClick={e=>{trigger.current=e.currentTarget;setDisconnect(management);setError('');}}>断开</button>
+                  <button className="tc-danger" onClick={e=>{trigger.current=e.currentTarget;setReplacing(false);setDisconnect(management);setError('');}}>断开</button>
                 </section>
               </div>
             </section>}
@@ -301,8 +356,13 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
           </>}
           {!loading && page==='assets' && !!visible.length && <Assets active={active} snapshots={snapshots} now={now}/>}
           {page==='settings' && <div className="tc-preferences"><aside>
-            {['刷新','模型'].map(v=><button key={v} aria-pressed={section===v} onClick={()=>{setSection(v);document.getElementById('pref-'+v)?.focus();}}>{v}</button>)}
-          </aside><div><section tabIndex={-1} id="pref-刷新"><h2>刷新</h2>
+            {(options.portal?['网页版','刷新','模型']:['刷新','模型']).map(v=><button key={v} aria-pressed={section===v} onClick={()=>{setSection(v);document.getElementById('pref-'+v)?.focus();}}>{v}</button>)}
+          </aside><div>
+            {options.portal && <section tabIndex={-1} id="pref-网页版"><h2>网页版</h2><div>
+              <button disabled={webState!=='ready'||busy} onClick={()=>void run(options.portal!.open)}>打开</button>
+              <h3>在浏览器中打开</h3><p>{webState==='busy'?'网页入口不可用：端口被占用':webState==='offline'?'网页入口不可用':webState==='starting'?'正在启动网页版':'只能在这台 Mac 上访问，功能和客户端一样'}</p>
+            </div></section>}
+            <section tabIndex={-1} id="pref-刷新"><h2>刷新</h2>
             <div><h3>账户数据</h3><p>前台30秒、后台120秒；可随时手动刷新。断网暂停，恢复后重新校验。</p></div></section>
             <section tabIndex={-1} id="pref-模型"><h2>模型</h2><div><button aria-label="打开原有模型设置" onClick={()=>options.openAgentSettings?.()}>去设置</button>
               <h3>模型与 Agent</h3><p>模型凭据与交易所凭据相互独立，交易所凭据不会发送给模型。</p></div></section>
@@ -368,11 +428,16 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
     </section></div>}
     {disconnect && <div className="tc-overlay"><section className="tc-dialog" role="dialog" aria-modal="true" aria-label="确认断开">
       <h2>断开 {disconnect.alias}？</h2>
-      <div className="tc-dialog-body"><p>将停止更新并删除本机连接凭据和资产缓存。不会删除交易所的 Key，请在官网自行管理。</p>
+      <div className="tc-dialog-body">{replacing&&<p>更换 Key 需要先断开原连接。确认后会打开新连接表单，取消录入也不会恢复原连接。</p>}<p>将停止更新并删除本机连接凭据和资产缓存。不会删除交易所的 Key，请在官网自行管理。</p>
         {error&&<p role="alert" className="tc-error">{error}</p>}</div>
-      <footer><button onClick={()=>{ setDisconnect(null); setError(''); }}>取消</button>
+      <footer><button onClick={()=>{ setDisconnect(null); setReplacing(false); setError(''); }}>取消</button>
         <button className="tc-danger" disabled={busy} onClick={()=>void run(async()=>{
           apply(await bridge.disconnect(disconnect.id));setManage('');setSelected('all');setDisconnect(null);
+          if(replacing){
+            setReplacing(false);
+            const {venue,environment,kind,alias,region}=disconnect;
+            setInput({venue,environment,kind,alias,region});setWizard(1);
+          }
         })}>断开</button></footer>
     </section></div>}
   </div>;

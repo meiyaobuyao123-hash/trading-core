@@ -199,3 +199,10 @@ body,h1,h2,h3,p,ol{margin:0}
 .tc-shell .tc-error{background:var(--tc-danger-soft);color:var(--tc-danger-text)}
 .tc-skeleton div{height:40px;margin:12px 0;background:var(--tc-fill);border-radius:9px}
 @media(prefers-reduced-motion:reduce){.tc-shell button{transition:none}#spinner::before{animation:none}}
+
+.tc-agent iframe{display:block;border:0;width:100%;height:100%}
+.tc-portal:not([hidden]){display:grid;grid-template-columns:1fr;place-items:center;text-align:center}
+.tc-portal[hidden]{display:none}
+.tc-portal h2{font-size:17px}
+.tc-portal p{max-width:300px;color:var(--tc-muted);line-height:1.65;font-size:13px;margin:10px auto 0}
+.tc-portal button{margin-top:20px;height:36px}

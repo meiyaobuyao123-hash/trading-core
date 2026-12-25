@@ -1,7 +1,7 @@
 {
   "compilerOptions": {
     "target": "ES2023", "module": "ESNext", "moduleResolution": "bundler",
-    "jsx": "react-jsx", "strict": true, "noEmit": true, "esModuleInterop": true,
+    "jsx": "react-jsx", "resolveJsonModule": true, "strict": true, "noEmit": true, "esModuleInterop": true,
     "skipLibCheck": true, "lib": ["ES2023", "DOM"], "types": ["node"]
   },
   "include": ["packages/**/*.ts", "packages/**/*.tsx", "integrations/**/*.ts"]
