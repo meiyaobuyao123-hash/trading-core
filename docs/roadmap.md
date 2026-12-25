@@ -1,5 +1,9 @@
 # 共享层路线图
 
+## [DeepSeek V1.1 归档](https://github.com/meiyaobuyao123-hash/trading-agent/blob/main/docs/specs/README.md)
+
+第 1A 步计划增加无凭据的公开行情入口。保留现有账户 Broker 的只读边界。
+
 更新日期：2026-11-23。M1代码、两产品接入、App/DMG和功能自动化已完成；用户真实Key/模型及完整GUI写入审计待验收。准确范围见[测试报告](test-report-m1.md)。
 
 ## 只读数据源工具层：方案完成，等待确认

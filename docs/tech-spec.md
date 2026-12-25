@@ -425,6 +425,8 @@ B01：两端完整构建.app/.dmg、磁盘映像校验、arm64与捆绑Node/CLI�
 
 ## 10. 里程碑 2 技术设计（本次不实现）
 
+> **DeepSeek 已被取代**。请按[规格 V1.1 第 1.3 节](https://github.com/meiyaobuyao123-hash/trading-agent/blob/main/docs/specs/交易Agent功能与策略规格_V1.1_20261224.md#13-取代的旧决定)执行。Claude 产品暂停，以下内容仅保留历史背景。
+
 历史可选提案模式：以下“只取得提案工具/必须人工确认/硬风控”的约束不适用于第 13 节已批准的币安直持 Key 自动模式。可选模式也尚未实现。
 
 未来单独包/进程承载执行，不扩充M1只读适配器的运行时能力。Agent只取得 `submitProposal`，没有任何执行、签名或风险override工具。以下仅接口设计：
@@ -492,6 +494,8 @@ Mac自动化实施补充：当前embedded WebDriver仅枚举单WebviewWindow；�
 实现说明：Electron的Agent内容保留在原受信renderer的独立DOM区域，只有模型文本渲染，不创建远端HTML。它与交易所UI不是两个WebContents；秘密输入在原生进程，Agent CLI在独立受限进程。每次刷新重验权限，比5分钟TTL更保守；定时到期API钱包不适用于M1。
 
 ## 13. Agent 交易 Key（2026-11-23 实施方案，待开发）
+
+> **DeepSeek 已被取代**。请按[规格 V1.1 第 1.3 节](https://github.com/meiyaobuyao123-hash/trading-agent/blob/main/docs/specs/交易Agent功能与策略规格_V1.1_20261224.md#13-取代的旧决定)执行。Claude 产品暂停，以下内容仅保留历史背景。
 
 ### 13.1 两条独立凭据通路
 
@@ -858,6 +862,8 @@ host stderr/SDK/tool 流先按 DTO 与内存中已知合成/真实秘密值过�
 
 源码出处：[wallet](https://github.com/binance/binance-cli/blob/f7c7e4ee5e36f27e7712cfa28c91b1bc2597ae87/src/wallet.rs)、[sub_account](https://github.com/binance/binance-cli/blob/f7c7e4ee5e36f27e7712cfa28c91b1bc2597ae87/src/sub_account.rs)、SDK `wallet/rest_api/apis/{capital,travel_rule,asset,account}_api.rs` 与 `sub_account/rest_api/apis/*`。禁用方法是后续实现要求，本次没有修改或构建派生 CLI。
 ## 14. 只读数据源工具层（2026-11-23 设计，未实施）
+
+> **仍有效**。实施时间调整到[开发计划 V1.1 第 2B 步](https://github.com/meiyaobuyao123-hash/trading-agent/blob/main/docs/specs/交易Agent开发计划_V1.1_20261224.md)。
 
 本节与业务第 12 节及 [ADR 0007](decisions/0007-readonly-data-tools.md) 配套，须用户确认后另行实施。本轮仅修改方案文档；没有安装供应商 Skill、执行 CLI、读取真实 Key、发认证数据请求、改产品代码或产品锁定 SHA。第 13 节币安 Agent 交易 Key 的注入例外**不适用于本节**。
 

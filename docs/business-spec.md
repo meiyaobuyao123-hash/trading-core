@@ -137,6 +137,8 @@ Agent 页：DeepSeek 显示 Harness 原版界面，不改 Harness；Claude 显�
 
 ## 9. 里程碑 2：仅业务设计
 
+> **DeepSeek 已被取代**。请按[规格 V1.1 第 1.3 节](https://github.com/meiyaobuyao123-hash/trading-agent/blob/main/docs/specs/交易Agent功能与策略规格_V1.1_20261224.md#13-取代的旧决定)执行。Claude 产品暂停，以下内容仅保留历史背景。
+
 以下保留历史“提案后人工确认”模式，供未来可选实现；用户现已批准的直持 Key 自动模式见第 11 节，无需逐笔确认，App 内限额无法成为该路径的硬限制。
 
 手动下单：选测试环境和账户 → 输入标的、方向、订单类型、数量、限价/滑点、杠杆、止损 → 获取新鲜行情与费用估算 → 显示预检查 → 用户逐项确认完整订单 → 独立风控再次检查 → 受信执行层提交一次 → 展示已受理/部分成交/完成/拒绝/结果待确认。结果未知先查单，禁止重复点击产生第二单。修改任何关键字段或确认过期必须重新预览和确认。
@@ -158,6 +160,8 @@ D1：HL仅主地址观察，固定“观察模式（只读）”。D2：币安�
 检查点1已获用户确认。先提交本轮文档更新，再进入M1开发和严格测试。任何计划外偏离先报告。
 
 ## 11. Agent 交易 Key（2026-11-23 批准，新增待开发）
+
+> **DeepSeek 已被取代**。请按[规格 V1.1 第 1.3 节](https://github.com/meiyaobuyao123-hash/trading-agent/blob/main/docs/specs/交易Agent功能与策略规格_V1.1_20261224.md#13-取代的旧决定)执行。Claude 产品暂停，以下内容仅保留历史背景。
 
 ### 11.1 定位与入口
 
@@ -266,6 +270,8 @@ Skill、参考文档和受限 CLI 构建时按固定提交打包，首次启动�
 
 **计划修改：** core 新增 `packages/core/test/agent-trading/`、`scripts/audit-agent-skills.mjs`；Claude `scripts/tests.ts`/`scripts/smoke-initialize.mjs`；DeepSeek `desktop/src-tauri/src/agent_trading.rs` 测试及独立诊断脚本；各产品后续独立验收报告。
 ## 12. 只读数据源工具层（2026-11-23，待用户确认后开发）
+
+> **仍有效**。实施时间调整到[开发计划 V1.1 第 2B 步](https://github.com/meiyaobuyao123-hash/trading-agent/blob/main/docs/specs/交易Agent开发计划_V1.1_20261224.md)。
 
 ### 12.1 目标、现状与边界
 

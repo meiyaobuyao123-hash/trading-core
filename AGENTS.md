@@ -1,5 +1,7 @@
 # AI 编程助手协作与安全规则
 
+> **DeepSeek 产品规则**以总仓库 [docs/specs/ 当前有效版本](https://github.com/meiyaobuyao123-hash/trading-agent/blob/main/docs/specs/README.md) 为准。发生冲突时按规格第 1.3 节处理，旧版 Agent 持有交易 Key 和 A/B/C 分期对 DeepSeek 失效。Claude 产品暂停开发，保留现状。
+
 1. M1 已实施；2026-11-23 用户另批准币安 Agent 实盘自动交易规则，本轮仅改文档并出实施方案，不改产品代码、不读真实凭据或发送模型请求。
 2. 只做 Mac 客户端。交易所授权由用户手动创建并粘贴，不实现 OAuth、云端托管或独立网页/手机产品。
 3. 数据、执行、风控、回测与业务审计核心应为框架无关普通库。原 M1 只读连接与 Broker 不扩展为写接口；Agent 交易 Key、CLI、审计和生命周期用独立模块与产品适配器。
