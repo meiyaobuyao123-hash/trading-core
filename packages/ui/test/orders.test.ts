@@ -33,3 +33,9 @@ it('账户别名中的标记不执行',()=>{
  const html=renderToStaticMarkup(React.createElement(Assets,{snapshots:[s],active:[{...connection,alias:'<b>合成</b>'}],now}));
  expect(html).toContain('&lt;b&gt;合成');expect(html).toContain('卖出');expect(html).toContain('市价');
 });
+
+it('旧空资产记录缺换算来源时也展示空表，不编造换算途径',()=>{
+ const s=snap();s.estimate={valueUsdt:'0',excluded:[],pricedAt:now} as unknown as typeof s.estimate;
+ const html=renderToStaticMarkup(React.createElement(Assets,{snapshots:[s],active:[connection],now}));
+ expect(html).toContain('当前没有可展示的');expect(html).not.toContain('USDT0/USDC');
+});

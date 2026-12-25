@@ -112,7 +112,7 @@ export function Assets({active,now,snapshots}:{active:Connection[];now:number;sn
       rows={snapshots.flatMap(s=>s.orders.map(r=>[r.market,alias(s),orderLabel(r.side),orderLabel(r.type),r.price,r.quantity,r.remaining,orderLabel(r.status),localTime(r.createdAt,now)]))}/>
     <details className="tc-more">
       <summary>换算明细（{new Set(excluded.map(e=>e.asset)).size} 个币种没计入）</summary>
-      {snapshots.some(s=>s.estimate.sources.some(p=>p.includes('(USDT0)'))) && <p>Hyperliquid 的 USDT0 按 USDT 计价，使用 USDT0/USDC 现货中间价换算。</p>}
+      {snapshots.some(s=>Array.isArray(s.estimate.sources)&&s.estimate.sources.some(p=>typeof p==='string'&&p.includes('(USDT0)'))) && <p>Hyperliquid 的 USDT0 按 USDT 计价，使用 USDT0/USDC 现货中间价换算。</p>}
       <p>只用同一交易所的公开行情。按报价币分别汇总（原币净权益，未换算）</p>
       <p>{[...quoteBuckets].map(([unit,v])=><span className="num" key={unit} title={v.toFixed()}>{money(v.toFixed())} {unit}</span>)}</p>
       {excluded.map((e,i)=><p key={i}>{e.alias} · {e.asset} <span className="num">{amount(e.quantity,e.asset)}</span> · {reason[e.reason]}</p>)}
