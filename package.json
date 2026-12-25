@@ -25,6 +25,7 @@
       "import": "./dist/client.js"
     },
     "./entrances.json": "./packages/core/src/entrances.json",
+    "./public-broker": "./dist/public-broker.mjs",
     "./broker": "./dist/broker.mjs",
     "./style.css": "./packages/ui/src/style.css",
     "./helper": "./dist/exchange-helper"

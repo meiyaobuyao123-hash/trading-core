@@ -1,0 +1,86 @@
+import {Budget,Cache,intervals,json,shape,symbolPattern,type Args,type Method,type Transport} from './common.js';
+import {book,candles,ensure,fmt,funding,num} from './metrics.js';
+export const info='https://api.hyperliquid.xyz/info';
+export function validateHL(url:string,body:any){
+  ensure(url===info,'地址未授权');
+  const regular=(v:any)=>typeof v==='string'&&symbolPattern.test(v);
+  const bounds=(q:any)=>Number.isSafeInteger(q.startTime)&&Number.isSafeInteger(q.endTime)&&q.startTime>0&&q.endTime>q.startTime;
+  switch(body?.type){
+    case 'metaAndAssetCtxs':shape(body,['type','dex']);ensure(!('dex' in body)||body.dex==='');return 20;
+    case 'l2Book':shape(body,['type','coin']);ensure(regular(body.coin));return 2;
+    case 'candleSnapshot':{
+      shape(body,['type','req']);const q=body.req;
+      shape(q,['coin','interval','startTime','endTime']);
+      ensure(regular(q.coin)&&bounds(q)&&typeof q.interval==='string'&&Object.hasOwn(intervals,q.interval));
+      const size=Math.ceil((q.endTime-q.startTime)/intervals[q.interval as keyof typeof intervals])+1;
+      ensure(size<=301);return 20+Math.ceil(size/60);
+    }
+    case 'fundingHistory':{
+      shape(body,['type','coin','startTime','endTime']);ensure(regular(body.coin)&&bounds(body));
+      const size=Math.ceil((body.endTime-body.startTime)/3600000)+1;
+      ensure(size<=721);return 20+Math.ceil(size/20);
+    }
+    default:throw Error('公开请求类型未授权');
+  }
+}
+function distance(a:string,b:string){
+  let row=Array.from({length:b.length+1},(_,i)=>i);
+  for(const c of a){
+    const prev=row;row=[prev[0]+1];
+    for(let j=1;j<=b.length;j++)row[j]=Math.min(prev[j]+1,row[j-1]+1,prev[j-1]+Number(c!==b[j-1]));
+  }
+  return row[b.length];
+}
+export class Hyperliquid {
+  private readonly budget=new Budget(720);
+  private readonly cache=new Cache();
+  constructor(private send:Transport){}
+  private async post(body:any,signal:AbortSignal){
+    this.budget.take(validateHL(info,body));
+    const r=await this.send(info,{method:'POST',body:JSON.stringify(body),signal,redirect:'error',
+      credentials:'omit',headers:{'Content-Type':'application/json'}});
+    if(r.status===429)this.budget.wait(60000);
+    return json(r);
+  }
+  async query(method:Method,a:Args,s:AbortSignal){
+    const [meta,ctx]=await this.cache.get('meta',5000,s,signal=>this.post({type:'metaAndAssetCtxs'},signal));
+    ensure(Array.isArray(meta.universe)&&Array.isArray(ctx)&&meta.universe.length===ctx.length);
+    const names:string[]=meta.universe.map((v:any)=>v.isDelisted||!symbolPattern.test(v.name)?'':v.name);
+    const symbols=a.coins.map(c=>{
+      const found=names.find(n=>n.toUpperCase()===c);
+      if(!found)throw Error('未知币种，候选 '+names.filter(Boolean).sort((x,y)=>distance(c,x)-distance(c,y)).slice(0,3).join('、'));
+      return found;
+    });
+    const coin=symbols[0],now=Date.now();
+    if(method==='overview')return {asOf:null,items:symbols.map(symbol=>{
+      const v=ctx[names.indexOf(symbol)],price=num(v.markPx),previous=num(v.prevDayPx),oi=num(v.openInterest),rate=num(v.funding);
+      ensure(price.gt(0)&&previous.gt(0)&&oi.gte(0));
+      return {symbol,markPrice:fmt(price),lastPrice:null,oraclePrice:fmt(num(v.oraclePx)),
+        change24h:fmt(price.div(previous).minus(1)),turnover:fmt(num(v.dayNtlVlm)),openInterest:fmt(oi),
+        openInterestUSD:fmt(oi.mul(price)),notionalNote:'标记价计算值',rate:fmt(rate),hours:1,hourly:fmt(rate),
+        annualized:fmt(rate.mul(8760)),asOf:null};
+    })};
+    if(method==='orderbook'){
+      const r=await this.post({type:'l2Book',coin},s);ensure(r.coin===coin);
+      const sides=r.levels.map((rows:any[])=>rows.map(v=>[v.px,v.sz]));
+      return book(sides[0],sides[1],r.time);
+    }
+    if(method==='candles'){
+      const interval=a.interval,step=intervals[interval],startTime=Math.floor(now/step)*step-step*(a.limit-1);
+      const r=await this.post({type:'candleSnapshot',req:{coin,interval,startTime,endTime:now}},s);
+      return candles(r.map((v:any)=>{
+        ensure(v.s===coin&&v.i===interval);
+        return {start:v.t,end:v.T,open:v.o,high:v.h,low:v.l,close:v.c,volume:v.v};
+      }),now,a.limit);
+    }
+    const start=now-a.days*86400000;
+    const rows:any[]=[];
+    for(let from=start;from<now;){
+      const r=await this.post({type:'fundingHistory',coin,startTime:from,endTime:now},s);
+      ensure(Array.isArray(r)&&r.every(v=>v.coin===coin&&v.time>=from&&v.time<=now));
+      rows.push(...r);if(r.length<500)break;
+      ensure(rows.length<=721);from=r.at(-1).time+1;
+    }
+    return funding(rows.map(v=>({time:v.time,rate:v.fundingRate,kind:'Regular'})),1,false);
+  }
+}

@@ -6,3 +6,4 @@ export { Adapter } from './adapters.js';
 export { FileRepository } from './storage.js';
 export { NativeCredentials } from './native.js';
 export { respond } from './protocol.js';
+export { assertStrategySource } from './market/common.js';

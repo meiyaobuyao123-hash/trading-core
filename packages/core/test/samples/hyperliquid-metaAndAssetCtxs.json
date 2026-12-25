@@ -1,0 +1,29 @@
+[
+  {
+    "universe": [
+      {
+        "szDecimals": 5,
+        "name": "BTC",
+        "maxLeverage": 40,
+        "marginTableId": 56
+      }
+    ]
+  },
+  [
+    {
+      "funding": "0.0000125",
+      "openInterest": "49685.86942",
+      "prevDayPx": "49752.0",
+      "dayNtlVlm": "3022335739.5341086388",
+      "premium": "-0.0002512186",
+      "oraclePx": "49359.4",
+      "markPx": "49345.1",
+      "midPx": "49346.5",
+      "impactPxs": [
+        "49346.0",
+        "49347.0"
+      ],
+      "dayBaseVlm": "61085.48949"
+    }
+  ]
+]
