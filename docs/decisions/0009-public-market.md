@@ -17,3 +17,11 @@
 ## 影响
 
 本机同一会话服务共用缓存，两个产品间没有共享进程。公开接口故障不影响原有只读账户。只做研究，不提供执行通道。采样仅保留公开字段，验证构建产物不含账户模块，并在隔离版检查子进程和 PTY 无管道。
+
+## 币安扩展
+
+现货只允许 data-api.binance.vision 的公开 GET，永续只允许 fapi.binance.com 的公开 GET。按路径和参数验证，不跟随重定向。现货看最新成交价，合约看标记价。只接受交易中的 USDT 标准永续，持仓美元值由数量乘标记价估算。费率按 Regular 统计，Special 单列。未列出结算周期时先取 8 小时，用最近两次常规结算交叉核对。公开查询不能换源，也不以过期值顶替。
+
+按[现货市场接口](https://developers.binance.com/docs/binance-spot-api-docs/rest-api/market-data-endpoints)和[合约市场接口](https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/market-data)逐次记账。现货每分钟 1200，合约 480，统计类每五分钟 200，资金费率相关调用另设每五分钟 100 的共享预算。单币 premiumIndex 和合约 24 小时行情各计 1，不发送缺 symbol 的请求。权重响应头包含同 IP 其他流量，不能将其差值当作接口单价。429 遵从等待时间，418 后本进程停止全部币安行情请求。未引入代理或备用域名。
+
+固定策略来源检查拒绝草稿内的币安来源。当前无交易执行服务，未来接入策略时仍须在草稿、校验、估算、触发、对账及模拟盘执行前逐一调用并验证该检查。

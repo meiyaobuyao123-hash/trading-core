@@ -1,5 +1,9 @@
 # Trading Core
 
+## MoneyAgent 0.3.0
+
+公开行情使用[独立 Broker](docs/decisions/0009-public-market.md)。默认 Hyperliquid 主市场永续，按指定来源支持币安现货与 USDT 永续，不需要连接账户。运行 `node scripts/build.mjs` 后再运行核心测试、`python3 -B scripts/test-public-pipes.py`、`node scripts/test-shell.mjs`。最后一项使用本机 Chrome、独立上下文和模拟接口。公开契约测试需要另外授权联网，与离线测试分开。
+
 DeepSeek Trading Agent 与 Claude Trading Agent 共用的Mac只读连接、权限检查、资产模型、React页面和原生凭据服务。M1已实现，真实测试网Key与模型会话由用户验收；M2只有方案，代码没有交易执行入口。
 
 ## 能力与边界

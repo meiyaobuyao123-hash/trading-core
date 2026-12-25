@@ -10,5 +10,5 @@
     "cancel": "desktop"
   },
   "presets": ["trading"],
-  "tools": ["ask_user_question", "web_fetch", "web_search"]
+  "tools": ["ask_user_question","market_candles","market_funding_history","market_orderbook","market_overview","web_fetch","web_search"]
 }
