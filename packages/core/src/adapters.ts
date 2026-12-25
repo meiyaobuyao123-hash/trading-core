@@ -7,6 +7,22 @@ import { CoreError } from './errors.js';
 import * as p from './parsers.js';
 import { createHash } from 'node:crypto';
 
+const zero=(v:unknown)=>typeof v==='number'?v===0:typeof v==='string'&&/^-?0(?:\.0+)?$/.test(v);
+type MarketCache={expires:number;data:any;known:Set<string>;unmatched:Set<string>};
+const catalogs=new WeakMap<typeof fetch,Map<string,MarketCache>>();
+async function specs(transport:typeof fetch,scope:string,symbols:string[],load:()=>Promise<any>){
+  const markets=catalogs.get(transport)??new Map<string,MarketCache>();
+  catalogs.set(transport,markets);
+  const saved=markets.get(scope);
+  if(saved && saved.expires>Date.now() && symbols.every(k=>saved.known.has(k)||saved.unmatched.has(k)))return saved.data;
+  const data=await load();
+  const known=new Set<string>(p.array(data.symbols).map(m=>m?.symbol).filter(s=>typeof s==='string'));
+  if(!known.size)throw new CoreError('SCHEMA_CHANGED');
+  const unmatched=new Set(symbols.filter(s=>!known.has(s)));
+  markets.set(scope,{expires:Date.now()+3600000,data,known,unmatched});
+  return data;
+}
+
 export class Adapter implements ReadAdapter {
   private exchange: any; private signal?: AbortSignal;
   constructor(private input: ConnectionInput, private id: string, secret?: Credential,
@@ -45,36 +61,65 @@ export class Adapter implements ReadAdapter {
   async snapshot(signal: AbortSignal): Promise<Snapshot> {
     const now = Date.now(); let balances; let positions; let orders; let prices: Price[] = [];
     const warnings: string[] = []; let partial = false; let identity: string | undefined;
+    function rows<T>(name:string,items:unknown,parse:(row:any)=>T[],exclude=(row:any)=>false){
+      const values:T[]=[];let missed=0;
+      for(const row of p.array(items)){
+        try{
+          if(exclude(row))continue;
+          const result=parse(row);
+          if(!result.length)missed++;
+          values.push(...result);
+        }catch{missed++;}
+      }
+      if(missed){partial=true;warnings.push('有 '+missed+' 条'+name+'不在支持范围或数据不完整，未显示。');}
+      return values;
+    }
     const priced = async (operation: () => Promise<Price[]>) => {
       try { prices = await operation(); } catch { partial = true; warnings.push('部分公开行情不可用，缺价资产未计入估算。'); }
     };
     if (this.input.venue === 'binance') {
       const spot = this.input.kind === 'spot'; const api = spot ? 'private' : 'fapiPrivateV3';
       const account = await this.get('account', api, signal);
-      balances = p.binanceBalances(account, this.input.kind, now);
+      const key=spot?'balances':'assets';
+      balances = rows('余额',account[key],b=>p.binanceBalances({[key]:[b]}, this.input.kind, now),
+        b=>spot ? zero(b.free)&&zero(b.locked) : zero(b.walletBalance)&&zero(b.unrealizedProfit??0)&&zero(b.marginBalance??0));
       if (account.uid !== undefined) identity = String(account.uid);
       // 不能确定UID时不猜账户所有权，服务层会阻止同分区的不明重复连接。
-      positions = spot ? [] : p.binancePositions(await this.get('positionRisk', 'fapiPrivateV3', signal));
-      orders = p.binanceOrders(await this.get('openOrders', spot ? 'private' : 'fapiPrivate', signal));
+      positions = spot ? [] : rows('仓位',await this.get('positionRisk','fapiPrivateV3',signal),v=>p.binancePositions([v]),v=>/^0(?:\.0+)?$/.test(v.positionAmt));
+      orders = rows('挂单',await this.get('openOrders', spot ? 'private' : 'fapiPrivate', signal),o=>p.binanceOrders([o]));
       if (this.input.environment === 'test') warnings.push(TEST_WARNING);
-      await priced(async () => p.binancePrices(await this.get('exchangeInfo', spot ? 'public' : 'fapiPublic', signal),
-        await this.get('ticker/price', spot ? 'public' : 'fapiPublicV2', signal), now));
+      await priced(async()=>{
+        const ticks=p.array(await this.get('ticker/price',spot?'public':'fapiPublicV2',signal));
+        const symbols=ticks.map(t=>t?.symbol).filter(s=>typeof s==='string');
+        const metadata=await specs(this.network.fetcher,this.input.environment+':'+this.input.kind,symbols,
+          ()=>this.get('exchangeInfo',spot?'public':'fapiPublic',signal));
+        return p.binancePrices(metadata,ticks,now);
+      });
     } else if (this.input.venue === 'okx') {
       const config = await this.get('account/config', 'private', signal);
       identity = config.data?.[0]?.uid;
-      balances = p.okxBalances(await this.get('account/balance', 'private', signal), now);
+      const balance=await this.get('account/balance','private',signal);
+      balances=rows('余额',balance.data?.[0]?.details,b=>p.okxBalances({data:[{details:[b]}]},now),b=>/^0(?:\.0+)?$/.test(b.eq));
       const market = await this.get('public/instruments', 'public', signal, { instType: 'SWAP' });
-      positions = p.okxPositions(await this.get('account/positions', 'private', signal, { instType: 'SWAP' }), market);
+      const instruments=new Map(p.array(market.data).map(m=>[m?.instId,m]));
+      const positionsData=await this.get('account/positions','private',signal,{instType:'SWAP'});
+      positions=rows('仓位',positionsData.data,pos=>p.okxPositions({data:[pos]},{data:[instruments.get(pos.instId)]}),
+        pos=>/^0(?:\.0+)?$/.test(pos.pos));
       // 按账户覆盖SPOT/SWAP普通挂单；固定limit，满页不谎称完整。
       const orderData = await this.get('trade/orders-pending', 'private', signal, { limit: 100 });
-      orders = p.okxOrders(orderData);
+      orders=rows('挂单',orderData.data,o=>p.okxOrders({data:[o]}));
       if (p.array(orderData.data).length === 100) { partial = true; warnings.push('普通挂单达到分页上限，当前列表不完整。'); }
       await priced(async () => p.okxPrices(await this.get('market/tickers', 'public', signal, { instType: 'SPOT' }), now));
     } else {
       identity = this.input.address;
       const data = await this.info('clearinghouseState', signal, true);
-      balances = p.hlBalances(data, now); positions = p.hlPositions(data);
-      orders = p.hlOrders(await this.info('frontendOpenOrders', signal, true));
+      balances=data?.marginSummary?.accountValue!=null?p.hlBalances(data,now):[];
+      if(!balances.length||data.unifiedAccount||data.isUnifiedAccount){
+        partial=true;warnings.push('无法确认统一账户余额，当前永续数据不完整，请到交易所核对。');
+      }
+      positions=rows('仓位',data.assetPositions??[],v=>p.hlPositions({assetPositions:[v]}),v=>/^0(?:\.0+)?$/.test(v.position?.szi));
+      if(!Array.isArray(data.assetPositions)){partial=true;warnings.push('仓位数据缺失。');}
+      orders=rows('挂单',await this.info('frontendOpenOrders',signal,true),o=>p.hlOrders([o]));
       warnings.push('观察模式（只读） · 公开地址，不验证所有权。');
       await priced(async () => p.hlPrices(await this.info('spotMeta', signal), await this.info('allMids', signal), now));
     }

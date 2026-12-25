@@ -10,6 +10,12 @@ function harness(){
  const service=new TradingService(repository,credentials,()=>adapter);return {service,repository,credentials,adapter};
 }
 describe('连接事务、取消与权限变化',()=>{
+ it('手动刷新对仍有凭据的失效连接重新校验',async()=>{
+  const h=harness();const d=await h.service.validate(spot);await h.service.save(d!.id);
+  h.adapter.permissions.mockRejectedValueOnce(new CoreError('AUTH_INVALID'));
+  expect((await h.service.refresh()).connections[0].state).toBe('invalid');
+  expect((await dispatch(h.service,{method:'refresh',args:[],source:'manual'})).connections[0].state).toBe('connected');
+ });
  it('校验不落盘、明确保存、环境不可变、重启保留、断开删除',async()=>{
   const h=harness();const draft=await h.service.validate(spot);expect(h.credentials.put).not.toHaveBeenCalled();
   expect(h.repository.save).not.toHaveBeenCalled();const view=await h.service.save(draft!.id);expect(view.connections[0].environment).toBe('test');expect(h.credentials.put).toHaveBeenCalledOnce();

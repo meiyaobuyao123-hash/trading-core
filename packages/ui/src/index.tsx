@@ -75,7 +75,10 @@ function AssetsTable({title,columns,widths,rows,numeric,pnl,received}:{
   </section>;
 }
 
-function Assets({active,now,snapshots}:{active:Connection[];now:number;snapshots:Snapshot[]}) {
+const orderText:Record<string,string>={BUY:'买入',SELL:'卖出',LIMIT:'限价',MARKET:'市价',POST_ONLY:'只挂单',IOC:'立即成交或取消',FOK:'全部成交或取消',STOP:'止损',STOP_MARKET:'止损市价',TAKE_PROFIT:'止盈',TAKE_PROFIT_MARKET:'止盈市价',OPEN:'已挂单',NEW:'已挂单',LIVE:'已挂单',PARTIALLY_FILLED:'部分成交',FILLED:'已成交',CANCELED:'已撤销',EXPIRED:'已过期',REJECTED:'已拒绝'};
+function orderLabel(s:string){const key=s.toUpperCase();return Object.hasOwn(orderText,key)?orderText[key]:s;}
+
+export function Assets({active,now,snapshots}:{active:Connection[];now:number;snapshots:Snapshot[]}) {
   const alias = (s:Snapshot) => active.find(c => c.id===s.connectionId)?.alias;
   const unhealthy=active.filter(c=>c.state!=='connected');
   const priced = snapshots.filter(s => now - s.fetchedAt <= 90_000 && s.estimate.valueUsdt !== null && active.find(c=>c.id===s.connectionId)?.state==='connected');
@@ -106,9 +109,10 @@ function Assets({active,now,snapshots}:{active:Connection[];now:number;snapshots
       rows={snapshots.flatMap(s=>s.positions.map(r=>[r.market,alias(s),r.side==='long'?'多':'空',r.quantity,r.contracts,r.entryPrice,r.markPrice,r.liquidationPrice,marginMode(r.marginMode),leverage(r.leverage),r.unrealizedPnl]))}/>
     <AssetsTable title="普通挂单" widths={[11,17,8,8,11,10,10,10,15]} columns={['标的','账户','方向','类型','价格','数量','剩余','状态','下单时间']}
       numeric={[4,5,6]} received={!!snapshots.length}
-      rows={snapshots.flatMap(s=>s.orders.map(r=>[r.market,alias(s),r.side,r.type,r.price,r.quantity,r.remaining,r.status,localTime(r.createdAt,now)]))}/>
+      rows={snapshots.flatMap(s=>s.orders.map(r=>[r.market,alias(s),orderLabel(r.side),orderLabel(r.type),r.price,r.quantity,r.remaining,orderLabel(r.status),localTime(r.createdAt,now)]))}/>
     <details className="tc-more">
       <summary>换算明细（{new Set(excluded.map(e=>e.asset)).size} 个币种没计入）</summary>
+      {snapshots.some(s=>s.estimate.sources.some(p=>p.includes('(USDT0)'))) && <p>Hyperliquid 的 USDT0 按 USDT 计价，使用 USDT0/USDC 现货中间价换算。</p>}
       <p>只用同一交易所的公开行情。按报价币分别汇总（原币净权益，未换算）</p>
       <p>{[...quoteBuckets].map(([unit,v])=><span className="num" key={unit} title={v.toFixed()}>{money(v.toFixed())} {unit}</span>)}</p>
       {excluded.map((e,i)=><p key={i}>{e.alias} · {e.asset} <span className="num">{amount(e.quantity,e.asset)}</span> · {reason[e.reason]}</p>)}

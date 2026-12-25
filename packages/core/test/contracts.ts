@@ -1,9 +1,25 @@
 import assert from 'node:assert/strict';import fs from 'node:fs';
 import {Network,Limiter,ORIGINS} from '../src/network.js';import {spot,usdm,okx,hl} from './fixtures.js';import type {ConnectionInput} from '../src/types.js';
 const results:any[]=[];
+const blocked=new Set<string>();
+// Record failed public probes across this round. Never retry Binance over the wire.
+const stopFile='.build/contracts/limited-'+(process.env.PROBE_ROUND?.match(/^[0-9]+$/)?.[0]??process.pid)+'.json';
+if(fs.existsSync(stopFile))for(const host of JSON.parse(fs.readFileSync(stopFile,'utf8')))blocked.add(host);
 async function check(name:string,input:ConnectionInput,origin:string,path:string,verify:(data:any)=>void,body?:unknown){
+ if(blocked.has(origin)){results.push({name,result:'skipped',code:'PREVIOUS_DENIAL'});console.log(name+': SKIP');return}
+ let sent=false;
+ const once:typeof fetch=async(url,options)=>{
+  if(sent)throw Error('single probe');
+  sent=true;
+  try{
+    const r=await fetch(url,options);
+    if(!r.ok)blocked.add(origin);
+    return r;
+  }catch(error){blocked.add(origin);throw error}
+  finally{fs.writeFileSync(stopFile,JSON.stringify([...blocked]))}
+ };
  const start=Date.now();try{
-  const data=await new Network(input,fetch,new Limiter()).request(origin+path,body?'POST':'GET',body?{'Content-Type':'application/json'}:input.venue==='okx'?{'x-simulated-trading':'1'}:{},body?JSON.stringify(body):undefined);
+  const data=await new Network(input,input.venue==='binance'?once:fetch,new Limiter()).request(origin+path,body?'POST':'GET',body?{'Content-Type':'application/json'}:input.venue==='okx'?{'x-simulated-trading':'1'}:{},body?JSON.stringify(body):undefined);
   verify(data);results.push({name,result:'passed',durationMs:Date.now()-start});console.log(name+': PASS');
  }catch(error){results.push({name,result:'failed',code:(error as any).code??'SCHEMA_CHANGED'});console.log(name+': FAIL '+((error as any).code??'SCHEMA_CHANGED'));}
 }

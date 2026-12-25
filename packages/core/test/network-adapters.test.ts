@@ -27,14 +27,14 @@ describe('只读网络出口',()=>{
   const url=ORIGINS.binance.spot.test+'/api/v3/time';
   const recovered=vi.fn().mockRejectedValueOnce(new TypeError('offline')).mockResolvedValue(json({serverTime:1}));
   expect(await new Network(spot,recovered as any,new Limiter()).request(url,'GET')).toEqual({serverTime:1});expect(recovered).toHaveBeenCalledTimes(2);
-  const denied=vi.fn(async()=>json({},401));await expect(new Network(spot,denied as any,new Limiter()).request(url,'GET')).rejects.toMatchObject({code:'AUTH_INVALID'});expect(denied).toHaveBeenCalledTimes(1);
+  const denied=vi.fn(async()=>json({code:-2014},401));await expect(new Network(spot,denied as any,new Limiter()).request(url,'GET')).rejects.toMatchObject({code:'AUTH_INVALID'});expect(denied).toHaveBeenCalledTimes(1);
  });
  it('限流、动态配额、Retry-After与精度，不向上抛原始正文',async()=>{
   const l=new Limiter();l.take('x',2,2,100,0);expect(()=>l.take('x',1,2,100,1)).toThrow();l.take('x',1,2,100,100);
   expect(parseJson('{"id":12345678901234567890}').id).toBe('12345678901234567890');expect(()=>parseJson('bad')).toThrow();
   const url=ORIGINS.binance.spot.test+'/api/v3/time';
   for(const [status,code] of [[429,'RATE_LIMIT'],[418,'RATE_LIMIT'],[401,'AUTH_INVALID'],[403,'REGION_OR_IP_DENIED'],[451,'REGION_OR_IP_DENIED'],[503,'VENUE_UNAVAILABLE'],[400,'AUTH_INVALID']] as const){
-   const n=new Network(spot,vi.fn(async()=>json({secret:'synthetic'},status,{'retry-after':'2'})) as any,new Limiter());
+   const n=new Network(spot,vi.fn(async()=>json({secret:'synthetic',...([400,401].includes(status)?{code:-2014}:{})},status,{'retry-after':'2'})) as any,new Limiter());
    await expect(n.request(url,'GET')).rejects.toMatchObject({code});
   }
   for(const code of ['50011','-1003','-1015','-1021','50102','50113']){const n=new Network(spot,vi.fn(async()=>json({code})) as any,new Limiter());await expect(n.request(url,'GET')).rejects.toBeInstanceOf(CoreError);}

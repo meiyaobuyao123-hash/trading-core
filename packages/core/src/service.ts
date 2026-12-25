@@ -91,12 +91,12 @@ export class TradingService implements TradingBridge {
     }
     finally { this.locked.delete(id); }
   }
-  async refresh(id?: string): Promise<View> {
+  async refresh(id?: string, source:'manual'|'timer'='manual'): Promise<View> {
     if (this.closed) throw new CoreError('CANCELED');
     if (id && !this.state.connections.some(c => c.id === id)) throw new CoreError('INVALID_INPUT');
     for (const c of this.state.connections.filter(c => !id || c.id === id)) {
-      if (this.inflight.has(c.id) || this.locked.has(c.id) || ['invalid', 'permission_mismatch'].includes(c.state)
-        || c.error?.retryAt && c.error.retryAt > Date.now()) continue;
+      if (this.inflight.has(c.id) || this.locked.has(c.id) || (source==='timer' && (['invalid', 'permission_mismatch'].includes(c.state)
+        || c.error?.retryAt && c.error.retryAt > Date.now()))) continue;
       const controller = new AbortController(); this.inflight.set(c.id, controller); let adapter: ReadAdapter | undefined;
       try {
         const secret = c.venue === 'hyperliquid' ? undefined : await this.credentials.get(c);

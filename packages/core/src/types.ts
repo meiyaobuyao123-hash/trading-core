@@ -15,7 +15,7 @@ export interface Permission {
   source: 'binance_restrictions' | 'binance_test_unverified' | 'okx_config' | 'public_only';
   verified: boolean; withdraw: false | 'unknown' | 'not_applicable'; checkedAt: number;
 }
-export type ErrorCode = 'INVALID_INPUT' | 'AUTH_INVALID' | 'READ_MISSING' | 'WITHDRAW_FORBIDDEN'
+export type ErrorCode = 'INVALID_INPUT' | 'TEMPORARY' | 'AUTH_INVALID' | 'READ_MISSING' | 'WITHDRAW_FORBIDDEN'
   | 'WRITE_FORBIDDEN' | 'PERMISSIONS_UNKNOWN' | 'RATE_LIMIT' | 'TIMEOUT' | 'NETWORK'
   | 'REGION_OR_IP_DENIED' | 'CLOCK_SKEW' | 'VENUE_UNAVAILABLE' | 'SCHEMA_CHANGED'
   | 'KEYCHAIN_UNAVAILABLE' | 'CANCELED' | 'DUPLICATE_ACCOUNT' | 'LOCAL_STORAGE'
@@ -55,7 +55,7 @@ export interface TradingBridge {
   save(draftId: string): Promise<View>;
   cancel(): Promise<void>;
   disconnect(id: string): Promise<View>;
-  refresh(id?: string): Promise<View>;
+  refresh(id?: string,source?: 'timer'|'manual'): Promise<View>;
   /** DeepSeek 产品不再使用，保留其他客户端兼容性。 */
   appearance(value: Settings['appearance']): Promise<View>;
 }

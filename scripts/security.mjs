@@ -13,16 +13,42 @@ const scan=(value,label,loginFile=false)=>{
 for(const name of ['.','trading-core','deepseek-agent','claude-client']){
  if(onlyDeepSeek && name==='claude-client')continue;
  const repo=name==='.'?parent:path.join(parent,name);const git=args=>execFileSync('git',['-C',repo,...args],{encoding:'utf8',maxBuffer:32e6});
- const objects=git(['rev-list','--objects','--all']).trim().split('\n');const seen=new Set();
- for(const line of objects){const [hash,...parts]=line.split(' ');if(!parts.length||seen.has(hash))continue;seen.add(hash);const file=parts.join(' ');
-  const kind=git(['cat-file','-t',hash]).trim();if(kind!=='blob')continue;const size=Number(git(['cat-file','-s',hash]));if(size>5e6){findings.push({path:name+':'+file,rule:'large-history-blob'});continue;}
-  const text=git(['cat-file','blob',hash]);if(!text.includes('\0')){scan(text,name+':history:'+file);blobs++;}
+ const objects=new Map();
+ for(const line of git(['rev-list','--objects','--all']).trim().split('\n')){
+   const space=line.indexOf(' ');if(space<0)continue;
+   const hash=line.slice(0,space);if(!objects.has(hash))objects.set(hash,line.slice(space+1));
  }
- for(const file of git(['diff','--cached','--name-only','--diff-filter=ACMR']).trim().split('\n').filter(Boolean)){const value=git(['show',':'+file]);if(!value.includes('\0'))scan(value,name+':staged:'+file);}
- for(const file of git(['ls-files','--cached','--modified','--others','--exclude-standard']).trim().split('\n')){const full=path.join(repo,file);if(!fs.existsSync(full)||!fs.statSync(full).isFile())continue;if(fs.statSync(full).size>5e6){findings.push({path:name+':'+file,rule:'large-worktree-file'});continue;}scan(fs.readFileSync(full,'utf8'),name+':worktree:'+file);}
+ // Read git blobs in bounded batches without decoding binary data as file names.
+ function batch(args,ids){
+   return execFileSync('git',['-C',repo,'cat-file',...args],{input:ids.join('\n')+'\n',maxBuffer:64e6});
+ }
+ const ids=[...objects.keys()];
+ const metadata=batch(['--batch-check'],ids).toString().trim().split('\n');
+ if(metadata.length!==ids.length)throw Error('history truncated');
+ const queue=[];
+ for(const [i,line] of metadata.entries()){
+   const [id,type,n]=line.split(' ');
+   if(ids[i]!==id||!n)throw Error('history lookup');
+   if(type!=='blob')continue;
+   if(Number(n)>5e6)findings.push({path:name+':'+objects.get(id),rule:'large-history-blob'});
+   else queue.push(id);
+ }
+ for(let i=0;i<queue.length;i+=10){
+   const group=queue.slice(i,i+10),raw=batch(['--batch'],group);
+   let pos=0;
+   for(const id of group){
+     const end=raw.indexOf(10,pos),[hash,kind,n]=raw.toString('ascii',pos,end).split(' ');
+     if(hash!==id||kind!=='blob'||raw[end+1+Number(n)]!==10)throw Error('invalid git batch');
+     const value=raw.subarray(end+1,end+1+Number(n));pos=end+2+Number(n);
+     if(!value.includes(0)){scan(value.toString(),name+':history:'+objects.get(id));blobs++;}
+   }
+   if(pos!==raw.length)throw Error('incomplete scan');
+ }
+ for(const file of git(['diff','--cached','--name-only','--diff-filter=ACMR','-z']).split('\0').filter(Boolean)){const value=git(['show',':'+file]);if(!value.includes('\0'))scan(value,name+':staged:'+file);}
+ for(const file of git(['ls-files','--cached','--modified','--others','--exclude-standard','-z']).split('\0').filter(Boolean)){const full=path.join(repo,file);if(!fs.existsSync(full)||!fs.statSync(full).isFile())continue;if(fs.statSync(full).size>5e6){findings.push({path:name+':'+file,rule:'large-worktree-file'});continue;}scan(fs.readFileSync(full,'utf8'),name+':worktree:'+file);}
 }
 const forbidden=/^(?:createOrder|createOrders|cancelOrder|cancelOrders|cancelAllOrders|editOrder|withdraw|transfer|setLeverage|setMarginMode|setPositionMode|signL1Action|exchange)$/;
-for(const dir of ['packages/core/src','integrations'])for(const file of fs.readdirSync(dir).filter(x=>/\.ts$/.test(x))){const full=path.join(dir,file),source=fs.readFileSync(full,'utf8'),tree=parse(transformSync(source,{loader:'ts',target:'esnext'}).code,{ecmaVersion:'latest',sourceType:'module'});
+for(const dir of ['packages/core/src','integrations'])for(const file of fs.readdirSync(dir,{recursive:true}).filter(x=>/\.ts$/.test(x))){const full=path.join(dir,file),source=fs.readFileSync(full,'utf8'),tree=parse(transformSync(source,{loader:'ts',target:'esnext'}).code,{ecmaVersion:'latest',sourceType:'module'});
  const walk=node=>{if(!node||typeof node!=='object')return;if(node.type==='CallExpression'){const e=node.callee;const name=e.type==='MemberExpression'?(e.computed?e.property.value:e.property.name):e.name??'';if(forbidden.test(name))findings.push({path:full,rule:'write-call'});}for(const [key,value]of Object.entries(node))if(key!=='parent'){if(Array.isArray(value))value.forEach(walk);else if(value&&typeof value==='object')walk(value);}};walk(tree);
 }
 const runs=[isolatedRun(false,true),isolatedRun(true,true)];

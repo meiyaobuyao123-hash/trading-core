@@ -4,7 +4,7 @@ import { decimal, add, sub } from './valuation.js';
 import type { Balance, OpenOrder, Position, Price } from './types.js';
 export function array(x: any): any[] { if (!Array.isArray(x) || x.length > 100_000) throw new CoreError('SCHEMA_CHANGED'); return x; }
 export function label(x: any): string {
-  if (!['string', 'number'].includes(typeof x) || !/^[\w@./:-]{1,90}$/.test(String(x))) throw new CoreError('SCHEMA_CHANGED');
+  if (!['string', 'number'].includes(typeof x) || !/^[\p{L}\p{M}\p{N}_@./:-]{1,90}$/u.test(String(x))) throw new CoreError('SCHEMA_CHANGED');
   if (typeof x === 'number' && !Number.isSafeInteger(x)) throw new CoreError('SCHEMA_CHANGED'); return String(x);
 }
 const optional = (v: any): string | undefined => v === undefined || v === null || v === '' ? undefined : decimal(v);
@@ -29,11 +29,16 @@ export function binanceOrders(data: any): OpenOrder[] {
     price: optional(o.price), quantity: decimal(o.origQty), remaining: sub(decimal(o.origQty), decimal(o.executedQty)),
     status: label(o.status), createdAt: typeof o.time === 'number' ? o.time : undefined }));
 }
+function quotes(rows:any[],convert:(tick:any)=>Price):Price[]{
+  const valid:Price[]=[];
+  for(const row of rows){try{const q=convert(row);if(new Decimal(q.price).gt(0))valid.push(q);}catch{ /* a malformed quote cannot invalidate unrelated assets */ }}
+  return valid;
+}
 export function binancePrices(markets: any, ticks: any, now: number): Price[] {
-  const entries = new Map(array(markets.symbols).map(m => [label(m.symbol), m]));
-  return array(ticks).filter(t => entries.has(t.symbol)).map(t => {
-    const m: any = entries.get(t.symbol); return { base: label(m.baseAsset), quote: label(m.quoteAsset),
-      price: decimal(t.price), at: now, source: label(t.symbol) };
+  const entries = new Map(array(markets.symbols).filter(m=>typeof m?.symbol==='string').map(m=>[m.symbol,m]));
+  return quotes(array(ticks), t=>{
+    const m=entries.get(t.symbol);
+    return {base:label(m.baseAsset),quote:label(m.quoteAsset),price:decimal(t.price),at:now,source:label(t.symbol)};
   });
 }
 export function okxBalances(data: any, now: number): Balance[] {
@@ -60,8 +65,11 @@ export function okxOrders(data: any): OpenOrder[] {
     createdAt: Number.isFinite(Number(o.cTime)) ? Number(o.cTime) : undefined }));
 }
 export function okxPrices(data: any, now: number): Price[] {
-  return array(data.data).filter(t => /^[\w]+-[\w]+$/.test(t.instId) && t.last).map(t => ({ base: label(t.instId.split('-')[0]),
-    quote: label(t.instId.split('-')[1]), price: decimal(t.last), at: Number(t.ts) || now, source: label(t.instId) }));
+  return quotes(array(data.data),t=>{
+    const [base,quote,extra]=label(t.instId).split('-');
+    if(extra!==undefined)throw new CoreError('SCHEMA_CHANGED');
+    return {base:label(base),quote:label(quote),price:decimal(t.last),at:Number(t.ts)||now,source:label(t.instId)};
+  });
 }
 export function hlBalances(data: any, now: number): Balance[] {
   const net = decimal(data?.marginSummary?.accountValue);
@@ -79,11 +87,9 @@ export function hlOrders(data: any): OpenOrder[] {
     price: optional(o.limitPx), quantity: decimal(o.origSz), remaining: decimal(o.sz), status: decimal(o.origSz) === decimal(o.sz) ? 'open' : 'partially_filled', createdAt: o.timestamp }));
 }
 export function hlPrices(meta: any, mids: any, now: number): Price[] {
-  const tokens = new Map(array(meta.tokens).map(t => [t.index, t]));
-  return array(meta.universe).flatMap(m => {
-    const px = mids[m.name]; if (px === undefined) return [];
-    const base: any = tokens.get(m.tokens?.[0]); const quote: any = tokens.get(m.tokens?.[1]);
-    if (!base || !quote) throw new CoreError('SCHEMA_CHANGED');
-    return [{ base: label(base.name), quote: label(quote.name), price: decimal(px), at: now, source: label(m.name) }];
-  });
+  const tokens = new Map(array(meta.tokens).filter(t=>Number.isInteger(t?.index)).map(t=>[t.index,t.name]));
+  if(!tokens.size && array(meta.universe).length)throw new CoreError('SCHEMA_CHANGED');
+  const name=(i:number)=>tokens.get(i)==='USDT0'?'USDT':label(tokens.get(i));
+  return quotes(array(meta.universe), m=>({base:name(m.tokens[0]),quote:name(m.tokens[1]),price:decimal(mids[m.name]),at:now,
+    source:label(m.name)+(m.tokens.some((i:number)=>tokens.get(i)==='USDT0')?' (USDT0)':'')}));
 }

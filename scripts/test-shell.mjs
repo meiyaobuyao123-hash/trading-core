@@ -1,0 +1,142 @@
+// Exercise the real component with an in-memory bridge. No browser profile or remote URL is used.
+import { chromium } from '@playwright/test';
+import { build } from 'esbuild';
+import { strict as assert } from 'node:assert';
+import { createRequire } from 'node:module';
+import { parse } from 'acorn';
+import { pathToFileURL } from 'node:url';
+import path from 'node:path';
+
+const v8 = createRequire(import.meta.resolve('@vitest/coverage-v8'));
+const {convert} = v8('ast-v8-to-istanbul');
+const {createCoverageMap} = v8('@vitest/istanbul-lib-coverage');
+const bundle = await build({stdin:{resolveDir:process.cwd(),contents:`
+import {mountTradingShell} from './packages/ui/src/index.tsx';
+import {snap,perm,spot,blank} from './packages/core/test/fixtures.ts';
+let view=blank();
+const calls=window.calls=[];
+const emit=(name,detail)=>window.dispatchEvent(new CustomEvent('trading:'+name,{detail}));
+window.emit=emit;
+function fill(n){
+  view=blank();
+  for(let i=0;i<n;i++){
+    const id='demo'+i, permission=i===0?perm:{...perm,source:'okx',verified:true};
+    const venue=['binance','okx','hyperliquid'][i%3];
+    view.connections.push({...spot,venue,id,alias:i===5?'很长的模拟账户别名需要在列表里保留完整标题':id,permission,state:i===1?'degraded':'connected',
+       error:i===1?{message:'合成离线'}:undefined,checkedAt:Date.now()});
+    const s=snap(id);
+    s.fetchedAt-=[0,305000,92000][i%3];
+    s.estimate.valueUsdt=i===3?'0.0001':'10';s.estimate.sources=['@166 (USDT0)'];
+    s.quoteTotals=[{currency:'USDC',amount:'10'}];
+    if(i===1){s.estimate.excluded=[{asset:'ABC',quantity:'4',reason:'missing_price'}];s.warnings=['缺规格'];}
+    s.positions=[{market:'ABC',side:i?'short':'long',quantity:'2',marginMode:i?'cross':'isolated',leverage:i?'2':null,unrealizedPnl:i?'-3':'2'}];
+    s.balances=[{asset:'ABC',total:'3',net:'2',free:'1',used:'1',debt:'1'}];
+    s.orders=[{market:'ABC',side:'BUY',type:'LIMIT',createdAt:i===1?Date.UTC(2020,1,1):Date.now()-86400000,status:'PARTIALLY_FILLED',quantity:'2',remaining:'1'}];
+    view.snapshots.push(s);
+  }
+  emit('updated');return view;
+}
+window.fill=fill;
+const bridge={
+  view:async()=>view,
+  refresh:async(_,src)=>{calls.push(src);if(window.fail)throw Error('sk-'+'fixture');return view},
+  validate:async input=>{if(window.fail)return null;return {input,permission:perm}},
+  save:async()=>fill(3),
+  cancel:async()=>calls.push('cancel'),
+  disconnect:async()=>{if(window.fail)throw '断开失败';return fill(0)}
+};
+window.mount=(mode)=>{
+  const portal={open:async()=>calls.push('open'),status:async()=>window.state||'ready'};
+  if(mode==='web')portal.handoff=async input=>calls.push('handoff:'+input.venue);
+  window.end=mountTradingShell(document.querySelector('#app'),bridge,{portal:mode==='local'?undefined:portal,
+    productName:'合成',onPage:name=>calls.push('page:'+name),agentPane:document.createElement('div'),openGuide:url=>calls.push(new URL(url).hostname),
+    onAgentLayout:(_,visible)=>calls.push('agent:'+visible),openAgentSettings:()=>calls.push('settings')});
+};
+window.mount('desktop');`},bundle:true,platform:'browser',write:false,outfile:'component.js',sourcemap:'external',
+  define:{'process.env.NODE_ENV':'"production"'}});
+const [map,js]=['.map','.js'].map(ext=>bundle.outputFiles.find(f=>f.path.endsWith(ext)));
+const browser=await chromium.launch({channel:'chrome',headless:true,chromiumSandbox:true,args:[
+  '--use-mock-keychain','--no-proxy-server','--disable-background-networking','--disable-sync','--disable-component-update']});
+try{
+  const ctx=await browser.newContext({serviceWorkers:'block'});
+  await ctx.route('**/*',r=>r.abort());
+  const page=await ctx.newPage();
+  const errors=[];page.on('pageerror',e=>{errors.push(e.message);console.error('component error',e.message.slice(0,100))});
+  page.setDefaultTimeout(4000);
+  await page.coverage.startJSCoverage({reportAnonymousScripts:true});
+  await page.setContent('<style>.tc-agent{height:40px}</style><div id="app"></div>');
+  await page.addScriptTag({content:js.text});
+  const button=name=>page.getByRole('button',{name,exact:true}).first().click();
+  const has=text=>page.getByText(text,{exact:false}).first().waitFor({state:'visible'});
+  const select=(name,value)=>page.locator('select[aria-label="'+name+'"]').selectOption(value);
+  const primary=()=>page.locator('.tc-dialog .tc-primary').click();
+  const key=k=>page.keyboard.press(k);
+  await page.waitForFunction(()=>window.calls?.includes('page:agent'));
+  await key('Meta+3');await has('还没有可查看的资产');
+  await button('实盘');await has('真实账户');await button('测试网');
+  await key('Meta+2');await has('连接你的第一个交易所');
+  await page.evaluate(()=>window.fail=true);await button('刷新');await has('[已过滤]');
+  await page.evaluate(()=>window.fail=false);await button('刷新');
+  await page.locator('[role=alert]').waitFor({state:'detached'});
+  await ctx.setOffline(true);await has('当前离线');await ctx.setOffline(false);
+  await page.evaluate(()=>emit('tick','background'));
+  await page.waitForFunction(()=>calls.includes('timer'));
+  console.log('empty / mask / offline recovery PASS');
+  for(const venue of ['binance','okx','hyperliquid']){
+    await button('连接交易所');
+    await select('交易所',venue);await key('Shift+Tab');await key('Tab');
+    if(venue==='binance')await select('账户类型','usdm');
+    if(venue==='okx'){await select('连接环境','live');await page.locator('select[aria-label=注册地区]').selectOption({index:1})}
+    await page.getByLabel('连接名称').fill('模拟');await primary();
+    if(venue==='hyperliquid'){
+      assert.ok(await page.locator('.tc-dialog .tc-primary').isDisabled());
+      await page.getByLabel('主钱包地址').fill('0x'+'0'.repeat(40));
+    }else await page.locator('.tc-doc-link').click();
+    await primary();await button('上一步');await primary();
+    if(venue!=='hyperliquid'){await key('Escape');continue}
+    await page.evaluate(()=>window.fail=true);await primary();await has('已取消安全输入');
+    await page.evaluate(()=>window.fail=false);await primary();await has('核对后保存');await primary();
+  }
+  await has('合成离线');await button('管理');await button('更换 Key');await key('Escape');
+  await button('断开');await button('取消');await button('断开');await page.evaluate(()=>window.fail=true);
+  await page.locator('.tc-dialog .tc-danger').click();await has('断开失败');
+  await page.evaluate(()=>window.fail=false);await page.locator('.tc-dialog .tc-danger').click();
+  await has('连接你的第一个交易所');
+  console.log('three wizards / dismissal / failure and recovery PASS');
+  await page.evaluate(()=>fill(3));await key('Meta+3');await has('部分成交');await has('缺规格');
+  assert.equal(await page.getByTestId('estimate').getAttribute('title'),'10');
+  await button('demo0');await has('1 个账户');await button('全部账户');
+  await page.evaluate(()=>fill(6));await select('查看账户','demo3');await has('0.0001');
+  await select('查看账户','demo2');await has('可能过期');
+  await page.evaluate(()=>emit('navigate','settings'));
+  await button('模型');await button('打开原有模型设置');await button('网页版');await button('打开');
+  await page.evaluate(()=>{window.state='busy';emit('portal')});await has('端口被占用');
+  assert.ok(await page.getByRole('button',{name:'打开',exact:true}).isDisabled());
+  await page.evaluate(()=>{window.state='offline';emit('portal')});await has('网页入口不可用');
+  await page.evaluate(()=>emit('connect',{venue:'okx',environment:'test'}));
+  await button('取消连接');
+  await page.evaluate(()=>{end();mount('web')});
+  await button('交易所');await button('连接交易所');await page.waitForFunction(()=>calls.includes('handoff:binance'));
+  assert.equal(await page.getByRole('dialog').count(),0);
+  await page.evaluate(()=>{end();mount('local')});await button('设置');
+  assert.equal(await page.getByText('网页版',{exact:true}).count(),0);
+  await page.evaluate(()=>end());
+  assert.deepEqual(errors,[]);
+  console.log('account filters / portal / desktop handoff / clean unmount PASS');
+  const script=(await page.coverage.stopJSCoverage()).find(s=>s.source===js.text);
+  assert.ok(script);
+  const result=createCoverageMap(await convert({ast:parse(js.text,{ecmaVersion:'latest',locations:true,ranges:true}),
+    code:js.text,wrapperLength:0,coverage:{...script,url:pathToFileURL(path.resolve('component.js')).href},
+    sourceMap:JSON.parse(map.text)}));
+  const combined=createCoverageMap({});
+  for(const name of ['index.tsx','format.ts']){
+    const file=result.files().find(f=>f.endsWith('/packages/ui/src/'+name));
+    assert.ok(file);
+    combined.addFileCoverage(result.fileCoverageFor(file));
+    const coverage=result.fileCoverageFor(file).toSummary();
+    console.log(name,'lines',coverage.lines,'branches',coverage.branches);
+  }
+  const summary=combined.getCoverageSummary();
+  console.log('UI combined',summary.lines,summary.branches);
+  assert.ok(summary.lines.pct>=90&&summary.branches.pct>=85);
+} finally {await browser.close()}

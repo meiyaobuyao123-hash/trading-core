@@ -9,7 +9,7 @@ export async function dispatch(service: TradingBridge, request: any): Promise<an
     case 'save': return service.save(args[0]);
     case 'cancel': return service.cancel();
     case 'disconnect': return service.disconnect(args[0]);
-    case 'refresh': return service.refresh(args[0]);
+    case 'refresh': return service.refresh(args[0],request.source==='manual'?'manual':'timer');
     case 'appearance': return service.appearance(args[0]);
     default: throw new CoreError('INVALID_INPUT');
   }
