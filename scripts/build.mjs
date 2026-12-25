@@ -7,6 +7,8 @@ const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 await mkdir(path.join(root, 'dist'), { recursive: true });
 const common = { bundle: true, format: 'esm', target: 'node24', absWorkingDir: root };
 execFileSync(process.execPath, [path.join(root, 'node_modules/typescript/bin/tsc'), '-p', path.join(root, 'tsconfig.build.json')], {stdio:'inherit',cwd:root});
+// Declaration-only TypeScript output preserves the JSON import but omits its target.
+await copyFile(path.join(root,'packages/core/src/entrances.json'),path.join(root,'dist/types/packages/core/src/entrances.json'));
 await Promise.all([
   build({ ...common, entryPoints: ['integrations/public-broker.ts'], outfile: 'dist/public-broker.mjs', platform: 'node' }),
   build({ ...common, entryPoints: ['packages/core/src/index.ts'], outfile: 'dist/core.js', platform: 'node', packages: 'external' }),

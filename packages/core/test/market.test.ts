@@ -80,3 +80,8 @@ it('构建物没有账户依赖、签名和凭据代码',()=>{
  // 公共响应的权重头是必读项。除此之外禁止任何 X-MBX 头，尤其是请求鉴权头。
  expect(text.replaceAll('x-mbx-used-weight-1m','')).not.toMatch(/exchange-helper|NativeCredentials|FileRepository|TradingService|createHmac|apiKey|X-MBX|ccxt|\/account|privateKey|signature=/i);
 });
+
+it('界面发布声明引用的入口清单必须与源码逐字节一致',()=>{
+ const declared='dist/types/packages/core/src/entrances.json';
+ expect(readFileSync(declared,'utf8')).toBe(readFileSync('packages/core/src/entrances.json','utf8'));
+});
