@@ -120,7 +120,13 @@ export async function runFlows(adapter,product,folder){
        inspect('status','.tc-links td:nth-child(2) p',12,400,'muted');
        inspect('manage','.tc-links [aria-expanded=false]',13,400,'text',34,9);
        inspect('expanded','.tc-links [aria-expanded=true]',13,400,'accent',34,9);
-       inspect('disconnect','.tc-manage button',13,600,'loss',36,9);
+       // 更换 Key 和断开共用管理区，按操作检查，不按按钮先后顺序。
+       const disconnect='.tc-manage button.tc-danger';
+       const targets=document.querySelectorAll(disconnect);
+       if(targets.length!==1||targets[0].textContent.trim()!=='断开')issues.push('disconnect target');
+       inspect('disconnect',disconnect,13,600,'loss',36,9);
+       if(document.querySelector('.tc-manage button:not(.tc-danger)'))
+         inspect('replace','.tc-manage button:not(.tc-danger)',13,400,'text',36,9);
      }
      if(name==='connect-1'){
        const fields=[...document.querySelectorAll('.tc-dialog select')];
