@@ -1,5 +1,9 @@
 # 共享层路线图
 
+## 第 1A 步 · 任务 1.7
+
+DeepSeek 现有页面改用浅色外壳、内置字体和实测聊天区尺寸。保留原有访问边界和估值逻辑。新版串行回归使用 `ui-flows-v2.mjs`，Claude 继续使用旧锁和旧流程。先推送本分支供客户端锁定，再做隔离集成验收。结果汇总在总仓库 `docs/reports/step-1.7-ui.md`，Claude 审查前不做网页入口。
+
 ## 第 1A 步 · DeepSeek 测试隔离
 
 WDIO、合成 Broker 和安全检查改为绑定本轮测试目录。使用 DeepSeek 的 `desktop/scripts/test-isolation.py` 串行启动，关闭测试 App 后运行 `security.mjs --deepseek-only`。33 项单元测试、合成重启和界面回归通过，两个隔离目录中 8 个密钥反例全部拒绝，复扫通过。下一项为两端方法清单与浏览器入口。

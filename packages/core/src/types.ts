@@ -56,6 +56,7 @@ export interface TradingBridge {
   cancel(): Promise<void>;
   disconnect(id: string): Promise<View>;
   refresh(id?: string): Promise<View>;
+  /** DeepSeek 产品不再使用，保留其他客户端兼容性。 */
   appearance(value: Settings['appearance']): Promise<View>;
 }
 export interface ReadAdapter {
