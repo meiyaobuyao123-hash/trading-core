@@ -75,8 +75,11 @@ describe('连接事务、取消与权限变化',()=>{
   await expect(dispatch(h.service,{method:'view',args:[1,2]})).rejects.toThrow();await h.service.stop();
  });
 });
+const root=process.env.DSH_TEST_RUN
+  ? path.join((await import('../../../scripts/deepseek-run.mjs')).isolatedRun(),'unit-storage')
+  : path.resolve('.build/unit-storage');
 describe('仅非秘密文件与缓存安全',()=>{
- const root=path.resolve('.build/unit-storage');fs.mkdirSync(root,{recursive:true});
+ fs.mkdirSync(root,{recursive:true});
  it('元信息/原币缓存重启，过期清除，文件权限与审计',()=>{
   const dir=path.join(root,randomUUID());const repo=new FileRepository(dir);expect(repo.load()).toEqual(blank());
   const view=blank();view.connections=[{...spot,id:randomUUID(),permission:perm,createdAt:1,checkedAt:1,state:'connected'}];view.snapshots=[{...snap(view.connections[0].id),fetchedAt:Date.now()}];repo.save(view);

@@ -1,8 +1,15 @@
-import path from 'node:path';import os from 'node:os';import fs from 'node:fs';
-const root=process.cwd(),binary=path.resolve('../deepseek-agent/desktop/target/aarch64-apple-darwin/debug/bundle/macos/DeepSeek Trading Agent.app/Contents/MacOS/deepseek-harness-desktop');
-const data=path.join(os.homedir(),'Library/Application Support/com.wenruiwei.tradingagent.deepseek/m1-validation');
+import {fileURLToPath} from 'node:url';
+import {testBinary,fixtureBroker,isolatedRun} from './deepseek-run.mjs';
 
-export const config={onPrepare:()=>{fs.mkdirSync(data,{recursive:true});fs.rmSync(path.join(data,'trading'),{recursive:true,force:true});},runner:'local',specs:[path.join(root,'scripts/ui-tauri.spec.mjs')],maxInstances:1,logLevel:'error',framework:'mocha',reporters:['spec'],
- mochaOpts:{timeout:180000},connectionRetryTimeout:30000,connectionRetryCount:0,
- services:[['@wdio/tauri-service',{appBinaryPath:binary,driverProvider:'embedded',appArgs:['--m1-test-broker='+path.join(root,'.build/test-broker.mjs')],captureBackendLogs:false,captureFrontendLogs:false}]],
- capabilities:[{browserName:'tauri','tauri:options':{application:binary}}]};
+// Re-evaluated in workers. The launcher checks for a new path before spawn,
+// and the test binary atomically creates it. Never clear any existing path.
+export const config = {
+  onPrepare:()=>{isolatedRun(true);},
+  runner:'local', specs:[fileURLToPath(new URL('./ui-tauri.spec.mjs',import.meta.url))],
+  maxInstances:1, logLevel:'error', framework:'mocha', reporters:['spec'],
+  mochaOpts:{timeout:180000},connectionRetryTimeout:30000,connectionRetryCount:0,
+  services:[['@wdio/tauri-service',{appBinaryPath:testBinary,driverProvider:'embedded',
+    appArgs:['--m1-test-broker='+fixtureBroker,'--m1-test-data='+(process.env.DSH_TEST_APP_RUN??'')],
+    captureBackendLogs:false,captureFrontendLogs:false}]],
+  capabilities:[{browserName:'tauri','tauri:options':{application:testBinary}}]
+};

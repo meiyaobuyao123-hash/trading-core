@@ -1,5 +1,9 @@
 # 共享层路线图
 
+## 第 1A 步 · DeepSeek 测试隔离
+
+WDIO、合成 Broker 和安全检查改为绑定本轮测试目录。使用 DeepSeek 的 `desktop/scripts/test-isolation.py` 串行启动，关闭测试 App 后运行 `security.mjs --deepseek-only`。33 项单元测试、合成重启和界面回归通过，两个隔离目录中 8 个密钥反例全部拒绝，复扫通过。下一项为两端方法清单与浏览器入口。
+
 ## [DeepSeek V1.1 归档](https://github.com/meiyaobuyao123-hash/trading-agent/blob/main/docs/specs/README.md)
 
 第 1A 步计划增加无凭据的公开行情入口。保留现有账户 Broker 的只读边界。
