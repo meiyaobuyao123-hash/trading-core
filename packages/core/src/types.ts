@@ -15,7 +15,7 @@ export interface Permission {
   source: 'binance_restrictions' | 'binance_test_unverified' | 'okx_config' | 'public_only';
   verified: boolean; withdraw: false | 'unknown' | 'not_applicable'; checkedAt: number;
 }
-export type ErrorCode = 'INVALID_INPUT' | 'TEMPORARY' | 'AUTH_INVALID' | 'READ_MISSING' | 'WITHDRAW_FORBIDDEN'
+export type ErrorCode = 'INVALID_INPUT' | 'TEMPORARY' | 'AUTH_OR_ACCESS' | 'AUTH_INVALID' | 'READ_MISSING' | 'WITHDRAW_FORBIDDEN'
   | 'WRITE_FORBIDDEN' | 'PERMISSIONS_UNKNOWN' | 'RATE_LIMIT' | 'TIMEOUT' | 'NETWORK'
   | 'REGION_OR_IP_DENIED' | 'CLOCK_SKEW' | 'VENUE_UNAVAILABLE' | 'SCHEMA_CHANGED'
   | 'KEYCHAIN_UNAVAILABLE' | 'CANCELED' | 'DUPLICATE_ACCOUNT' | 'LOCAL_STORAGE'

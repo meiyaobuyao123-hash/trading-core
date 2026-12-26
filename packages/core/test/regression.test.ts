@@ -4,7 +4,7 @@ import {Adapter} from '../src/adapters.js';
 import {spot,okx,fixture,hl,synthetic,market,swap} from './fixtures.js';
 import * as p from '../src/parsers.js';
 import {estimateUsdt} from '../src/valuation.js';
-for(const [status,code,expected] of [[400,-1021,'CLOCK_SKEW'],[400,-1003,'RATE_LIMIT'],[401,50102,'CLOCK_SKEW'],[401,50110,'REGION_OR_IP_DENIED'],[400,-2015,'REGION_OR_IP_DENIED'],[404,999,'TEMPORARY'],[401,50111,'AUTH_INVALID'],[400,-2014,'AUTH_INVALID']] as const){
+for(const [status,code,expected] of [[400,-1021,'CLOCK_SKEW'],[400,-1003,'RATE_LIMIT'],[401,50102,'CLOCK_SKEW'],[401,50110,'REGION_OR_IP_DENIED'],[400,-2015,'AUTH_OR_ACCESS'],[404,999,'TEMPORARY'],[401,50111,'AUTH_INVALID'],[400,-2014,'AUTH_INVALID']] as const){
  it('错误分类 '+code,async()=>{
   const input=code>=50000?okx:spot;
   const url=input===okx?ORIGINS.okx.global+'/api/v5/public/time':ORIGINS.binance.spot.test+'/api/v3/time';

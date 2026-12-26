@@ -97,11 +97,12 @@ export class Network {
       const milliseconds = retry && /^\d+$/.test(retry) ? Number(retry) * 1000 : retry ? Date.parse(retry) - Date.now() : 60_000;
       throw new CoreError('RATE_LIMIT', Date.now() + Math.max(1000, Math.min(Number.isFinite(milliseconds) ? milliseconds : 60_000, 86_400_000)));
     }
-    if ([403, 451].includes(response.status)) throw new CoreError('REGION_OR_IP_DENIED');
+    const fallback = response.status === 403 ? 'REGION_OR_IP_DENIED' : 'TEMPORARY';
+    if (response.status === 451) throw new CoreError('REGION_OR_IP_DENIED');
     if (response.status >= 500) throw new CoreError('VENUE_UNAVAILABLE');
     const temporary = !response.ok && response.status>=400 && response.status<500;
     // 流式限制大小，不让异常交易所响应耗尽内存。
-    const reader = response.body?.getReader(); if (!reader) throw new CoreError(temporary?'TEMPORARY':'SCHEMA_CHANGED');
+    const reader = response.body?.getReader(); if (!reader) throw new CoreError(temporary?fallback:'SCHEMA_CHANGED');
     const chunks: Uint8Array[] = []; let size = 0;
     while (true) {
       const { done, value } = await reader.read(); if (done) break;
@@ -110,15 +111,19 @@ export class Network {
     }
     let object;
     try { object=parseJson(Buffer.concat(chunks).toString('utf8')); }
-    catch(e){ if(temporary)throw new CoreError('TEMPORARY'); throw e; }
+    catch(e){ if(temporary)throw new CoreError(fallback); throw e; }
     if (u.pathname.endsWith('/exchangeInfo') && Array.isArray(object?.rateLimits)) {
       for (const limit of object.rateLimits) if (limit.rateLimitType === 'REQUEST_WEIGHT' && limit.interval === 'MINUTE'
         && Number.isFinite(Number(limit.limit)) && Number(limit.limit) > 0) this.minuteBudget = Math.min(this.minuteBudget, Math.max(1, Math.floor(Number(limit.limit) / 2)));
     }
     const code = String(object?.code ?? '0');
+    if ((this.input.venue==='binance' && ['-2015','-1022'].includes(code))
+        || (this.input.venue==='okx' && ['50101','50105','50113','50114'].includes(code)))
+      throw new CoreError('AUTH_OR_ACCESS');
+    if (response.status===403) throw new CoreError(fallback);
     if (['50011', '-1003', '-1015'].includes(code)) throw new CoreError('RATE_LIMIT');
     if (code === '-1021' || code === '50102') throw new CoreError('CLOCK_SKEW');
-    if (code==='50110'||code==='-2015') throw new CoreError('REGION_OR_IP_DENIED');
+    if (code==='50110') throw new CoreError('REGION_OR_IP_DENIED');
     if ((this.input.venue==='okx' && ['50111','50119'].includes(code))
         || (this.input.venue==='binance' && code==='-2014')) throw new CoreError('AUTH_INVALID');
     if (!response.ok || !['0','200'].includes(code)) throw new CoreError('TEMPORARY');

@@ -1,6 +1,7 @@
 import type { ErrorCode, SafeError } from './types.js';
 const copy: Record<ErrorCode, string> = {
-  TEMPORARY: '交易所暂时拒绝请求，已保留连接。请检查网络、环境和权限，稍后重新校验。',
+  AUTH_OR_ACCESS: 'Key、Secret 或口令可能填错，也可能是 IP 限制或权限不对，请核对',
+  TEMPORARY: '交易所暂时拒绝请求。请检查网络、环境和权限，稍后重新校验。',
   INVALID_INPUT: '请补全连接信息，并确认所选账户和环境。',
   AUTH_INVALID: '交易所未接受这组凭据。请核对环境和 API 口令，或创建新的只读 Key。',
   READ_MISSING: '这个 Key 没有必要的读取权限。请创建允许读取的新 Key。',
@@ -38,7 +39,7 @@ export function safeError(error: unknown): SafeError {
     else if (/ExchangeNotAvailable|OnMaintenance/.test(name)) code = 'VENUE_UNAVAILABLE';
     else if (/Abort/.test(name)) code = 'CANCELED';
   }
-  return { code, message: copy[code], retryable: ['TEMPORARY','REGION_OR_IP_DENIED','CLOCK_SKEW','RATE_LIMIT', 'TIMEOUT', 'NETWORK', 'VENUE_UNAVAILABLE'].includes(code),
+  return { code, message: copy[code], retryable: ['TEMPORARY','AUTH_OR_ACCESS','REGION_OR_IP_DENIED','CLOCK_SKEW','RATE_LIMIT', 'TIMEOUT', 'NETWORK', 'VENUE_UNAVAILABLE'].includes(code),
     ...(error instanceof CoreError && error.retryAt ? { retryAt: error.retryAt } : {}) };
 }
 export function safeText(value: string): string {
