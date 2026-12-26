@@ -48,17 +48,17 @@ it.each(['perp','spot'])('%s 四项指标及不适用字段',async market=>{
  const q=(name:string,args=params)=>api.query('market.'+name,{...args,market});
  const r=await api.query('market.overview',{...control,market});
  expect(r).toMatchObject({market,source:'binance',symbol,quote:'USDT',stale:false,environment:'live'});
- expect(r.items[0]).toMatchObject(cash?{lastPrice:'12',rate:null,markPrice:null,openInterest:null}:
-   {openInterestUSD:'260',markPrice:'13',lastPrice:null,hours:4,hourly:'0.0001'});
+ expect(r.items[0]).toMatchObject(cash?{lastPrice:'12',ratePct:null,markPrice:null,openInterest:null}:
+   {openInterestUSD:'260',markPrice:'13',lastPrice:null,hours:4,hourlyPct:'0.01'});
  expect((await q('orderbook')).bid).toBe('99');
  expect((await api.query('market.candles',{...params,market,interval:'1h'})).bars[0].closed).toBe(true);
- expect((await q('funding')).mean).toBe(cash?null:'0.0008');
+ expect((await q('funding')).meanPct).toBe(cash?null:'0.08');
  expect(send.mock.calls.every(([url])=>url.startsWith(cash?spot:root))).toBe(true);
 });
 it('缺省周期按 8 小时，核对常规时间差后改用实际值',async()=>{
  vi.useFakeTimers();const {api}=fixture({},false);
  const r=await api.query('market.funding',params);
- expect(r).toMatchObject({hours:4,declaredHours:8,hourly:'0.0002'});expect(r.note).toContain('不一致');
+ expect(r).toMatchObject({hours:4,declaredHours:8,hourlyPct:'0.02'});expect(r.note).toContain('不一致');
 });
 it.each([{status:'SETTLING'},{quoteAsset:'USD'},{marginAsset:'BTC'},{contractType:'TRADIFI_PERPETUAL'}])('过滤非准入合约 %#',async change=>{
  const {api}=fixture(change);

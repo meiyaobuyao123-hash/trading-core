@@ -1,5 +1,5 @@
 import {Budget,Cache,intervals,json,shape,symbolPattern,type Args,type Method,type Transport} from './common.js';
-import {book,candles,ensure,fmt,funding,num} from './metrics.js';
+import {book,candles,rawPrice,ensure,fmt,funding,num} from './metrics.js';
 export const info='https://api.hyperliquid.xyz/info';
 export function validateHL(url:string,body:any){
   ensure(url===info,'地址未授权');
@@ -55,7 +55,7 @@ export class Hyperliquid {
     if(method==='overview')return {asOf:null,items:symbols.map(symbol=>{
       const v=ctx[names.indexOf(symbol)],price=num(v.markPx),previous=num(v.prevDayPx),oi=num(v.openInterest),rate=num(v.funding);
       ensure(price.gt(0)&&previous.gt(0)&&oi.gte(0));
-      return {symbol,markPrice:fmt(price),lastPrice:null,oraclePrice:fmt(num(v.oraclePx)),
+      return {symbol,markPrice:rawPrice(v.markPx),lastPrice:null,oraclePrice:rawPrice(v.oraclePx),
         change24h:fmt(price.div(previous).minus(1)),turnover:fmt(num(v.dayNtlVlm)),openInterest:fmt(oi),
         openInterestUSD:fmt(oi.mul(price)),notionalNote:'标记价计算值',rate:fmt(rate),hours:1,hourly:fmt(rate),
         annualized:fmt(rate.mul(8760)),asOf:null};

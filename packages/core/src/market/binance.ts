@@ -1,5 +1,5 @@
 import {Budget,Cache,shape,json,type Args,type Method,type Transport,intervals} from './common.js';
-import {ensure,time,num,fmt,book,candles,funding,type Rate} from './metrics.js';
+import {ensure,rawPrice,time,num,fmt,book,candles,funding,type Rate} from './metrics.js';
 
 const base={perp:'https://fapi.binance.com/fapi/v1/',spot:'https://data-api.binance.vision/api/v3/'};
 const names=['BTC','ETH','SOL','BNB','XRP','DOGE','ADA','AVAX','LINK','LTC'];
@@ -38,7 +38,33 @@ export function validateBN(m:Market,method:string,url:string,p:Params){
 }
 const offline=(market:Market)=>'币安'+(market==='spot'?'现货':'合约')+'现在访问不到';
 const spotNote='现货没有资金费率和持仓量';
+// Bound actual HTTP operations across all coins and concurrent tool calls.
+// A slot stays occupied until the response body has also been consumed.
+class RequestSlots {
+  private available=4;
+  private queue=new Set<()=>void>();
+  private async acquire(signal:AbortSignal){
+    signal.throwIfAborted();
+    if(this.available>0){this.available--;return}
+    await new Promise<void>((resolve,reject)=>{
+      const next=()=>{signal.removeEventListener('abort',cancel);resolve()};
+      const cancel=()=>{this.queue.delete(next);reject(signal.reason)};
+      this.queue.add(next);
+      signal.addEventListener('abort',cancel,{once:true});
+    });
+  }
+  async run<T>(signal:AbortSignal,query:()=>Promise<T>){
+    await this.acquire(signal);
+    try{signal.throwIfAborted();return await query()}
+    finally{
+      const next=this.queue.values().next().value;
+      if(next){this.queue.delete(next);next()}else this.available++;
+    }
+  }
+}
 export class Binance {
+  private readonly slots=new RequestSlots();
+  private readonly periods=new Cache();
   private readonly requestBudget={spot:new Budget(1200),perp:new Budget(480)};
   private readonly stats=new Budget(200,300000);
   private readonly fundingQuota=new Budget(100,300000);
@@ -46,7 +72,10 @@ export class Binance {
   private blocked=false;
   constructor(private send:Transport){}
   check(){ensure(!this.blocked,'币安 HTTP 418，已停止全部币安请求')}
-  private async get(m:Market,path:string,p:Params,signal:AbortSignal){
+  private get(m:Market,path:string,p:Params,signal:AbortSignal){
+    return this.slots.run(signal,()=>this.request(m,path,p,signal));
+  }
+  private async request(m:Market,path:string,p:Params,signal:AbortSignal){
     this.check();
     const url=base[m]+path,cost=validateBN(m,'GET',url,p),limit=this.requestBudget[m];
     limit.take(cost);
@@ -87,13 +116,15 @@ export class Binance {
   }
   async query(method:Method,a:Args,s:AbortSignal){
     const m=a.market,spot=m==='spot',now=Date.now();
-    const targets=a.coins.map(c=>{ensure(names.includes(c),'币安暂不支持 '+c);return c+'USDT'});
+    const targets=a.coins.map(c=>c+'USDT');
+    ensure(a.coins.some(c=>names.includes(c)),'币安暂不支持 '+a.coins.join('、'));
     const symbol=targets[0];
     try{
       const info=await this.cache.get(m,3600000,s,x=>this.get(m,'exchangeInfo',spot?{symbols:JSON.stringify(symbols)}:{},x));
       ensure(Array.isArray(info.symbols));
-      for(const target of targets)ensure(info.symbols.some((row:any)=>row.symbol===target&&row.status==='TRADING'&&row.quoteAsset==='USDT'&&
+      const checkSymbol=(target:string)=>ensure(symbols.includes(target)&&info.symbols.some((row:any)=>row.symbol===target&&row.status==='TRADING'&&row.quoteAsset==='USDT'&&
           (spot?row.isSpotTradingAllowed!==false:row.contractType==='PERPETUAL'&&row.marginAsset==='USDT')),'币安暂不支持 '+target);
+      if(method!=='overview')checkSymbol(symbol);
       if(method==='funding')return spot?{...funding([],8),hours:null,declaredHours:null,note:spotNote}:await this.rates(symbol,a.days,s);
       if(method==='orderbook'){
         const r=await this.get(m,'depth',{symbol,limit:500},s);
@@ -104,28 +135,46 @@ export class Binance {
         ensure(Array.isArray(data));
         return candles(data.map(r=>({start:r[0],open:r[1],high:r[2],low:r[3],close:r[4],volume:r[5],end:r[6]})),now,a.limit);
       }
-      const items=[];
-      for(const symbol of targets){
+      const settled=await Promise.allSettled(targets.map(async symbol=>{
+        checkSymbol(symbol);
         const ticker=await this.get(m,'ticker/24hr',{symbol},s);
         ensure(ticker.symbol===symbol);
         const common={symbol,change24h:fmt(num(ticker.priceChangePercent).div(100)),turnover:fmt(num(ticker.quoteVolume)),
           asOf:time(ticker.closeTime),oraclePrice:null};
         if(spot){
-          items.push({...common,lastPrice:fmt(num(ticker.lastPrice)),markPrice:null,openInterest:null,openInterestUSD:null,
-            rate:null,hours:null,hourly:null,annualized:null,note:spotNote});
-          continue;
+          return {...common,lastPrice:rawPrice(ticker.lastPrice),markPrice:null,openInterest:null,openInterestUSD:null,
+            rate:null,hours:null,hourly:null,annualized:null,note:spotNote};
         }
         const premium=await this.get(m,'premiumIndex',{symbol},s);
         const oi=await this.get(m,'openInterest',{symbol},s);
         ensure(premium.symbol===symbol&&oi.symbol===symbol);
-        const history=await this.rates(symbol,2,s),mark=num(premium.markPrice),rate=num(premium.lastFundingRate);
+        const history=await this.periods.get(symbol,3600000,s,async signal=>{
+          const {hours,observedHours,note}=await this.rates(symbol,2,signal);
+          return {hours,observedHours,note};
+        });
+        const mark=num(premium.markPrice),rate=num(premium.lastFundingRate);
         const interest=num(oi.openInterest);ensure(interest.gte(0)&&mark.gt(0));
-        items.push({...common,asOf:time(premium.time),markPrice:fmt(mark),lastPrice:null,
+        return {...common,asOf:time(premium.time),markPrice:rawPrice(premium.markPrice),lastPrice:null,
           openInterest:fmt(interest),openInterestUSD:fmt(interest.mul(mark)),notionalNote:'标记价计算值',
           hours:history.hours,observedHours:history.observedHours,note:history.note,rate:fmt(rate),
-          hourly:fmt(rate.div(history.hours)),annualized:fmt(rate.mul(8760).div(history.hours))});
+          hourly:fmt(rate.div(history.hours)),annualized:fmt(rate.mul(8760).div(history.hours))};
+      }));
+      s.throwIfAborted();
+      this.check();
+      const items=settled.flatMap(row=>row.status==='fulfilled'?[row.value]:[]);
+      if(!items.length){
+        const failure=settled.find(row=>row.status==='rejected');
+        throw failure?.reason??Error(offline(m));
       }
-      return {items,asOf:Math.min(...items.map(t=>t.asOf))};
+      const missing=settled.flatMap((row,i)=>{
+        if(row.status==='fulfilled')return [];
+        const message=String(row.reason?.message);
+        const reason=message.startsWith('币安暂不支持')?'币安暂不支持':
+          message.includes('限流')?'币安限流':offline(m);
+        return [{coin:a.coins[i],reason}];
+      });
+      return {items,asOf:Math.min(...items.map(t=>t.asOf)),
+        ...(missing.length?{missing,note:'以下币种没拿到行情：'+missing.map(x=>x.coin).join('、')}:{})};
     }catch(e){
       const reason=(e as Error).message;
       if(/^币安|^公开行情限流/.test(reason))throw e;

@@ -10,6 +10,7 @@ export function time(v:unknown) {
   ensure(Number.isSafeInteger(v)&&Number(v)>0);
   return Number(v);
 }
+export function rawPrice(v:unknown){ensure(num(v).gt(0));return String(v)}
 export const fmt=(n:Decimal)=>{ensure(n.isFinite());return n.toSignificantDigits(18).toFixed()};
 export const sum=(a:Decimal[])=>a.reduce((x,y)=>x.plus(y),new Decimal(0));
 const avg=(a:Decimal[])=>sum(a).div(a.length);
@@ -67,7 +68,7 @@ export function book(bids:string[][],asks:string[][],asOf:number|null){
     }
     return {percent,bids:side(buy),asks:side(sell)};
   });
-  return {asOf:asOf===null?null:time(asOf),bid:fmt(bid),ask:fmt(ask),spreadBps:fmt(ask.minus(bid).mul(10000).div(mid)),depth,
+  return {asOf:asOf===null?null:time(asOf),bid:rawPrice(bids[0][0]),ask:rawPrice(asks[0][0]),spreadBps:fmt(ask.minus(bid).mul(10000).div(mid)),depth,
     note:depth.some(d=>!d.bids.complete||!d.asks.complete)?'深度不完整':null};
 }
 export type Rate={time:number,rate:string,kind:'Regular'|'Special'};
