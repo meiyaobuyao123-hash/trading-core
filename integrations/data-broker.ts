@@ -1,3 +1,5 @@
+import {Providers,moreTools} from './providers.js';
+import {terminatePanels} from './provider-native.js';
 import {createInterface} from 'node:readline';
 import {spawn,type ChildProcess} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
@@ -18,6 +20,7 @@ const incoming=new Socket({fd:3,readable:true,writable:false});
 const outgoing=new Socket({fd:4,readable:false,writable:true});
 process.umask(0o077);
 function stop(){
+  terminatePanels();
   queue.clear();
   for(const c of children)c.kill();
   process.exit(0);
@@ -48,6 +51,8 @@ async function invoke(op:string,value?:string){
 const store:Store=synthetic?async op=>op==='read'&&typeof Reflect.get(globalThis,'__testDataFeed')==='string'?
   {state:'found',value:Reflect.get(globalThis,'__testDataFeed')}:{state:'missing'}:invoke;
 const service=new Service(root,store,fetch,()=>queue.clear());
+let extra:Providers|undefined;
+function providers(){return extra??=new Providers(root,synthetic)}
 const ready=service.init().catch(()=>{service.unavailable()});
 let dialog=false;
 async function control(action:string){
@@ -76,13 +81,20 @@ function lines(input:NodeJS.ReadableStream,output:NodeJS.WritableStream,admin=fa
       const a=JSON.parse(line.toString());
       guard(typeof a.id==='string'&&/^[a-zA-Z0-9-]{1,64}$/.test(a.id));
       id=a.id;
+      if(admin&&a.method==='sources'&&a.args&&Number.isSafeInteger(a.seq)){
+        void providers().action(a.args).then(result=>send(id,{seq:a.seq,result}),()=>send(id,{seq:a.seq,error:'请核对数据源状态和授权'}));return
+      }
       if(admin){
         guard(Object.keys(a).length===2&&['thsStatus','thsPrompt','thsRemove','thsCheck'].includes(a.method));
         void control(a.method).then(result=>send(id,{result}),()=>send(id,{error:'同花顺操作未完成'}));
         return;
       }
       if(a.method==='cancel'&&Object.keys(a).length===2){queue.cancel(id);return}
-      guard(Object.keys(a).length===3);validate(a.method,a.args);
+      guard(Object.keys(a).length===3);
+      if(moreTools.includes(a.method)){
+        queue.add(id,()=>providers().query(a.method,a.args),reply=>send(id,reply),24000);return
+      }
+      validate(a.method,a.args);
       queue.add(id,async signal=>{await ready;return service.query(a.method,a.args,signal)},reply=>send(id,reply),a.method==='cn_screen'?60000:20000);
     }catch(e){send(id,{error:e instanceof Fault?e.message:e instanceof Error&&e.message.startsWith('并发')?e.message:'不支持的同花顺查询'})}
   }
@@ -109,6 +121,19 @@ if(process.env.MONEYAGENT_QUOTES==='1'){
     let id='';
     try{
       guard(line.length<180);
+      const candidate=JSON.parse(line);
+      if(/^[a-f0-9-]{36}$/.test(candidate.id)&&/^(HK|US)\./.test(candidate.code)){
+        id=candidate.id;
+        const market=candidate.code.startsWith('HK.')?'hk':'us';
+        const day:any=await providers().session(market);
+        if(day?.session!=='交易中'){
+          guard(day?.session);
+          emit({id,status:'休市',source:'富途',at:Date.now(),size:2});return
+        }
+        const r:any=await providers().query('sec_quote',{codes:[candidate.code]});
+        const row=r.items?.[0];guard(row?.price>0);
+        emit({id,mark:String(row.price),at:Date.now(),source:'富途',size:2,status:row.suspended?'停牌':'正常',change24hPct:row.changePct});return
+      }
       const a=JSON.parse(line);
       guard(Object.keys(a).length===2&&/^[a-f0-9-]{36}$/.test(a.id)&&/^\d{6}\.(SH|SZ|BJ)$/.test(a.code));
       id=a.id;await ready;

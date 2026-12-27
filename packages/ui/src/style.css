@@ -251,3 +251,15 @@ body,h1,h2,h3,p,ol{margin:0}
 .ma-list{margin-top:20px;display:grid;grid-template-columns:minmax(220px,30%) 1fr;gap:24px}.ma-list>div button{display:grid;grid-template-columns:1fr auto;text-align:left;width:100%;padding:14px;gap:6px;margin-bottom:6px}
 .ma-list>div button[aria-pressed=true]{background:#edf3ff;color:#144295}.ma-list small{grid-column:1/-1}.ma-list dd{font-variant-numeric:tabular-nums}
 .ma-list>section{padding:16px 20px;border:1px solid var(--tc-line);border-radius:12px;background:white}.ma-list>section button{margin-right:8px}
+
+.tc-shell .ma-group th{background:#f3f5f9;font-weight:600;padding-block:6px}
+.tc-shell .ma-source-list{display:grid;gap:8px;margin-bottom:16px}
+.tc-shell .ma-source-list button,.tc-shell .ma-choice{display:flex;align-items:center;gap:10px;justify-content:start;height:auto;padding:12px 14px;border:1px solid #dadfe7;border-radius:10px}
+.tc-shell .ma-source-list span,.tc-shell .ma-totals small,.tc-shell .ma-equities footer{font-size:13px;color:#566479;font-weight:400}
+.tc-shell .ma-choice input{width:16px;height:16px;margin:0}
+.tc-shell .ma-totals{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-block:26px}
+.tc-shell .ma-totals strong{display:block;font:600 clamp(22px,2.4vw,32px)/1.5 ui-monospace,monospace;overflow-wrap:anywhere}
+.tc-shell .ma-equities h3{margin:26px 0 10px}
+.tc-shell .ma-equities footer{margin-top:24px}
+.tc-shell .ma-actions{display:flex;gap:8px}
+.tc-shell .ma-ht small{color:#384963}

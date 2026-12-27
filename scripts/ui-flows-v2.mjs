@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 export async function runFlows(adapter,product,folder){
+ const connectLabel=product==='deepseek'?'连接账户':'连接交易所';
  const evaluate=adapter.evaluate;
  const click=async(text)=>{const end=Date.now()+10000;while(Date.now()<end){const ok=await evaluate(t=>{const nodes=[...(document.querySelector('[role=dialog]')||document).querySelectorAll('button')].filter(b=>b.getClientRects().length&&!b.disabled);const b=nodes.find(b=>b.getAttribute('aria-label')===t)||nodes.find(b=>b.textContent.trim()===t);if(!b)return false;b.click();return true;},text);if(ok)return;await new Promise(r=>setTimeout(r,80));}throw new Error('button not found: '+text);};
  const text=()=>evaluate(()=>document.body.innerText);
@@ -239,10 +240,10 @@ export async function runFlows(adapter,product,folder){
    adapter.recordKeyboard(probe);
    console.log('keyboard probe',JSON.stringify(probe));
    assert.deepEqual(first,['Tab',false,true],'普通 Tab 未到达测试窗口');
-   await activate('连接交易所');await wait(()=>step(1),'keyboard wizard');
+   await activate(connectLabel);await wait(()=>step(1),'keyboard wizard');
    for(let n=0;n<13;n++){await key('tab');assert((await focus())[2],'focus trap');}
-   await key('escape');await wait(async()=> (await focus())[1]==='连接交易所','Esc return');
-   await activate('连接交易所');await wait(()=>step(1),'wizard restart');
+   await key('escape');await wait(async()=> (await focus())[1]===connectLabel,'Esc return');
+   await activate(connectLabel);await wait(()=>step(1),'wizard restart');
    await activate('下一步');await wait(()=>step(2),'keyboard 2');await activate('下一步');await wait(()=>step(3),'keyboard 3');
    await activate('打开安全输入面板');await wait(()=>step(4),'keyboard 4');await activate('保存到钥匙串');
    await wait(()=>has('管理'),'keyboard connected');await adapter.key('3');await wait(()=>has('估算总值'),'keyboard valuation');
@@ -274,19 +275,19 @@ export async function runFlows(adapter,product,folder){
    });
  }
  await click('资产');await wait(()=>has('还没有可查看的资产'),'asset empty');await pair('empty-assets');
- await click('交易所');await click('连接交易所');await wait(()=>step(1),'initial wizard');await checkPrimary();await input('连接名称','自动化币安现货');
+ await click('交易所');await click(connectLabel);await wait(()=>step(1),'initial wizard');await checkPrimary();await input('连接名称','自动化币安现货');
  await shotStep(1);await click('下一步');await shotStep(2);await click('下一步');await shotStep(3);await click('打开安全输入面板');
  await wait(()=>has('连接可用，请核对后保存'),'native input and validation');await shotStep(4);await click('保存到钥匙串');await wait(()=>evaluate(()=>!document.querySelector('.tc-overlay')),'save completed');await wait(()=>has('自动化币安现货'),'saved');
  assert(await has('测试网查不到权限'));await click('管理');
  await wait(()=>has('测试网无法校验权限（测试网无真实资金）'),'management details');await click('管理');
  await click('资产');await wait(()=>has('估算总值'),'valuation');assert(await evaluate(()=>document.querySelector('[data-testid="estimate"]')?.textContent.includes('66,100.00')));
  await wait(()=>evaluate(()=>['余额','持仓','普通挂单'].every(t=>document.querySelector('section[aria-label="'+t+'"] table'))),'three tables');await wait(()=>has('BTCUSDT'),'orders');
- await click('交易所');await click('连接交易所');await select('账户类型','usdm');await input('连接名称','自动化币安合约');await click('下一步');await click('上一步');await click('下一步');await click('下一步');await click('打开安全输入面板');await wait(()=>has('连接可用，请核对后保存'),'usdm validation');await click('保存到钥匙串');await wait(()=>evaluate(()=>!document.querySelector('.tc-overlay')),'usdm save');await click('资产');await wait(()=>has('BTCUSDT'),'usdm positions');
- await click('交易所');await click('连接交易所');await select('交易所','okx');await input('连接名称','自动化OKX');await click('下一步');await wait(()=>has('在 OKX 模拟盘的 API 管理页'),'okx test guide');assert(await has('连接 OKX'));await click('下一步');await click('打开安全输入面板');await wait(()=>has('连接可用，请核对后保存'),'okx validation');await click('保存到钥匙串');await wait(()=>evaluate(()=>!document.querySelector('.tc-overlay')),'save completed');await wait(()=>has('自动化OKX'),'second exchange');
- await click('连接交易所');await select('交易所','hyperliquid');await input('连接名称','自动化观察');await click('下一步');await wait(()=>step(2),'observation wizard');await pair('connect-2-hl');await input('主钱包地址','0x0000000000000000000000000000000000000000');assert(await has('观察模式（只读）'));await click('下一步');await click('读取公开账户');await wait(()=>has('连接可用，请核对后保存'),'hl validation');await click('保存观察地址');await wait(()=>evaluate(()=>!document.querySelector('.tc-overlay')),'save completed');await wait(()=>has('自动化观察'),'hl saved');await click('管理');await pair('exchanges');await openDisconnect();await pair('disconnect');await click('取消');await wait(()=>evaluate(()=>!document.querySelector('.tc-overlay')),'dismiss confirmation');await click('管理');await click('资产');await pair('assets');await click('交易所');
- await click('连接交易所');await input('连接名称','凭据错误');await click('下一步');await click('下一步');await click('打开安全输入面板');await wait(()=>has('交易所未接受这组凭据'),'auth error');await click('取消连接');
- await click('连接交易所');await select('连接环境','live');await input('连接名称','提现权限');await click('下一步');await wait(()=>has('在币安官网的 API 管理页'),'binance live guide');await click('下一步');await click('打开安全输入面板');await wait(()=>has('不保存带提现权限'),'withdraw rejected');assert(!await has('连接可用，请核对后保存'));await click('取消连接');
- await click('连接交易所');await select('交易所','okx');await select('连接环境','live');await click('下一步');
+ await click('交易所');await click(connectLabel);await select('账户类型','usdm');await input('连接名称','自动化币安合约');await click('下一步');await click('上一步');await click('下一步');await click('下一步');await click('打开安全输入面板');await wait(()=>has('连接可用，请核对后保存'),'usdm validation');await click('保存到钥匙串');await wait(()=>evaluate(()=>!document.querySelector('.tc-overlay')),'usdm save');await click('资产');await wait(()=>has('BTCUSDT'),'usdm positions');
+ await click('交易所');await click(connectLabel);await select('交易所','okx');await input('连接名称','自动化OKX');await click('下一步');await wait(()=>has('在 OKX 模拟盘的 API 管理页'),'okx test guide');assert(await has('连接 OKX'));await click('下一步');await click('打开安全输入面板');await wait(()=>has('连接可用，请核对后保存'),'okx validation');await click('保存到钥匙串');await wait(()=>evaluate(()=>!document.querySelector('.tc-overlay')),'save completed');await wait(()=>has('自动化OKX'),'second exchange');
+ await click(connectLabel);await select('交易所','hyperliquid');await input('连接名称','自动化观察');await click('下一步');await wait(()=>step(2),'observation wizard');await pair('connect-2-hl');await input('主钱包地址','0x0000000000000000000000000000000000000000');assert(await has('观察模式（只读）'));await click('下一步');await click('读取公开账户');await wait(()=>has('连接可用，请核对后保存'),'hl validation');await click('保存观察地址');await wait(()=>evaluate(()=>!document.querySelector('.tc-overlay')),'save completed');await wait(()=>has('自动化观察'),'hl saved');await click('管理');await pair('exchanges');await openDisconnect();await pair('disconnect');await click('取消');await wait(()=>evaluate(()=>!document.querySelector('.tc-overlay')),'dismiss confirmation');await click('管理');await click('资产');await pair('assets');await click('交易所');
+ await click(connectLabel);await input('连接名称','凭据错误');await click('下一步');await click('下一步');await click('打开安全输入面板');await wait(()=>has('交易所未接受这组凭据'),'auth error');await click('取消连接');
+ await click(connectLabel);await select('连接环境','live');await input('连接名称','提现权限');await click('下一步');await wait(()=>has('在币安官网的 API 管理页'),'binance live guide');await click('下一步');await click('打开安全输入面板');await wait(()=>has('不保存带提现权限'),'withdraw rejected');assert(!await has('连接可用，请核对后保存'));await click('取消连接');
+ await click(connectLabel);await select('交易所','okx');await select('连接环境','live');await click('下一步');
  await wait(()=>has('在 OKX 官网的 API 管理页'),'okx live guide');await click('取消连接');
  await wait(()=>evaluate(()=>!document.querySelector('.tc-overlay')),'guide canceled');
  // 当前环境只作筛选，不修改已有连接。
@@ -294,7 +295,7 @@ export async function runFlows(adapter,product,folder){
  for(let i=0;i<4;i++){await openDisconnect();await click('断开');await new Promise(r=>setTimeout(r,200));}
  await wait(()=>has('连接你的第一个交易所'),'disconnected');
 
- const make=async alias=>{await click('连接交易所');await input('连接名称',alias);await click('下一步');await click('下一步');await click('打开安全输入面板');
+ const make=async alias=>{await click(connectLabel);await input('连接名称',alias);await click('下一步');await click('下一步');await click('打开安全输入面板');
  // Allow the synthetic native panel's 200 ms submit callback to run before polling WebKit.
  await new Promise(resolve=>setTimeout(resolve,260));};
  for(const [code,copy] of [['READ_MISSING','必要的读取权限'],['PERMISSIONS_UNKNOWN','完整权限'],['WRITE_FORBIDDEN','带写入权限'],['RATE_LIMIT','刷新过于频繁'],['TIMEOUT','响应超时'],['NETWORK','暂时连不上'],['REGION_OR_IP_DENIED','账户地区'],['CLOCK_SKEW','自动校时'],['VENUE_UNAVAILABLE','暂时不可用'],['SCHEMA_CHANGED','数据格式'],['KEYCHAIN_UNAVAILABLE','钥匙串未允许访问'],['DUPLICATE_ACCOUNT','已经连接'],['LOCAL_STORAGE','本机数据暂不可用'],['UNKNOWN','未识别的问题']]){await make('ERROR:'+code);await wait(()=>has(copy),'error '+code);await inspect();assert(!await has('连接可用，请核对后保存'));await click('取消连接');await wait(()=>evaluate(()=>!document.querySelector('.tc-overlay')),'cancel completed');await new Promise(r=>setTimeout(r,280));}

@@ -74,9 +74,10 @@ export function validate(kind:string,raw:Fields,lines:string[],tick?:Tick){
   }
   fallback('market',kind==='recurring'?'spot':'perp');
   const spot=f.market==='spot';
-  const cn=f.market==='cn_stock';
-  ensure(['perp','spot'].includes(f.market)||(kind==='alert'&&cn),'暂不支持这个市场');
-  ensure((cn?/^\d{6}\.(SH|SZ|BJ)$/:/^[A-Z0-9]{1,16}$/).test(f.symbol??''),'请先确认标的代码');
+  const cn=f.market==='cn_stock',hk=f.market==='hk_stock',us=f.market==='us_stock';
+  ensure(['perp','spot'].includes(f.market)||(kind==='alert'&&(cn||hk||us)),'暂不支持这个市场');
+  ensure((hk?/^HK\.\d{5}$/:us?/^US\.[A-Z][A-Z0-9-]{0,12}$/:cn?/^\d{6}\.(SH|SZ|BJ)$/:/^[A-Z0-9]{1,16}$/).test(f.symbol??''),'请先确认标的代码');
+  if(hk||us)warnings.push('富途行情等级未核实，可能延迟。');
   if(cn)warnings.push('同花顺快照为查询时间。未验证成交延迟，非实时。');
   if(alert&&f.expiresAt)ensure(Date.parse(f.expiresAt)<=Date.now()+365*86400000,'有效期最长一年');
   if(f.conditions)ensure(f.conditions.every((x:Fields)=>!x.symbol||x.symbol===f.symbol),'请将不同的标的拆开设置');

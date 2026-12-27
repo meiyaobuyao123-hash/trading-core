@@ -29,7 +29,7 @@ async function domestic(code:string){
   return new Promise<any>((resolve,reject)=>{
     const timer=setTimeout(()=>{requests.delete(id);reject(Error('同花顺快照超时'))},6500);
     requests.set(id,r=>{clearTimeout(timer);requests.delete(id);
-      if(r.source==='同花顺'&&Number(r.mark)>0&&Number.isFinite(r.at))resolve(r);
+      if(r.source===(/^(US|HK)\./.test(code)?'富途':'同花顺')&&(Number(r.mark)>0||r.status==='休市')&&Number.isFinite(r.at))resolve(r);
       else reject(Error('未取得同花顺快照'))
     });
     channel.write(JSON.stringify({id,code})+'\n');
@@ -38,7 +38,7 @@ async function domestic(code:string){
 import {Feed} from '../packages/core/src/strategy/feed.js';
 const live=process.env.MONEYAGENT_STREAM==='public'?new Feed():undefined;
 async function quote(f:Fields){
-  if(f.market==='cn_stock')return domestic(f.symbol);
+  if(f.market.endsWith('_stock'))return domestic(f.symbol);
   const key=f.market+'/'+f.symbol;
   const current=live?.cached(key);
   if(current)return current;

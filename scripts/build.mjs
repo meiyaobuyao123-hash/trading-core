@@ -5,6 +5,8 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 await mkdir(path.join(root, 'dist'), { recursive: true });
+await import('./protocols.mjs');
+await copyFile(path.join(root,'.build/readonly/NOTICE.txt'),path.join(root,'dist/NOTICE.txt'));
 const common = { bundle: true, format: 'esm', target: 'node24', absWorkingDir: root };
 execFileSync(process.execPath, [path.join(root, 'node_modules/typescript/bin/tsc'), '-p', path.join(root, 'tsconfig.build.json')], {stdio:'inherit',cwd:root});
 // Declaration-only TypeScript output preserves the JSON import but omits its target.
@@ -19,6 +21,7 @@ await Promise.all([
 ]);
 if (process.platform === 'darwin') {
   await mkdir(path.join(root, '.build/clang'), { recursive: true });
+  execFileSync('/usr/bin/xcrun', ['swiftc','-O','-module-cache-path',path.join(root,'.build/clang'),path.join(root,'native/provider-helper.swift'),'-o',path.join(root,'dist/provider-helper')],{stdio:'inherit'});
   execFileSync('/usr/bin/xcrun', ['swiftc','-O','-module-cache-path',path.join(root,'.build/clang'),path.join(root,'native/data-helper.swift'),'-o',path.join(root,'dist/data-helper')],{stdio:'inherit'});
   execFileSync('/usr/bin/xcrun', ['swiftc', '-O', '-module-cache-path', path.join(root, '.build/clang'),
     path.join(root, 'native/exchange-helper.swift'), '-o', path.join(root, 'dist/exchange-helper')], { stdio: 'inherit' });
