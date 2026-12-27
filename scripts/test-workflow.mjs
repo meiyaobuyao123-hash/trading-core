@@ -1,0 +1,89 @@
+// Bundled React components. The fixture bridge has no system, credential or network access.
+import {chromium} from '@playwright/test';
+import {build} from 'esbuild';
+import {strict as assert} from 'node:assert';
+import {mkdir,readFile} from 'node:fs/promises';
+const manifest=JSON.parse(await readFile('packages/core/src/entrances.json'));
+const count=manifest.tools.length;
+const out='.build/component-'+count;
+await mkdir(out,{recursive:true});
+const s=await build({stdin:{resolveDir:process.cwd(),contents:`
+import {mountTradingShell} from './packages/ui/src/index.tsx';
+import {blank} from './packages/core/test/fixtures.ts';
+const view=blank(),p={state:'运行中',kind:'alert',id:'A1',rev:1,created:Date.now(),until:Date.now()+86400000,fields:{symbol:'ETH',market:'perp',metric:'price',compare:'above',value:3400},next:'等待价格突破 3,400 USDC'};
+let seen=false,access={enabled:false,securities:false};
+window.actions=[];
+window.mount=web=>{
+ const portal={ths:async()=>({state:'empty'}),open:async()=>{},status:async()=>'ready',
+   strategy:async v=>{
+    window.actions.push(v.op);
+    if(v.op==='events')return {items:[p],events:[{n:1,msg:'ETH 行情已恢复',seen,stamp:Date.now(),count:1}]};
+    if(v.op==='seen')seen=true;
+    if(v.op==='pause')p.state='已暂停';
+    if(v.op==='resume')p.state='运行中';
+    if(v.op==='paper')return {balance:{cash:10000,locked:0,floating:0,available:10000,free:10000},limits:{single:1000,gross:9000,count:25,leverage:3,loss:100},journal:{total:0,judged:0,items:[],next:'不足 20 条'},fills:[],events:[]};
+    return {items:[]}
+   }};
+ if(${count}>=35)portal.sources=async v=>{
+  window.actions.push(v.op);
+  if(v.op==='share')access=v;
+  if(v.op==='privacy'||v.op==='share')return access;
+  return {opend:{configured:false,items:[]},fund:{items:[],state:'未连接'},ht:false}
+ };
+ if(web)portal.handoff=async()=>window.actions.push('handoff');
+ window.end=mountTradingShell(document.getElementById('app'),{view:async()=>view,cancel:async()=>{},refresh:async()=>view},{
+  portal,productName:'MoneyAgent',onPage:()=>{},agentPane:document.createElement('div'),onAgentLayout:()=>{},openAgentSettings:()=>{},openGuide:()=>{}
+ });
+};`},write:false,bundle:true,platform:'browser',define:{'process.env.NODE_ENV':'"production"'}});
+const browser=await chromium.launch({channel:'chrome',headless:true,chromiumSandbox:true,args:['--use-mock-keychain','--no-proxy-server','--disable-background-networking','--disable-sync','--disable-component-update']});
+try{
+ const ctx=await browser.newContext({serviceWorkers:'block'});
+ await ctx.route('**/*',r=>r.abort());
+ const page=await ctx.newPage(),errors=[];
+ page.on('pageerror',e=>errors.push(e.name));
+ page.setDefaultTimeout(5500);
+ await page.setContent('<div id="app"></div>');
+ await page.addStyleTag({path:'packages/ui/src/style.css'});
+ await page.addScriptTag({content:s.outputFiles[0].text});
+ const button=name=>page.getByRole('button',{name,exact:true}).first().click();
+ const show=txt=>page.getByText(txt,{exact:false}).first().waitFor();
+ for(const mode of ['desktop','web']){
+  await page.evaluate(m=>window.mount(m==='web'),mode);
+  for(const width of [1440,960]){
+   await page.setViewportSize({width,height:width===960?640:820});
+   const cap=async name=>{
+     await page.waitForTimeout(130);
+     assert.ok(!await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1||[...document.querySelectorAll('.tc-main')].some(m=>m.scrollWidth>m.clientWidth+1)));
+     assert.doesNotMatch(await page.locator('body').innerText(),/Invalid Date|NaN/);
+     await page.screenshot({path:out+'/'+mode+'-'+width+'-'+name+'.png'});
+   };
+   await button('策略');await show('等待价格突破');
+   if(count>=38)await show('账户余额');
+   await cap('strategies');
+   await button('暂停');await button('恢复');await button('暂停').then(()=>button('恢复'));
+   await button('记录');await show('ETH 行情已恢复');await button('全部标为已读');
+   if(count>=38){await button('模拟成交');await show('还没有模拟成交');await button('判断')}
+   await cap('events');
+   if(count>=35){
+    await button('交易所');await button('连接账户');if(mode==='desktop'){
+       await show('富途');await cap('source');await page.keyboard.press('Escape');
+    }else{
+       assert.equal(await page.evaluate(()=>actions.at(-1)), 'handoff');
+       assert.equal(await page.locator('.tc-dialog').count(),0);await cap('handoff');
+    }
+    await button('设置');await show('HyperTracker');await cap('settings');
+    if(count===39){
+      await show('账户隐私');
+      if(mode==='desktop'){
+        const box=page.getByRole('checkbox',{name:'让 AI 看到我的余额和持仓'});
+        assert.equal(await box.isChecked(),false);
+        page.once('dialog',d=>d.accept());await box.check();await box.uncheck();
+      }else assert.equal(await page.getByRole('checkbox',{name:'让 AI 看到我的余额和持仓'}).count(),0);
+    }
+   }
+  }
+  await page.evaluate(()=>window.end());
+ }
+ assert.deepEqual(errors,[]);
+ console.log('两种外壳 × 两个尺寸 · 操作与滚动检查通过',count);
+}finally{await browser.close()}

@@ -35,16 +35,24 @@ async function domestic(code:string){
     channel.write(JSON.stringify({id,code})+'\n');
   })
 }
+import {Feed} from '../packages/core/src/strategy/feed.js';
+const live=process.env.MONEYAGENT_STREAM==='public'?new Feed():undefined;
 async function quote(f:Fields){
   if(f.market==='cn_stock')return domestic(f.symbol);
+  const key=f.market+'/'+f.symbol;
+  const current=live?.cached(key);
+  if(current)return current;
   const r:any=await market.query('market.overview',{source:'hyperliquid',market:f.market,coins:[f.symbol]},AbortSignal.timeout(7000));
   const row=r.items?.[0];
   ensure(r.source==='hyperliquid'&&!r.stale&&row?.symbol===f.symbol&&Number(row.markPrice)>0&&Number.isInteger(row.szDecimals),'无法验证标记价和精度');
-  return {mark:row.markPrice,size:row.szDecimals,max:row.maxLeverage,at:Date.parse(r.fetchedAt),source:r.source,asset:row.asset,coin:row.coin,oi:row.openInterest,hourlyPct:row.hourlyPct,change24hPct:row.change24hPct};
+  const frame={mark:row.markPrice,size:row.szDecimals,max:row.maxLeverage,at:Date.parse(r.fetchedAt),source:r.source,asset:row.asset,coin:row.coin,oi:row.openInterest,hourlyPct:row.hourlyPct,change24hPct:row.change24hPct};
+  live?.listen(key,row.coin??f.symbol,frame);
+  return frame;
 }
 let engine:Strategy|undefined;
 if(process.argv[2]){
   try{engine=new Strategy(new Book(process.argv[2]),quote,(f,t,m)=>market.history(t.coin??f.symbol,m?'1m':f.window??'1h'));
+    if(live)setInterval(()=>live.housekeep(),2000).unref();
     setInterval(()=>engine?.watch.cycle().catch(()=>{}),2500).unref()}
   catch{ /* Keep public prices available if local storage needs recovery. */ }
   // Only inherited supervisor stdin accepts decisions. FIFO requests never reach this route.
@@ -52,7 +60,9 @@ if(process.argv[2]){
     let seq=0;
     try{
       ensure(Buffer.byteLength(line)<4096);
-      const message=JSON.parse(line);seq=message.seq;
+      const message=JSON.parse(line);
+      if(message.host==='wake'){live?.stop();void engine?.watch.cycle().catch(()=>{});return}
+      seq=message.seq;
       ensure(Number.isSafeInteger(seq)&&seq>0);
       ensure(engine,'策略数据库不可用，请先核对备份');
       const result=await engine.control(message.input);
