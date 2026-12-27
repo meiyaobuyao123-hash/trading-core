@@ -5,8 +5,41 @@ import {ensure} from '../packages/core/src/market/metrics.js';
 import {parse,shape} from '../packages/core/src/market/common.js';
 import {randomUUID} from 'node:crypto';
 import {Queue} from './queue.js';
+import {createInterface} from 'node:readline';
+import {Book} from '../packages/core/src/strategy/book.js';
+import {Strategy} from '../packages/core/src/strategy/engine.js';
+import {active as draftKinds} from '../packages/core/src/strategy/validate.js';
+import type {Fields} from '../packages/core/src/strategy/evidence.js';
 const market=new Markets(),active=new Queue(),instance=randomUUID();
 const max=16384;
+process.umask(0o077);
+const allowed=new Set([...draftKinds.map(k=>'draft_'+k),'draft_update','draft_discard','strategy_status','strategy_change','strategy_pause','strategy_stop']);
+async function quote(f:Fields){
+  const r:any=await market.query('market.overview',{source:'hyperliquid',market:f.market,coins:[f.symbol]},AbortSignal.timeout(7000));
+  const row=r.items?.[0];
+  ensure(r.source==='hyperliquid'&&!r.stale&&row?.symbol===f.symbol&&Number(row.markPrice)>0&&Number.isInteger(row.szDecimals),'无法验证标记价和精度');
+  return {mark:row.markPrice,size:row.szDecimals,max:row.maxLeverage,at:Date.parse(r.fetchedAt),source:r.source,asset:row.asset,hourlyPct:row.hourlyPct,change24hPct:row.change24hPct};
+}
+let engine:Strategy|undefined;
+if(process.argv[2]){
+  try{engine=new Strategy(new Book(process.argv[2]),quote)}
+  catch{ /* Keep public prices available if local storage needs recovery. */ }
+  // Only inherited supervisor stdin accepts decisions. FIFO requests never reach this route.
+  createInterface({input:process.stdin}).on('line',async line=>{
+    let seq=0;
+    try{
+      ensure(Buffer.byteLength(line)<4096);
+      const message=JSON.parse(line);seq=message.seq;
+      ensure(Number.isSafeInteger(seq)&&seq>0);
+      ensure(engine,'策略数据库不可用，请先核对备份');
+      const result=await engine.control(message.input);
+      process.stdout.write(JSON.stringify({seq,result})+'\n');
+    }catch(e){
+      const reason=String((e as Error).message);
+      process.stdout.write(JSON.stringify({seq,error:/^[\u4e00-\u9fff]/.test(reason)?reason:'无法完成操作，请重试'})+'\n');
+    }
+  });
+}
 for(const fd of [3,4])ensure(fstatSync(fd).isFIFO());
 // Poll the inherited FIFOs through libuv, without a pending blocking file read on exit.
 const input=new Socket({fd:3,readable:true,writable:false});
@@ -24,6 +57,12 @@ async function handle(row:Buffer){
     id=item.id;
     if(item.method==='cancel'){
       ensure(!('args' in item));active.cancel(id);return;
+    }
+    if(allowed.has(item.method)){
+      const service=engine;
+      ensure(service,'策略数据库不可用');
+      shape(item.args,['session','lines','args']);
+      return active.add(id,async signal=>{signal.throwIfAborted();return service.request(item.method,item.args)},r=>send(id,r));
     }
     parse(item.method,item.args);
     active.add(id,signal=>market.query(item.method,item.args,signal),res=>send(id,res));

@@ -1,3 +1,4 @@
+import {Drafts,type StrategyControl} from './strategy.js';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {amount,money,marginMode,leverage,localTime,short} from './format.js';
@@ -14,7 +15,7 @@ export interface AgentRect { x:number; y:number; width:number; height:number }
 export interface ShellOptions {
   onAgentLayout?: (rect:AgentRect, visible:boolean) => void;
   agentPane?: HTMLElement;
-  portal?: { ths?:(action:ThsAction)=>Promise<ThsState>; status:()=>Promise<string>; open:()=>Promise<void>; handoff?:(entry:EntryRequest)=>Promise<void> };
+  portal?: { strategy?:StrategyControl; ths?:(action:ThsAction)=>Promise<ThsState>; status:()=>Promise<string>; open:()=>Promise<void>; handoff?:(entry:EntryRequest)=>Promise<void> };
   bindConnectionDialog?: (open:(trigger:HTMLElement)=>void) => void;
   productName: string; onPage?: (page: Page) => void;
   openAgentSettings?: () => void; openGuide?: (url: string) => void;
@@ -341,6 +342,7 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
       </header>
       {!online && <div className="tc-offline" role="status">当前离线。保留的数据可能已经过期，网络恢复后会重新校验。</div>}
       <div className="tc-stage">
+        {page==='agent'&&options.portal?.strategy&&<Drafts call={options.portal.strategy}/>}
         <div ref={pane} className="tc-agent" aria-hidden={page!=='agent' || modal}/>
         {page!=='agent' && <main className="tc-main" key={page}>
           {error && !modal && <p role="alert" className="tc-error">{error}</p>}

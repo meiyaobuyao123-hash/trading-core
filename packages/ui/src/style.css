@@ -217,3 +217,30 @@ body,h1,h2,h3,p,ol{margin:0}
 .tc-ths-state::before{content:'';display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:7px;background:var(--status)}
 .tc-ths:is([data-status=empty],[data-status=checking]) .tc-ths-state::before{display:none}
 .tc-ths button{flex-shrink:0}
+
+.ma-cards{position:absolute;inset:0 0 0 auto;border-left:1px solid var(--tc-line);width:clamp(344px,28vw,400px);display:flex;flex-direction:column;background:var(--tc-bg);font-size:13px}
+.ma-cards+.tc-agent{right:clamp(344px,28vw,400px)}
+.ma-cards section{padding:16px 20px;overflow:auto;flex:1;overflow-wrap:anywhere}
+.ma-switch,.ma-cards footer,.ma-title{display:flex;gap:8px;align-items:center}
+.ma-switch{overflow:auto;min-height:48px;flex-shrink:0;border-bottom:1px solid var(--tc-line);padding:0 16px}
+.tc-shell .ma-switch button{border:0;white-space:nowrap;background:none;font-size:12px}
+.tc-shell .ma-switch button[aria-pressed=true]{color:var(--tc-accent);border-bottom:2px solid var(--tc-accent);border-radius:0}
+.ma-title{justify-content:space-between;margin-bottom:4px;font-size:18px}
+.ma-grid{display:grid;grid-template-columns:repeat(3,1fr);border-radius:10px;border:1px solid var(--tc-line);overflow:hidden}
+.ma-cards dl{margin:14px 0 6px}
+.ma-grid div{padding:10px;border-bottom:1px solid var(--tc-line-soft)}
+.ma-cards dt{font-size:12px;color:var(--tc-muted)}
+.ma-cards dd{margin:0;font:500 12px/1.7 'Geist Mono',monospace}
+.ma-param{display:grid;grid-template-columns:82px 1fr auto;gap:6px;align-items:center;min-height:34px;border-bottom:1px solid var(--tc-line-soft)}
+.ma-param small{padding:2px 5px;background:var(--tc-fill);border-radius:6px}
+.tc-shell .ma-param [data-origin="用户原话"]{color:#174ac2;background:#edf3ff}
+.tc-shell .ma-param [data-origin="AI 建议"],.ma-warning{color:#89420d;background:#fff6e9}
+.ma-warning{padding:9px 12px;border-radius:8px}
+.ma-cards footer{border-top:1px solid var(--tc-line);padding:14px}
+.ma-cards footer .tc-primary{flex:1}
+.ma-sketch{margin:20px 0;text-align:center;font:12px 'Geist Mono',monospace}
+.ma-sketch span{background:#0b1220;color:white;padding:3px 7px;border-radius:5px}
+.ma-sketch div{display:flex;justify-content:space-between;border-bottom:1px solid var(--tc-line);margin:9px 0}
+.ma-sketch i{height:18px;width:2px;background:var(--tc-border-input)}
+.ma-sketch i[data-buy=true]{background:var(--tc-accent)}
+.ma-sketch figcaption{color:var(--tc-muted)}

@@ -14,7 +14,6 @@ export function parse(method:string,raw:any):[Method,Args]{
     ...(action==='candles'?['interval','limit']:action==='funding'?['days']:[])]);
   const {source='hyperliquid',market='perp',days=7,limit=120,interval='1h'}=raw;
   ensure(['hyperliquid','binance'].includes(source)&&['perp','spot'].includes(market),'来源或市场无效');
-  ensure(source!=='hyperliquid'||market==='perp','Hyperliquid 现货暂不支持');
   ensure(action!=='candles'||typeof raw.interval==='string'&&Object.hasOwn(intervals,interval),'周期无效');
   ensure(Number.isInteger(days)&&days>=1&&days<=30&&Number.isInteger(limit)&&limit>=1&&limit<=300,'范围无效');
   const coins=action==='overview'?raw.coins:[raw.coin];
