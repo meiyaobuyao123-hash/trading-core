@@ -64,6 +64,21 @@ try{
    await button('记录');await show('ETH 行情已恢复');await button('全部标为已读');
    if(count>=38){await button('模拟成交');await show('还没有模拟成交');await button('判断')}
    await cap('events');
+   if(count>=38){
+     await button('设置');
+     const inputs=page.locator('.ma-settings input');
+     await inputs.first().waitFor();
+     assert.equal(await inputs.count(),5);
+     const min=await inputs.evaluateAll(list=>{
+       const lum=s=>s.match(/[0-9]+/g).slice(0,3).map(x=>+x/255).map(n=>n<.04045?n/12.92:((n+.055)/1.055)**2.4).reduce((sum,x,i)=>sum+x*[.2126,.7152,.0722][i],0);
+       return Math.min(...list.map(input=>{
+         const bg=lum(getComputedStyle(input.closest('.ma-paper')).backgroundColor);
+         const line=lum(getComputedStyle(input).borderTopColor);
+         return (Math.max(bg,line)+.05)/(Math.min(bg,line)+.05);
+       }));
+     });
+     assert.ok(min>=3,'模拟限额输入框对比度 '+min)
+   }
    if(count>=35){
     await button('交易所');await button('连接账户');if(mode==='desktop'){
        await show('富途');await cap('source');await page.keyboard.press('Escape');
