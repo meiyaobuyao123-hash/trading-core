@@ -7,6 +7,7 @@ import {verifyGrid} from '../src/strategy/execution.js';
 import {reconcileWallet,localId,rebuildFromBook,reconcile,planAttempt} from '../src/strategy/replay.js';
 import type {Fields as R} from '../src/strategy/evidence.js';
 import D from 'decimal.js';
+import candles from './samples/hyperliquid-candleSnapshot.json';
 const plans:R={
  single:['order',{kind:'single',amount:100,orderType:'market'}],
  limit:['order',{kind:'single',amount:100,orderType:'limit',limitPrice:95}],
@@ -17,10 +18,18 @@ const plans:R={
  rule:['rule',{action:'open',times:1,amount:50,conditions:[{metric:'price',value:105,compare:'above'}]}],
  trailing:['order',{kind:'trailing',trailPct:5}]
 };
-for(const market of ['perp','spot'])for(const type of Object.keys(plans)){
- it('19.2 回放 '+market+' '+type+' 1000 次，含超时、缺包、重复、乱序、重开和跨档',async()=>{
+// The second run uses archived hourly closes as a normalized price path.
+// Additional stress ticks are synthetic and are not presented as recorded ticks.
+for(const historical of [false,true])for(const market of ['perp','spot'])for(const type of Object.keys(plans)){
+ it((historical?'19.2 历史样本叠加故障 ':'19.2 回放 ')+market+' '+type+' 1000 次，含超时、缺包、重复、乱序、重开和跨档',async()=>{
   const b=new Book(':memory:');
-  let seed=10007+type.length;
+  let seed=(historical?27001:10007)+type.length;
+  const history=candles.map(c=>Number(new D(c.c).times(100).div(candles[0].o).toFixed(6)));
+  if(historical){
+    assert.ok(history.length>=3);
+    for(const [i,c] of candles.entries())assert.ok(c.s==='BTC'&&Number(c.c)>0&&(!i||c.t>candles[i-1].t));
+  }
+  const symbol=historical?'BTC':'ETH';
   const random=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
   const spot=market==='spot',action=spot?'buy':'open_long';
   let stamp=Date.now(),mark=100,failed=false,partial=false;
@@ -31,7 +40,7 @@ for(const market of ['perp','spot'])for(const type of Object.keys(plans)){
   const side=()=>[[String(mark),partial?'0.18':'999']];
   const create=()=>new Strategy(b,quote,undefined,async()=>({bids:side(),asks:side()}));
   let engine=create(),checked=0;
-  const [kind,plan]=plans[type],fields={symbol:'ETH',market,action,direction:'long',leverage:1,...plan};
+  const [kind,plan]=plans[type],fields={symbol,market,action,direction:'long',leverage:1,...plan};
   const activate=async(name:string,k:string,f:R)=>{
    const t=await quote();
    const row={id:name,session:'replay',rev:1,kind:k,fields:f,preview:preview(k,f,t)};
@@ -50,7 +59,7 @@ for(const market of ['perp','spot'])for(const type of Object.keys(plans)){
     stamp+=3600000;clock=stamp;mark=100;failed=false;partial=false;
     const id='case-'+i;
     if(type==='trailing'){
-      await activate('initial','order',{market,symbol:'ETH',amount:200,orderType:'market',kind:'single',action});
+      await activate('initial','order',{market,symbol,amount:200,orderType:'market',kind:'single',action});
       await tick(100)
     }
     await activate(id,kind,fields);
@@ -66,6 +75,12 @@ for(const market of ['perp','spot'])for(const type of Object.keys(plans)){
     if(fault===3)partial=true;
     if(fault===4){stamp-=4000;await tick(95,1);stamp+=4000}
     if(fault===5){await tick(80,31000)}
+    if(historical)for(const price of history){
+      await tick(price,3600000);
+      const now=b.get(id,'strategies').paper;
+      assert.ok(new D(now.avg).times(now.qty).abs().lte(new D(now.cap).mul(now.leverage)));
+      if(spot)assert.ok(new D(now.qty).gte(0));
+    }
     const leap=type==='recurring'?3600000:type==='twap'?30000:2500;
     await tick(76+Math.floor(random()*22),leap);
     await tick(106+Math.floor(random()*20),leap);
