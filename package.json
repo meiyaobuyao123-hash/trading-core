@@ -36,13 +36,16 @@
     "packages/ui/src",
     "native/exchange-helper.swift",
     "native/data-helper.swift",
+    "native/provider-helper.swift",
+    "integrations",
+    "scripts/protocols.mjs",
     "scripts/build.mjs",
     "tsconfig.build.json",
     "tsconfig.json"
   ],
   "scripts": {
     "build": "node scripts/build.mjs",
-    "prepare": "node scripts/build.mjs",
+    "prepare": "node scripts/protocols.mjs --prepare-protocols && node scripts/build.mjs",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
     "typecheck": "tsc --noEmit",

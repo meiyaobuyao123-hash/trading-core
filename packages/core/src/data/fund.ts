@@ -61,7 +61,7 @@ export class Funds{
  }
  cancel(){this.pending=undefined;this.gen++}
  async disconnect(){this.cancel();this.stale=undefined;ensure(await this.store('remove')==='ok','未断开，请重试')}
- private async exchange(c:Row,gen:number){
+ private async obtainReadTicket(c:Row,gen:number){
    const timestamp=this.now(),nonce=randomUUID().replaceAll('-',''),accessKey=c.accessKey;
    const signature=createHmac('sha256',digest(c.secretKey).toString('hex')).update([accessKey,timestamp,nonce].join('|')).digest('hex');
    const r=await this.post(work,{accessKey,timestamp,nonce,signature,refreshToken:c.refreshToken,version:'0.3.0',deviceInfo:this.device,deviceHash:c.deviceHash});
@@ -74,14 +74,14 @@ export class Funds{
    try{
     const raw=await this.store('read');if(!raw)return {state:'未连接',items:[]};
     const c=JSON.parse(raw);
-    let auth=await this.exchange(c,gen),refreshed=false;
+    let auth=await this.obtainReadTicket(c,gen),refreshed=false;
     const map=new Map<string,Row>();
     let missed=0;
     for(let i=1;i<=7;i++){
      ensure(this.gen===gen,'已断开');
      const fetch=()=>this.post(holding,{shareCategory:'0'+i},auth);
      const data=await fetch().catch(async e=>{
-       if(e.message==='需要重新扫码'&&!refreshed){refreshed=true;auth=await this.exchange(c,gen);return fetch()}
+       if(e.message==='需要重新扫码'&&!refreshed){refreshed=true;auth=await this.obtainReadTicket(c,gen);return fetch()}
        throw e
      });
      for(const v of data.fundPositonCombinedList){
