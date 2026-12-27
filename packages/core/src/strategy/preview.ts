@@ -1,7 +1,7 @@
 import D from 'decimal.js';
 import {ensure} from '../market/metrics.js';
 import type {Fields} from './evidence.js';
-export type Tick={mark:string;at:number;source:string;size:number;max?:number;asset?:string;hourlyPct?:string;change24hPct?:string};
+export type Tick={mark:string;at:number;source:string;size:number;max?:number;asset?:string;coin?:string;oi?:string;hourlyPct?:string;change24hPct?:string};
 const down=(x:D,n:number)=>x.toDecimalPlaces(n,D.ROUND_DOWN);
 const sum=(xs:D[])=>xs.reduce((v,n)=>v.plus(n),new D(0));
 const cash=(v:D)=>v.toFixed(2);

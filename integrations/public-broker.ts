@@ -14,15 +14,38 @@ const market=new Markets(),active=new Queue(),instance=randomUUID();
 const max=16384;
 process.umask(0o077);
 const allowed=new Set([...draftKinds.map(k=>'draft_'+k),'draft_update','draft_discard','strategy_status','strategy_change','strategy_pause','strategy_stop']);
+const requests=new Map<string,(v:any)=>void>();
+let sendCN:Socket|undefined;
+if(process.env.MONEYAGENT_QUOTES==='1'){
+  for(const fd of [9,10])ensure(fstatSync(fd).isFIFO());
+  sendCN=new Socket({fd:10,writable:true,readable:false});
+  createInterface({input:new Socket({fd:9,writable:false,readable:true})}).on('line',line=>{
+    try{const r=JSON.parse(line);requests.get(r.id)?.(r)}catch{}
+  });
+}
+async function domestic(code:string){
+  ensure(sendCN&&requests.size<50,'同花顺行情暂不可用');
+  const id=randomUUID(),channel=sendCN;
+  return new Promise<any>((resolve,reject)=>{
+    const timer=setTimeout(()=>{requests.delete(id);reject(Error('同花顺快照超时'))},6500);
+    requests.set(id,r=>{clearTimeout(timer);requests.delete(id);
+      if(r.source==='同花顺'&&Number(r.mark)>0&&Number.isFinite(r.at))resolve(r);
+      else reject(Error('未取得同花顺快照'))
+    });
+    channel.write(JSON.stringify({id,code})+'\n');
+  })
+}
 async function quote(f:Fields){
+  if(f.market==='cn_stock')return domestic(f.symbol);
   const r:any=await market.query('market.overview',{source:'hyperliquid',market:f.market,coins:[f.symbol]},AbortSignal.timeout(7000));
   const row=r.items?.[0];
   ensure(r.source==='hyperliquid'&&!r.stale&&row?.symbol===f.symbol&&Number(row.markPrice)>0&&Number.isInteger(row.szDecimals),'无法验证标记价和精度');
-  return {mark:row.markPrice,size:row.szDecimals,max:row.maxLeverage,at:Date.parse(r.fetchedAt),source:r.source,asset:row.asset,hourlyPct:row.hourlyPct,change24hPct:row.change24hPct};
+  return {mark:row.markPrice,size:row.szDecimals,max:row.maxLeverage,at:Date.parse(r.fetchedAt),source:r.source,asset:row.asset,coin:row.coin,oi:row.openInterest,hourlyPct:row.hourlyPct,change24hPct:row.change24hPct};
 }
 let engine:Strategy|undefined;
 if(process.argv[2]){
-  try{engine=new Strategy(new Book(process.argv[2]),quote)}
+  try{engine=new Strategy(new Book(process.argv[2]),quote,(f,t,m)=>market.history(t.coin??f.symbol,m?'1m':f.window??'1h'));
+    setInterval(()=>engine?.watch.cycle().catch(()=>{}),2500).unref()}
   catch{ /* Keep public prices available if local storage needs recovery. */ }
   // Only inherited supervisor stdin accepts decisions. FIFO requests never reach this route.
   createInterface({input:process.stdin}).on('line',async line=>{

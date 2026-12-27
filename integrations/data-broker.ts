@@ -8,7 +8,7 @@ import {Service,type Store} from '../packages/core/src/data/service.js';
 import {Fault,guard,offline} from '../packages/core/src/data/http.js';
 import {validate} from '../packages/core/src/data/tools.js';
 
-const helper=fileURLToPath(new URL('./data-helper',import.meta.url));
+const helper=fileURLToPath(new URL(import.meta.url.endsWith('/pinned/data-broker.mjs')?'../node_modules/@trading-agent/trading-core/dist/data-helper':'./data-helper',import.meta.url));
 const root=process.argv[2];
 const synthetic=process.argv[3]==='isolated';
 const queue=new Queue();
@@ -100,4 +100,25 @@ setInterval(()=>{
   const current=JSON.stringify(service.status());
   if(last!==current){last=current;process.stdout.write(JSON.stringify({result:service.status()})+'\n')}
 },300).unref();
+// Private quote lane for the alert engine. No admin API or raw upstream response.
+if(process.env.MONEYAGENT_QUOTES==='1'){
+  for(const fd of [9,10])guard(fstatSync(fd).isFIFO());
+  const read=new Socket({fd:9,readable:true,writable:false}),reply=new Socket({fd:10,writable:true,readable:false});
+  const emit=(v:unknown)=>{if(reply.writableLength<32768)reply.write(JSON.stringify(v)+'\n')};
+  createInterface({input:read}).on('line',async line=>{
+    let id='';
+    try{
+      guard(line.length<180);
+      const a=JSON.parse(line);
+      guard(Object.keys(a).length===2&&/^[a-f0-9-]{36}$/.test(a.id)&&/^\d{6}\.(SH|SZ|BJ)$/.test(a.code));
+      id=a.id;await ready;
+      const r:any=await service.query('cn_quote',{codes:[a.code]},AbortSignal.timeout(6000));
+      const x=r.items.find((v:any)=>v.code===a.code);
+      guard(Number.isFinite(x.price)&&x.price>0);
+      emit({id,mark:String(x.price),at:Date.parse(r.fetchedAt),source:'同花顺',size:2,
+        status:r.session!=='交易中'?'休市':x.note?'可能停牌':'正常',change24hPct:x.changePct,
+        exRight:!x.previous||Math.abs((x.price/x.previous-1)*100-x.changePct)>.05,delayMs:null})
+    }catch{emit({id,error:true})}
+  });
+}
 lines(process.stdin,process.stdout,true);lines(incoming,outgoing);

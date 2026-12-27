@@ -1,4 +1,4 @@
-import {Drafts,type StrategyControl} from './strategy.js';
+import {Drafts,WatchPanel,Notify,type StrategyControl} from './strategy.js';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {amount,money,marginMode,leverage,localTime,short} from './format.js';
@@ -7,7 +7,7 @@ import type { Connection, ConnectionInput, Draft, Environment, Snapshot, Trading
 import entrances from '../../core/src/entrances.json';
 export { entrances };
 export type EntryRequest = { venue:Venue; environment:Environment; replace?:string };
-export type Page = 'agent' | 'exchanges' | 'assets' | 'settings';
+export type Page = 'agent' | 'exchanges' | 'assets' | 'strategies' | 'events' | 'settings';
 type Bridge = Omit<TradingBridge, 'appearance'|'refresh'> & {
   refresh(id?:string, source?:'manual'|'timer'):Promise<View>
 };
@@ -31,6 +31,8 @@ const nav = {
   agent: ['Agent','⌘1',<><path d="M4 4.5h12a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H9l-4 3v-3H4a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1zM7.5 9h.01M10 9h.01M12.5 9h.01"></path></>],
   exchanges: ['交易所','⌘2',<><path d="M4 7h12l-3-3M16 13H4l3 3"></path></>],
   assets: ['资产','⌘3',<><path d="M3.5 6.5h13v9h-13zM3.5 6.5l9-3v3M13 11h.01"></path></>],
+  strategies: ['策略','⌘4',<path d="M3 4h14v12H3zM6 13l3-5 3 3 3-5"/>],
+  events: ['记录','⌘5',<path d="M4 3h12v14H4zM7 7h6M7 10h6M7 13h4"/>],
   settings: ['设置','⌘,',<><path d="M3 6h7M14 6h3M3 14h3M10 14h7"></path><circle cx="12" cy="6" r="2"></circle><circle cx="8" cy="14" r="2"></circle></>],
 } as const;
 function safeMessage(error: unknown): string {
@@ -238,7 +240,7 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
       if (modal || !event.metaKey || event.altKey || event.ctrlKey) return;
-      const target = ({ '1': 'agent', '2': 'exchanges', '3': 'assets', ',': 'settings' } as Record<string,Page>)[event.key];
+      const target = ({ '1': 'agent', '2': 'exchanges', '3': 'assets', '4':'strategies', '5':'events', ',': 'settings' } as Record<string,Page>)[event.key];
       if (target) { event.preventDefault(); event.stopPropagation(); setPage(target); }
     };
     const navigate = (event: Event) => { if(modal)return; const p = (event as CustomEvent).detail; if (entrances.pages.includes(p)) setPage(p); };
@@ -337,6 +339,7 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
     </nav>
     <div className="tc-screen" inert={modal}>
       <header className="tc-heading"><h1>{nav[page][0]}</h1>
+        {options.portal?.strategy&&<Notify call={options.portal.strategy} go={()=>setPage('events')}/>}
         {showEnv && <><span data-testid="environment-bar" className={'tc-tag '+environment}>{envName(environment)}</span>
           <span className="tc-muted">{environment==='test'?'测试币，没有真实资金':'真实账户，这里只能看，不能下单'}</span></>}
       </header>
@@ -345,6 +348,8 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
         {page==='agent'&&options.portal?.strategy&&<Drafts call={options.portal.strategy}/>}
         <div ref={pane} className="tc-agent" aria-hidden={page!=='agent' || modal}/>
         {page!=='agent' && <main className="tc-main" key={page}>
+          {(page==='strategies'||page==='events')&&options.portal?.strategy&&<WatchPanel page={page} call={options.portal.strategy} go={()=>setPage('agent')}/>}
+          {page==='settings'&&<p className="tc-muted">未签名版本可能无法发送系统通知。请留意 Dock 未读角标、窗口内横幅和记录。退出后提醒暂停。</p>}
           {error && !modal && <p role="alert" className="tc-error">{error}</p>}
           {showEnv && <div className="tc-toolbar">
             <div className="tc-segments" role="group" aria-label="查看环境">

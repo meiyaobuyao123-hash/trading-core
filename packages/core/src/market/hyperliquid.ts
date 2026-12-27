@@ -13,8 +13,8 @@ export function validateHL(url:string,body:any){
     case 'candleSnapshot':{
       shape(body,['type','req']);const q=body.req;
       shape(q,['coin','interval','startTime','endTime']);
-      ensure((regular(q.coin)||pair(q.coin))&&bounds(q)&&typeof q.interval==='string'&&Object.hasOwn(intervals,q.interval));
-      const size=Math.ceil((q.endTime-q.startTime)/intervals[q.interval as keyof typeof intervals])+1;
+      ensure((regular(q.coin)||pair(q.coin))&&bounds(q)&&typeof q.interval==='string'&&(q.interval==='1m'||Object.hasOwn(intervals,q.interval)));
+      const size=Math.ceil((q.endTime-q.startTime)/(q.interval==='1m'?60000:intervals[q.interval as keyof typeof intervals]))+1;
       ensure(size<=301);return 20+Math.ceil(size/60);
     }
     case 'fundingHistory':{
@@ -43,6 +43,18 @@ export class Hyperliquid {
       credentials:'omit',headers:{'Content-Type':'application/json'}});
     if(r.status===429)this.budget.wait(60000);
     return json(r);
+  }
+  async history(coin:string,interval:string,signal:AbortSignal){
+    const step=interval==='1m'?60000:intervals[interval as keyof typeof intervals];
+    ensure(step>0);
+    const now=Date.now(),endTime=Math.floor(now/step)*step-1;
+    const rows=await this.cache.get('history/'+coin+'/'+interval+'/'+endTime,55000,signal,s=>this.post({type:'candleSnapshot',req:{coin,interval,startTime:endTime-299*step+1,endTime}},s));
+    const bars=rows.map((v:any,i:number)=>{
+      ensure(v.s===coin&&v.i===interval&&v.T-v.t+1===step&&v.T<=endTime&&(!i||v.t===rows[i-1].T+1),'K 线不连续');
+      return {start:v.t,end:v.T,high:v.h,low:v.l,close:v.c,volume:v.v,open:v.o}
+    });
+    ensure(bars.at(-1)?.end===endTime,'收盘数据不完整');
+    return {bars,indicators:candles(bars,now,bars.length).indicators};
   }
   private async spot(method:Method,a:Args,s:AbortSignal){
     // Public mainnet spotMeta, 2026-12-27. Reject remapped token AND pair IDs.

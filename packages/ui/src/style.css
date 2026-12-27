@@ -244,3 +244,10 @@ body,h1,h2,h3,p,ol{margin:0}
 .ma-sketch i{height:18px;width:2px;background:var(--tc-border-input)}
 .ma-sketch i[data-buy=true]{background:var(--tc-accent)}
 .ma-sketch figcaption{color:var(--tc-muted)}
+
+.ma-notify{max-width:36%;text-align:left;text-overflow:ellipsis;overflow:hidden;white-space:nowrap;color:#1647b4;background:#eef4ff}
+.ma-watch header,.ma-list dl>div,.ma-watch article{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 0;border-bottom:1px solid var(--tc-line)}
+.ma-watch article{justify-content:flex-start}.ma-watch time,.ma-list dt{font-size:12px;color:var(--tc-muted);font-variant-numeric:tabular-nums}
+.ma-list{margin-top:20px;display:grid;grid-template-columns:minmax(220px,30%) 1fr;gap:24px}.ma-list>div button{display:grid;grid-template-columns:1fr auto;text-align:left;width:100%;padding:14px;gap:6px;margin-bottom:6px}
+.ma-list>div button[aria-pressed=true]{background:#edf3ff;color:#144295}.ma-list small{grid-column:1/-1}.ma-list dd{font-variant-numeric:tabular-nums}
+.ma-list>section{padding:16px 20px;border:1px solid var(--tc-line);border-radius:12px;background:white}.ma-list>section button{margin-right:8px}

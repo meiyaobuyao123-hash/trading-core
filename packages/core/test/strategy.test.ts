@@ -79,7 +79,7 @@ it('过期、重算、断网恢复、归档',async()=>{
 it('本地持久化、权限、升级与事务回退',async()=>{
   const path=realpathSync(mkdtempSync(resolve(tmpdir(),'moneyagent-synthetic-')));
   try{
-    const a=new Book(path),s=new Strategy(a,async()=>tick());
+    const a=new Book(path,5),s=new Strategy(a,async()=>tick());
     const d:any=await s.request('draft_grid',packet(grid));
     expect(()=>a.tx(()=>{a.db.exec('DELETE FROM drafts');throw Error()})).toThrow();a.close();
     const next=new Book(path,6);expect(next.get(d.id).rev).toBe(1);next.close();

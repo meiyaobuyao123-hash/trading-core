@@ -74,8 +74,12 @@ export function validate(kind:string,raw:Fields,lines:string[],tick?:Tick){
   }
   fallback('market',kind==='recurring'?'spot':'perp');
   const spot=f.market==='spot';
-  ensure(['perp','spot'].includes(f.market),'暂不支持这个市场');
-  ensure(/^[A-Z0-9]{1,16}$/.test(f.symbol??''),'请先确认标的代码');
+  const cn=f.market==='cn_stock';
+  ensure(['perp','spot'].includes(f.market)||(kind==='alert'&&cn),'暂不支持这个市场');
+  ensure((cn?/^\d{6}\.(SH|SZ|BJ)$/:/^[A-Z0-9]{1,16}$/).test(f.symbol??''),'请先确认标的代码');
+  if(cn)warnings.push('同花顺快照为查询时间。未验证成交延迟，非实时。');
+  if(alert&&f.expiresAt)ensure(Date.parse(f.expiresAt)<=Date.now()+365*86400000,'有效期最长一年');
+  if(f.conditions)ensure(f.conditions.every((x:Fields)=>!x.symbol||x.symbol===f.symbol),'请将不同的标的拆开设置');
   if(!alert)fallback('leverage',1);
   if(spot&&/做空|卖空|开空|[2-9]\s*倍/.test(lines.at(-1)??''))throw Error('现货与做空或杠杆不兼容，请重新确认');
   if(f.symbol==='BTC'&&tick&&['lower','upper','limitPrice','stopLossPrice','activationPrice','lowerStop','upperStop',...(f.metric==='price'?['value']:[])].some(k=>f[k]&&Number(tick.mark)>100*f[k]))

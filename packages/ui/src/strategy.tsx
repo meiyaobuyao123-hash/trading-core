@@ -61,9 +61,64 @@ export function Drafts({call}:{call:StrategyControl}){
    <dl>{Object.entries(f).map(([key,value])=><div className="ma-param" key={key}><dt>{names[key]??key}</dt><dd>{value==='market'?'市价':show(value)}</dd><small data-origin={row.sources[key]}>{row.sources[key]}</small></div>)}</dl>
    {row.warnings.map((w:string)=><p className="ma-warning" key={w}>{w}</p>)}
    <p role="status">{error||note||row.next}</p>
-   <small>只记录确认，策略暂时不会运行。</small>
+   {row.kind==='alert'||f.action==='alert'?<small>只提醒，不下单。需保持 MoneyAgent 运行。</small>:<small>只记录确认，策略暂时不会运行。</small>}
   </section>
   {waiting&&<footer><button disabled={busy} onClick={()=>doAction('discard')}>放弃</button><button onClick={()=>hint('在左边聊天中说出要修改的字段，再核对新版本。')}>去聊天里改</button>
-    <button className="tc-primary" disabled={busy||row.state==='缺少信息'} onClick={()=>doAction(row.state==='行情中断'?'reprice':'confirm')}>{busy?delayed?'正在核对结果':'核对中…':row.state==='行情中断'?'刷新预估':'确认记录'}</button></footer>}
+    {row.warnings.some((w:string)=>w.includes('条件已经满足'))&&<button disabled={busy} onClick={()=>doAction('notifyNow')}>现在就提醒</button>}
+    <button className="tc-primary" disabled={busy||row.state==='缺少信息'} onClick={()=>doAction(row.state==='行情中断'?'reprice':'confirm')}>{busy?delayed?'正在核对结果':'核对中…':row.state==='行情中断'?'刷新预估':row.kind==='alert'||f.action==='alert'?'确认盯盘':'确认记录'}</button></footer>}
  </aside>;
+}
+
+function useInbox(call:StrategyControl){
+ const [info,set]=useState<Row>({items:[],events:[]});
+ useEffect(()=>{
+  let busy=false,closed=false;
+  const update=async()=>{
+   if(closed||busy)return;
+   busy=true;
+   try{const data=await call({op:'events'});if(!closed)set(data)}
+   catch{if(!closed)set({...info,offline:true})}finally{busy=false}
+  };
+  void update();
+  const t=setInterval(update,2200);return()=>{closed=true;clearInterval(t)};
+ },[call]);
+ return info;
+}
+export function Notify({call,go}:{call:StrategyControl,go:()=>void}){
+ const {events}=useInbox(call);
+ const unread=events?.filter((e:Row)=>!e.seen);
+ if(!unread?.length)return null;
+ return <button className="ma-notify" role="status" onClick={go} title={unread[0].msg}>● {unread.length} · {unread[0].msg}</button>;
+}
+export function WatchPanel({page,call,go}:{page:string,call:StrategyControl,go:()=>void}){
+ const {items,events,offline}=useInbox(call);
+ const [filter,set]=useState('全部'),[error,report]=useState(''),[id,pick]=useState(''),[ask,confirm]=useState('');
+ const act=async(op:string,d?:Row)=>{
+  try{await call(d?{op,id:d.id,rev:d.rev}:{op});report('');confirm('')}catch{report('无法完成，请检查当前状态后重试')}
+ };
+ const rows=items.filter((v:Row)=>filter==='全部'||v.state===filter),d=rows.find((v:Row)=>v.id===id)??rows[0];
+ const date=(at:number)=>new Date(at).toLocaleString('zh-CN',{hour12:false});
+ if(offline)return <p role="alert">服务暂时不可用，正在尝试重新连接。</p>;
+ return <section className="ma-watch">
+  {error&&<p role="alert">{error}</p>}
+  {page==='events'?<>
+   <header><h2>事件</h2><button onClick={()=>act('seen')}>全部标为已读</button></header>
+   {!events.length&&<div className="tc-empty"><strong>还没有事件</strong><p>盯盘触发和数据中断时，记录会出现在这里。</p><button onClick={go}>去聊天设置提醒</button></div>}
+   {events.map((e:Row)=><article key={e.n}><time>{date(e.stamp)}</time><p>{!e.seen&&'● '}{e.msg}{e.count>1&&' · '+e.count+' 次'}</p></article>)}
+  </>:<>
+   <header><div className="tc-segments">{['全部','运行中','已暂停','已结束'].map(x=><button key={x} aria-pressed={x===filter} onClick={()=>{set(x);confirm('')}}>{x}</button>)}</div>
+   <button className="tc-primary" onClick={go}>新建提醒</button></header>
+   {!d?<div className="tc-empty"><strong>没有符合条件的策略</strong><p>在聊天里说出想盯的标的和触发条件，再到卡片上确认。</p><button onClick={go}>前往 Agent</button></div>:
+   <div className="ma-list"><div>{rows.map((r:Row)=><button key={r.id} aria-pressed={r.id===d.id} onClick={()=>{pick(r.id);confirm('')}}><strong>{r.fields.symbol}</strong><span>{r.state}</span><small>{show(r.fields.metric??r.fields.conditions)} {show(r.fields.compare??'')} {r.fields.value}</small></button>)}</div>
+    <section><h2>{d.fields.symbol} · {show(d.kind)}</h2><p>{d.next}</p>
+     <dl>{Object.entries(d.fields).map(([k,v])=><div key={k}><dt>{names[k]??k}</dt><dd>{show(v)}</dd></div>)}</dl>
+     {d.fields.market==='cn_stock'&&<p>非实时 · 快照为查询时间，未核实成交延迟</p>}
+     <p>启动时间 {date(d.created)} · 有效至 {date(d.until)}</p>
+     {d.lastTrigger&&<p>上次触发 {date(d.lastTrigger)}</p>}
+     {d.state!=='已结束'&&(ask===d.id||d.pending?<div role="group"><p>确认{d.pending==='pause'?'暂停':'停止'}？之后不再检查新信号，持仓不变。</p>
+     <button onClick={()=>act(d.pending??'stop',d)}>确认</button><button onClick={()=>d.pending?act('cancelPending',d):confirm('')}>取消</button></div>:
+     <><button onClick={()=>act(d.state==='已暂停'?'resume':'pause',d)}>{d.state==='已暂停'?'恢复':'暂停'}</button><button onClick={()=>confirm(d.id)}>停止</button></>)}
+    </section></div>}
+  </>}
+ </section>;
 }

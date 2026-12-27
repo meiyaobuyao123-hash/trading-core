@@ -7,6 +7,7 @@ export class Markets {
   private readonly hl;
   private readonly bn;
   constructor(send:Transport=fetch){this.hl=new Hyperliquid(send);this.bn=new Binance(send)}
+  history(coin:string,interval:string){return this.hl.history(coin,interval,AbortSignal.timeout(6000))}
   async query(method:string,input:unknown,signal:AbortSignal=AbortSignal.timeout(20000)){
     const [key,args]=parse(method,input);
     const {source,market,coins}=args;
