@@ -1,4 +1,5 @@
-"""Two real broker binaries. Empty environment, no native helper or network. All records synthetic."""
+"""Packaged public broker and a test-namespace copy of the account broker.
+Empty environment, no native helper or network. All records synthetic."""
 import fcntl, json, os, select, shutil, subprocess, tempfile, time, urllib.parse, uuid, sys
 from pathlib import Path
 
@@ -19,11 +20,23 @@ def line(stream):
     return json.loads(raw)
 def encode(o):
     return (json.dumps(o)+'\n').encode()
+test_id='com.wenruiwei.tradingagent.deepseek.test'
 def account(root):
-    return subprocess.Popen(cmd+[str(base/'dist/broker.mjs'),str(root),'com.wenruiwei.tradingagent.deepseek',str(root/'missing-helper')],
+    assert root.parent==(base/'.build').resolve() and root.name.startswith('qa-overview-')
+    assert not (root/'missing-helper').exists()
+    return subprocess.Popen(cmd+[str(root/'test-broker.mjs'),str(root),test_id,str(root/'missing-helper')],
         env={},cwd=root,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
 with tempfile.TemporaryDirectory(dir=base/'.build',prefix='qa-overview-') as directory:
     root=Path(directory).resolve()
+    # Keep the three compiled identity checks in sync, including NativeCredentials.
+    # Never launch with the release identifier or change the release bundle.
+    template=(base/'dist/broker.mjs').read_text()
+    old_literal=json.dumps(test_id.removesuffix('.test'))
+    assert template.count(old_literal)==3 and test_id not in template
+    fixture=template.replace(old_literal,json.dumps(test_id))
+    assert old_literal not in fixture and fixture.count(test_id)==3
+    with (root/'test-broker.mjs').open('x') as f:
+        f.write(fixture)
     data=root/'trading'
     data.mkdir(mode=0o700)
     synthetic='CANARY-NOT-FOR-THE-MODEL'
