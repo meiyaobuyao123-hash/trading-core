@@ -21,6 +21,25 @@ export function preview(kind:string,f:Fields,t:Tick):Fields{
   const total=kind==='rule'?new D(f.amount??0).mul(f.times??1):kind==='recurring'?new D(f.amount).times(f.times??(Math.ceil((Date.parse(f.until)-t.at)/3600000/(f.every==='hours'?f.hours:24))+1)):kind==='dca'?new D(f.firstAmount).plus(new D(f.addAmount??f.firstAmount).times(f.maxAdds)):new D(f.amount??0);
   const capital=f.amountType==='position'?total.div(lev):total,notional=capital.mul(lev);
   Object.assign(result,{capital:capital.toString(),notional:notional.toString(),worst:cash(capital),slippagePct:'0.5',makerFeePct:fee.mul(100).toString(),takerFeePct:taker.mul(100).toString()});
+  if(kind==='order'&&f.orderType==='limit'&&f.limitPrice!=null){
+    const value=new D(f.limitPrice);
+    const distance=value.div(price).sub(1).abs();
+    ensure(distance.lte('.5'),'限价偏离标记价超过 50%，请重新说明价格');
+    result.farLimit=distance.gt('.1');
+    result.crosses=(short||f.action==='sell')?value.lt(price):value.gt(price);
+  }
+  if(f.stopLossPct!=null){
+    const basis=new D(f.limitPrice??price);
+    result.stopBasis=basis.toString();
+    result.stopPrice=basis.mul(new D(100).sub(new D(f.stopLossPct).mul(side))).div(100).toString()
+  }
+  if(f.kind==='twap'&&f.durationMinutes!=null){
+    const n=Math.max(1,Math.min(f.durationMinutes*2,notional.div(11).floor().toNumber()));
+    Object.assign(result,{slices:n,sliceAmount:notional.div(n).toSD(8).toString(),intervalSeconds:f.durationMinutes*60/n})
+  }
+  if(kind==='recurring'&&!spot&&t.hourlyPct!=null){
+    result.monthlyFunding=notional.mul(t.hourlyPct).times(720).div(100).toFixed(2)
+  }
   if(!spot&&lev.gt(1)&&t.max){
     const maintenance=new D(1).div(2*t.max),entry=new D(f.limitPrice??price);
     const liq=entry.minus(entry.times(side).times(new D(1).div(lev).minus(maintenance)).div(new D(1).minus(maintenance.times(side))));

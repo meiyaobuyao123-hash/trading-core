@@ -286,3 +286,19 @@ body,h1,h2,h3,p,ol{margin:0}
 .tc-shell .ma-privacy label+p{margin-left:24px;color:var(--tc-muted)}
 .tc-shell .ma-privacy [role=group]{padding:14px;border:1px solid var(--tc-border);border-radius:10px}
 .tc-shell .ma-privacy [role=group] p{margin-bottom:10px}
+
+.ma-list.ma-expanded{grid-template-columns:minmax(0,1fr)}
+.ma-list.ma-expanded>div{display:none}
+.ma-list>section{min-width:0}
+.ma-list>section header>button{margin:0}
+.ma-list>section dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(225px,1fr));gap:0 28px}
+.ma-list>section dd{margin:0;text-align:right;overflow-wrap:anywhere}
+.ma-position{display:flex;gap:20px;flex-wrap:wrap;margin:16px 0;color:var(--tc-muted)}
+.ma-position>div{flex:1;min-width:115px}
+.ma-position strong{display:block;font:600 19px/1.6 ui-monospace,monospace;color:#172033}
+.ma-stop{width:min(400px,90vw);border:1px solid var(--tc-line);border-radius:14px;padding:22px;color:#141b28}
+.ma-stop p{line-height:1.6}
+.ma-stop::backdrop{background:rgba(17,30,58,.28)}
+.tc-shell .ma-watch article{padding-block:15px;align-items:baseline}
+.tc-shell .ma-paper .tc-table-wrap{margin-block:16px}
+.tc-shell .ma-watch article p{margin:0}

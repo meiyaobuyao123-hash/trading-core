@@ -1,0 +1,165 @@
+{
+  "at": 1798386845106,
+  "spot": {
+    "coin": "@107",
+    "pair": "HYPE/USDC"
+  },
+  "samples": [
+    {
+      "file": "BTC-1m.json.gz",
+      "req": {
+        "coin": "BTC",
+        "interval": "1m",
+        "startTime": 1798086420000,
+        "endTime": 1798386454582
+      },
+      "count": 5000,
+      "gaps": 0,
+      "closed": 4999,
+      "sha256": "e61de70852dc50b7531bbd0bf194fb8c8f892aa1067bac84973098e00f139e7f"
+    },
+    {
+      "file": "BTC-5m.json.gz",
+      "req": {
+        "coin": "BTC",
+        "interval": "5m",
+        "startTime": 1796886600000,
+        "endTime": 1798386603244
+      },
+      "count": 5000,
+      "gaps": 0,
+      "closed": 4999,
+      "sha256": "237a0dc56447ee0857c1ea45ca317a4a3c9a9a42e3ddc06c342a2decae32adda"
+    },
+    {
+      "file": "BTC-1h.json.gz",
+      "req": {
+        "coin": "BTC",
+        "interval": "1h",
+        "startTime": 1780383600000,
+        "endTime": 1798386643369
+      },
+      "count": 5000,
+      "gaps": 0,
+      "closed": 4999,
+      "sha256": "7e91b729b573f2863a6253ffbec54fb093a00a879ab2bb69ac29b320187ceeb8"
+    },
+    {
+      "file": "ETH-1m.json.gz",
+      "req": {
+        "coin": "ETH",
+        "interval": "1m",
+        "startTime": 1798086600000,
+        "endTime": 1798386652823
+      },
+      "count": 5000,
+      "gaps": 0,
+      "closed": 4999,
+      "sha256": "b314c1d2412d5d775c182061f73e2d3cd39c7befbfbdf0edb79742ec6f516b59"
+    },
+    {
+      "file": "ETH-5m.json.gz",
+      "req": {
+        "coin": "ETH",
+        "interval": "5m",
+        "startTime": 1796886600000,
+        "endTime": 1798386665982
+      },
+      "count": 5000,
+      "gaps": 0,
+      "closed": 4999,
+      "sha256": "b9cb93475785d5214315c508861ff85398828f2eb9b3ee7c87cdb9fc52fc5bbd"
+    },
+    {
+      "file": "ETH-1h.json.gz",
+      "req": {
+        "coin": "ETH",
+        "interval": "1h",
+        "startTime": 1780383600000,
+        "endTime": 1798386675853
+      },
+      "count": 5000,
+      "gaps": 0,
+      "closed": 4999,
+      "sha256": "e6a853db1cc66d91d674f67ed238bf968e93e755f9b138b7180c9778fa39514c"
+    },
+    {
+      "file": "SOL-1m.json.gz",
+      "req": {
+        "coin": "SOL",
+        "interval": "1m",
+        "startTime": 1798086780000,
+        "endTime": 1798386811914
+      },
+      "count": 5000,
+      "gaps": 0,
+      "closed": 4999,
+      "sha256": "71a9429a5843b9aa4449a9fc479a9536e2672bfb99b295a9111fafc52289371f"
+    },
+    {
+      "file": "SOL-5m.json.gz",
+      "req": {
+        "coin": "SOL",
+        "interval": "5m",
+        "startTime": 1796886600000,
+        "endTime": 1798386822288
+      },
+      "count": 5000,
+      "gaps": 0,
+      "closed": 4999,
+      "sha256": "5858fd9b954a8dc213d9bc07ae4a9899fb41f8689a938e5161cc60b98eeb1e49"
+    },
+    {
+      "file": "SOL-1h.json.gz",
+      "req": {
+        "coin": "SOL",
+        "interval": "1h",
+        "startTime": 1780383600000,
+        "endTime": 1798386709432
+      },
+      "count": 5000,
+      "gaps": 0,
+      "closed": 4999,
+      "sha256": "678a01b2aa651706d61d2f2696bc9743e7be4fdbd3f197e92e9ec5c2ffb166bf"
+    },
+    {
+      "file": "HYPE-USDC-1m.json.gz",
+      "req": {
+        "coin": "@107",
+        "interval": "1m",
+        "startTime": 1798086660000,
+        "endTime": 1798386719213
+      },
+      "count": 5000,
+      "gaps": 0,
+      "closed": 4999,
+      "sha256": "e5d800c3fe055cfda3b52e0e85b6a7e2651569d515bcec40291864668cf96eb4"
+    },
+    {
+      "file": "HYPE-USDC-5m.json.gz",
+      "req": {
+        "coin": "@107",
+        "interval": "5m",
+        "startTime": 1796886600000,
+        "endTime": 1798386728747
+      },
+      "count": 5000,
+      "gaps": 0,
+      "closed": 4999,
+      "sha256": "363a01c2e8fb6dc11bf373a6474ba9844fd78d951ba7225ca3ed0d7c9ea00ef7"
+    },
+    {
+      "file": "HYPE-USDC-1h.json.gz",
+      "req": {
+        "coin": "@107",
+        "interval": "1h",
+        "startTime": 1780383600000,
+        "endTime": 1798386831524
+      },
+      "count": 5000,
+      "gaps": 0,
+      "closed": 4999,
+      "sha256": "1031349f704d30ab911c442527488ad600e95ba25a19de68d349ff94ed639d00"
+    }
+  ]
+}

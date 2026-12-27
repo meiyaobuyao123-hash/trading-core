@@ -4,6 +4,7 @@ export type StrategyControl=(input:Row)=>Promise<Row>;
 const names:Record<string,string>={alert:'盯盘提醒',order:'单笔买卖',trailing:'移动止损',protect:'止盈止损',twap:'分批买卖',recurring:'定投',grid:'网格',dca:'补仓',rule:'自定义规则',
 kind:'类型',symbol:'标的',market:'市场',lower:'区间下限',upper:'区间上限',lowerStop:'下方止损',upperStop:'上方止损',spacing:'间距',grids:'格数',direction:'方向',amount:'金额',amountType:'金额单位',firstAmount:'首单金额',addAmount:'每次金额',leverage:'杠杆',stopLossPrice:'止损价',stopLossPct:'止损 %',takeProfitPct:'止盈 %',takeProfitAmount:'目标收益',action:'动作',compare:'比较方向',metric:'条件',value:'阈值',window:'周期',expiresAt:'到期',repeat:'重复',reason:'依据',orderType:'委托',limitPrice:'限价',durationMinutes:'时长（分钟）',trailPct:'回撤 %',trailDiff:'回撤价差',maxAdds:'加仓上限',stepPct:'间距 %',times:'次数',every:'周期',time:'时间',until:'截止',rounds:'轮次',conditions:'条件',join:'组合',weekday:'星期',monthDay:'每月几号',hours:'间隔小时',maxPrice:'价格上限',closePct:'平仓 %',reducePct:'减仓 %',activationPrice:'开始跟踪价',neutral:'中性',long:'做多',short:'做空',open_long:'开多',open_short:'开空',buy:'买入',sell:'卖出',close:'平仓',price:'标记价',above:'高于',below:'低于',arithmetic:'等差',geometric:'等比',limit:'限价',single:'单笔',week:'每周',day:'每天',month:'每月',spot:'现货',perp:'永续'};
 function show(value:any):string{
+  if(value==null)return '—';
   if(Array.isArray(value))return value.map(show).join(' · ');
   if(typeof value==='boolean')return value?'是':'否';
   if(value&&typeof value==='object')return Object.values(value).map(show).join(' ');
@@ -56,7 +57,7 @@ export function Drafts({call}:{call:StrategyControl}){
    {waiting&&['spot','perp'].includes(f.market)&&<button disabled={busy} onClick={()=>doAction('switch')}>改为{f.market==='perp'?'现货':'永续'}</button>}</div>
    <small>模拟盘 · {show(f.market)} · 第 {row.rev} 版 · {row.state}</small>
    <Sketch row={row}/>
-   {p?.capital!=null&&<dl className="ma-grid">{[['本金上限',p.capital],['杠杆',String(f.leverage??1)+' 倍'],['最大仓位',p.notional],['最坏亏损',p.worst],['每格净收益',p.netPct?.join(' – ')+(p.netPct?'%':'')],['在线时止损',p.onlineLoss],['预估强平价',p.liquidation],['每小时资金费',p.ratePct!=null?p.ratePct+'%':null]].map(([label,value])=>value!=null&&value!=='undefined'&&<div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>}
+   {p?.capital!=null&&<dl className="ma-grid">{[['本金上限',p.capital],['杠杆',String(f.leverage??1)+' 倍'],['最大仓位',p.notional],['最坏亏损',p.worst],['每格净收益',p.netPct?.join(' – ')+(p.netPct?'%':'')],['在线时止损',p.onlineLoss],['预估强平价',p.liquidation],['止损参考价',p.stopPrice],['止损基准',p.stopBasis],['预计单数',p.slices],['每单 USDC',p.sliceAmount],['间隔（秒）',p.intervalSeconds],['月资金费 USDC',p.monthlyFunding],['每小时资金费',p.ratePct!=null?p.ratePct+'%':null]].map(([label,value])=>value!=null&&value!=='undefined'&&<div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>}
    {p?.capital!=null&&<small>金额单位 USDC · 含手续费，滑点按 0.5% 估算</small>}
    <dl>{Object.entries(f).map(([key,value])=><div className="ma-param" key={key}><dt>{names[key]??key}</dt><dd>{value==='market'?'市价':show(value)}</dd><small data-origin={row.sources[key]}>{row.sources[key]}</small></div>)}</dl>
    {row.warnings.map((w:string)=><p className="ma-warning" key={w}>{w}</p>)}
@@ -90,8 +91,16 @@ export function Notify({call,go}:{call:StrategyControl,go:()=>void}){
  if(!unread?.length)return null;
  return <button className="ma-notify" role="status" onClick={go} title={unread[0].msg}>● {unread.length} · {unread[0].msg}</button>;
 }
+function StopReview({title,cancel,children}:{title:string,cancel:()=>void,children:React.ReactNode}){
+ const dialog=useRef<HTMLDialogElement>(null);
+ useEffect(()=>{const node=dialog.current!;node.showModal();return ()=>node.close()},[]);
+ return <dialog ref={dialog} aria-label={title} className="ma-stop" onCancel={e=>{e.preventDefault();cancel()}}>
+  <h2>{title}</h2>{children}
+ </dialog>
+}
 export function WatchPanel({page,call,go}:{page:string,call:StrategyControl,go:()=>void}){
  const {items,events,offline}=useInbox(call);
+ const [details,expand]=useState('');
  const [filter,set]=useState('全部'),[error,report]=useState(''),[id,pick]=useState(''),[ask,confirm]=useState('');
  const act=async(op:string,d?:Row)=>{
   try{await call(d?{op,id:d.id,rev:d.rev}:{op});report('');confirm('')}catch{report('无法完成，请检查当前状态后重试')}
@@ -106,11 +115,15 @@ export function WatchPanel({page,call,go}:{page:string,call:StrategyControl,go:(
    {!events.length&&<div className="tc-empty"><strong>还没有事件</strong><p>盯盘触发和数据中断时，记录会出现在这里。</p><button onClick={go}>去聊天设置提醒</button></div>}
    {events.map((e:Row)=><article key={e.n}><time>{date(e.stamp)}</time><p>{!e.seen&&'● '}{e.msg}{e.count>1&&' · '+e.count+' 次'}</p></article>)}
   </>:<>
-   <header><div className="tc-segments">{['全部','运行中','已暂停','已结束'].map(x=><button key={x} aria-pressed={x===filter} onClick={()=>{set(x);confirm('')}}>{x}</button>)}</div>
+   <header><div className="tc-segments">{['全部','运行中','已暂停','已结束'].map(x=><button key={x} aria-pressed={x===filter} onClick={()=>{set(x);confirm('');expand('')}}>{x}</button>)}</div>
    <button className="tc-primary" onClick={go}>新建提醒</button></header>
    {!d?<div className="tc-empty"><strong>没有符合条件的策略</strong><p>在聊天里说出想盯的标的和触发条件，再到卡片上确认。</p><button onClick={go}>前往 Agent</button></div>:
-   <div className="ma-list"><div>{rows.map((r:Row)=><button key={r.id} aria-pressed={r.id===d.id} onClick={()=>{pick(r.id);confirm('')}}><strong>{r.fields.symbol}</strong><span>{r.state}</span><small>{show(r.fields.metric??r.fields.conditions)} {show(r.fields.compare??'')} {r.fields.value}</small></button>)}</div>
-    <section><h2>{d.fields.symbol} · {show(d.kind)}</h2><p>{d.next}</p>
+   <div className={details===d.id?'ma-list ma-expanded':'ma-list'}><div>{rows.map((r:Row)=><button key={r.id} aria-pressed={r.id===d.id} onClick={()=>{pick(r.id);confirm('')}}><strong>{r.fields.symbol}</strong><span>{r.state}</span><small>{show(r.fields.metric??r.fields.conditions??r.fields.kind??r.kind)} {show(r.fields.compare??'')} {r.fields.value}</small></button>)}</div>
+    <section><header><h2>{d.fields.symbol} · {show(d.kind)}</h2>
+     <button onClick={()=>expand(details===d.id?'':d.id)}>{details===d.id?'返回策略':'查看详情'}</button></header>
+     <p>{d.next}</p>
+     {d.kind==='grid'&&d.preview?.mark&&<Sketch row={d}/>}
+     {d.paper&&<div className="ma-position">{[['已实现',d.paper.realized],['浮动盈亏',d.paper.floating],['合计 · USDC',d.paper.net]].map(([n,v])=><div key={n}>{n}<strong>{v}</strong></div>)}</div>}
      <dl>{Object.entries(d.fields).map(([k,v])=><div key={k}><dt>{names[k]??k}</dt><dd>{show(v)}</dd></div>)}</dl>
      {d.fields.market==='cn_stock'&&<p>非实时 · 快照为查询时间，未核实成交延迟</p>}
      <p>启动时间 {date(d.created)} · 有效至 {d.until?date(d.until):'长期'}</p>
@@ -119,10 +132,10 @@ export function WatchPanel({page,call,go}:{page:string,call:StrategyControl,go:(
      {Number(d.paper.qty)!==0&&<button onClick={()=>confirm('flatten-'+d.id)}>停止并模拟平仓</button>}
      </>}
      {d.lastTrigger&&<p>上次触发 {date(d.lastTrigger)}</p>}
-     {(d.pending==='flatten'||ask==='flatten-'+d.id)?<div role="group"><p>仅模拟平仓 {d.paper.qty}，标记价 {d.paper.mark}，预计盈亏 {d.paper.floating}，实际以盘口为准。</p>
-       <button className="tc-danger" onClick={()=>act('flatten',d)}>确认模拟平仓</button><button onClick={()=>d.pending?act('cancelPending',d):confirm('')}>取消</button></div>:
-     d.state!=='已结束'&&(ask===d.id||d.pending?<div role="group"><p>确认{d.pending==='pause'?'暂停':'停止'}？之后不再检查新信号，持仓不变。</p>
-     <button onClick={()=>act(d.pending??'stop',d)}>确认</button><button onClick={()=>d.pending?act('cancelPending',d):confirm('')}>取消</button></div>:
+     {(d.pending==='flatten'||ask==='flatten-'+d.id)?<StopReview title="确认模拟平仓" cancel={()=>d.pending?act('cancelPending',d):confirm('')}><p>仅模拟平仓 {d.paper.qty}，标记价 {d.paper.mark}，预计盈亏 {d.paper.floating}，实际以盘口为准。</p>
+       <button className="tc-danger" onClick={()=>act('flatten',d)}>确认模拟平仓</button><button onClick={()=>d.pending?act('cancelPending',d):confirm('')}>取消</button></StopReview>:
+     d.state!=='已结束'&&(ask===d.id||d.pending?<StopReview title={d.pending==='pause'?'确认暂停':'确认停止'} cancel={()=>d.pending?act('cancelPending',d):confirm('')}><p>{d.fields.symbol} · {show(d.kind)}</p><p>确认{d.pending==='pause'?'暂停':'停止'}？之后不再检查新信号，持仓不变。</p>
+     <button onClick={()=>act(d.pending??'stop',d)}>确认</button><button onClick={()=>d.pending?act('cancelPending',d):confirm('')}>取消</button></StopReview>:
      <><button onClick={()=>act(['已暂停','需要你处理'].includes(d.state)?'resume':'pause',d)}>{['已暂停','需要你处理'].includes(d.state)?'恢复':'暂停'}</button><button onClick={()=>confirm(d.id)}>停止</button></>)}
     </section></div>}
   </>}

@@ -356,8 +356,8 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
         {page==='agent'&&options.portal?.strategy&&<Drafts call={options.portal.strategy}/>}
         <div ref={pane} className="tc-agent" aria-hidden={page!=='agent' || modal}/>
         {page!=='agent' && <main className="tc-main" key={page}>
-          {(page==='strategies'||page==='events')&&options.portal?.strategy&&<PaperPanel view={page} call={options.portal.strategy}/>}
-          {(page==='strategies'||page==='events')&&options.portal?.strategy&&<WatchPanel page={page} call={options.portal.strategy} go={()=>setPage('agent')}/>}
+          {(page==='strategies'||page==='events')&&options.portal?.strategy&&<PaperPanel view={page} call={options.portal.strategy} inbox={<WatchPanel page="events" call={options.portal.strategy} go={()=>setPage('agent')}/>}/>}
+          {page==='strategies'&&options.portal?.strategy&&<WatchPanel page={page} call={options.portal.strategy} go={()=>setPage('agent')}/>}
           {page==='settings'&&<p className="tc-muted">未签名版本可能无法发送系统通知。请留意 Dock 未读角标、窗口内横幅和记录。退出后提醒暂停。</p>}
           {error && !modal && <p role="alert" className="tc-error">{error}</p>}
           {showEnv && <div className="tc-toolbar">

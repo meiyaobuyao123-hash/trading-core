@@ -139,9 +139,9 @@ export class Paper{
    d.state=op==='pause'?'已暂停':op==='flatten'?'正在停止':'已结束';
    if(op==='flatten')ensure(!num(s.qty).isZero(),'模拟仓位为空');
    if(op!=='pause'){s.orders=[];if(s.spot)delete s.stop;}else s.pausedAt=Date.now();
-   d.next=op==='flatten'?'等待可用的 Hyperliquid 模拟盘口':num(s.qty).isZero()?'已取消剩余模拟委托':'模拟持仓保留'+(s.stop?'，保留本机止损':'，没有止损')
+   d.next=op==='flatten'?'等待可用的 Hyperliquid 模拟盘口':num(s.qty).isZero()?'已取消剩余模拟委托':(op==='stop'?'未托管持仓':'模拟持仓保留')+(s.stop?'，保留本机止损':'，没有止损')
   }
-  if(s.spot&&op==='stop')d.next='模拟现货已停止，这些币不再有止损保护';
+  if(s.spot&&op==='stop')d.next=num(s.qty).isZero()?'已取消剩余模拟委托':'未托管持仓，模拟现货已停止，这些币不再有止损保护';
   delete d.pending;this.save(d);this.alert(d,d.next)
  }
  private events(d:R,reason:string,fill:R,stamp:number){
@@ -171,7 +171,10 @@ export class Paper{
    const end=(text:string)=>{p.orders=[];d.state='已结束';d.next=text;this.alert(d,text)};
    let depth=t.depth&&{bids:t.depth.bids.map(x=>[...x]),asks:t.depth.asks.map(x=>[...x])};
    const position=()=>num(p.qty);
+   // Keep the VWAP of this order separate from prior spot dust in the account.
+   let filledValue=num(0);
    const trade=(dir:Sign,amount:D,reason:string,limit?:D,slip=.005)=>{
+    filledValue=num(0);
     const wanted=(dir<0&&spot?D.min(amount,position()):amount).toDP(n,D.ROUND_DOWN);
     ensure(wanted.gt(0),'可成交数量不足');
     const fee=num(limit?d.preview.makerFeePct:d.preview.takerFeePct).div(100);
@@ -187,6 +190,7 @@ export class Paper{
      if(allowed.isZero())break;
      h.size=allowed;
      const fill=allocate(p,dir,h.size,h.price,fee);
+     filledValue=filledValue.add(h.price.mul(h.size));
      this.events(d,reason,fill,now);count=count.plus(h.size);
      if(!limit){
        const levels=dir>0?depth!.asks:depth!.bids;
@@ -221,6 +225,8 @@ export class Paper{
    }
    const protect=()=>{
      if(position().isZero())return false;
+     // Dust from the previous take-profit cannot trigger a second exit before a new first fill.
+     if(spot&&d.kind==='dca'&&p.round>1&&!p.index&&!p.first&&position().toDP(n,D.ROUND_DOWN).isZero())return false;
      const sign=D.sign(position()),entry=num(p.first??p.avg),avg=num(p.avg);
      const move=(pct:number)=>entry.mul(num(1).minus(num(pct).mul(sign).div(100)));
      if(!p.stop&&(!spot||d.state!=='已结束'))p.stop=f.stopLossPrice??(f.stopLossPct?move(f.stopLossPct).toString():sign>0?f.lowerStop:f.upperStop);
@@ -280,7 +286,7 @@ export class Paper{
        const qty=num(f.firstAmount).times(p.leverage).div(mark);
        const got=trade(side,qty,'首单');
        if(got.isZero())return;
-       p.first=p.avg;p.index=1;
+       p.first=filledValue.div(got).toString();p.index=1;
        p.orders=Array.from({length:f.maxAdds},(_,i)=>{
         const price=level(num(p.first).mul(num(1).minus(num(f.stepPct).times(side*(i+1)).div(100))),n,spot,side>0);
         return {price:price.toString(),size:num(f.addAmount).times(p.leverage).div(price).toDP(n,D.ROUND_DOWN).toString(),i:i+1,side}

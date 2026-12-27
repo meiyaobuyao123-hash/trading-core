@@ -107,8 +107,13 @@ export class Provider {
     const r=await this.http.get(route,p,signal,ttl,refresh);
     if(audit){
       audit.ids.push(r.requestId);
-      const row=r.data.item?.[0]??r.data.items?.[0]??r.data.stock_items?.[0];
-      for(const key of [...Object.keys(r.data),...Object.keys(row??{})])if(/^[a-z_]{1,48}$/.test(key))audit.fields.push(route+'.'+key);
+      // Optional board fields can be absent on the first security.
+      const keys=new Set(Object.keys(r.data));
+      for(const name of ['item','items','stock_items','hot_money_items']){
+        const rows=r.data[name];
+        if(Array.isArray(rows))for(const row of rows)for(const key of Object.keys(row??{}))keys.add(key);
+      }
+      for(const key of keys)if(/^[a-z_]{1,48}$/.test(key))audit.fields.push(route+'.'+key);
     }
     base=r;return r.data;
   };
@@ -196,7 +201,7 @@ export class Provider {
     const out=list(c?raw.item:board==='hot_money'?raw.hot_money_items:raw.stock_items).map(x=>({
       code:x.thscode??c,name:text(x.name),changePct:pct(x.change),netRatePct:pct(x.net_rate),
       net:number(board==='org'||c?x.org_net_value:x.net_value??x.hot_money_net_value??x.buying),
-      orgNetPct:pct(x.org_net_rate),orgBuy:number(x.org_buy_value),orgSell:number(x.org_sell_value),days:number(x.range_days)
+      reason:text(x.limit_reason),orgNetPct:pct(x.org_net_rate),orgBuy:number(x.org_buy_value),orgSell:number(x.org_sell_value),days:number(x.range_days)
     })).sort((x,y)=>(y.net??-Infinity)-(x.net??-Infinity));
     return wrap({items:out.slice(0,a.limit??20),board:c?'org':board},day);
   }

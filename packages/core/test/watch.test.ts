@@ -84,3 +84,18 @@ test('指标用已收盘数据，历史不足时拒绝猜测',()=>{
  for(const m of ['change_window','open_interest_1h','volume_ratio','rsi14','ema20_cross','ema50_cross'])expect(check(m)).toBe(true);
  expect(check('funding_hourly')).toBe(false);expect(check('position_pnl')).toBeUndefined();
 });
+
+test.each([['hk_stock','HK.00700'],['us_stock','US.AAPL']])('2C-11 股-17 通知-4/5 %s 休市不判断，开盘只报标的和条件',async(market,symbol)=>{
+ let status='正常';
+ s=new Strategy(book,async()=>({mark:String(mark),at:Date.now(),source:'富途',status,size:2}));
+ await start({market,symbol});
+ status='休市';await price(105);expect(s.watch.inbox()).toHaveLength(0);
+ status='正常';await price(106,5000);const events=s.watch.inbox();
+ expect(events).toHaveLength(1);expect(Number(events[0].stamp)-t0).toBeLessThanOrEqual(10000);
+ expect(events[0].msg).toContain(symbol);expect(events[0].msg).not.toMatch(/账户|地址|余额|secret|key/i)
+});
+test('通知-3 宿主不提供原生通知时，两端事件仍保留',async()=>{
+ await start();await price(103);
+ const x:any=await s.control({op:'events'});expect(x.events.length).toBe(1);
+ expect(x.events[0].seen).toBe(0)
+});

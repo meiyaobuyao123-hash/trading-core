@@ -4,8 +4,8 @@ type R=Record<string,any>;
 const labels:R={single:'单笔名义金额',gross:'总投入',leverage:'最大杠杆',loss:'单日最大亏损',count:'运行策略数'};
 const money=(v:any)=>Number(v).toLocaleString('zh-CN',{maximumFractionDigits:6});
 const date=(n:number)=>new Date(n).toLocaleString('zh-CN',{hour12:false});
-export function PaperPanel({call,view}:{call:StrategyControl,view:string}){
- const [info,set]=useState<R>(),[prefs,edit]=useState<R>(),[what,confirm]=useState(''),[msg,report]=useState(''),[tab,pick]=useState('判断');
+export function PaperPanel({call,view,inbox}:{call:StrategyControl,view:string,inbox?:React.ReactNode}){
+ const [info,set]=useState<R>(),[prefs,edit]=useState<R>(),[what,confirm]=useState(''),[msg,report]=useState(''),[tab,pick]=useState('事件');
  useEffect(()=>{
   let closed=false;
   const poll=async()=>{
@@ -31,14 +31,15 @@ export function PaperPanel({call,view}:{call:StrategyControl,view:string}){
  <div className="ma-settings">{Object.entries(labels).map(([k,label])=><label key={k}>{label}<input type="number" min="0" value={prefs?.[k]??''} onChange={e=>edit({...prefs,[k]:e.target.value})}/></label>)}</div>
  <button className="tc-primary" onClick={()=>confirm('limits')}>保存限额</button> <button className="tc-danger" onClick={()=>confirm('resetPaper')}>重置模拟盘</button>
  </>:view==='events'?<>
- <div className="tc-segments">{['判断','模拟成交','策略过程'].map(n=><button key={n} aria-pressed={tab===n} onClick={()=>pick(n)}>{n}</button>)}</div>
- {tab==='判断'?<>
- <p>共 {j.total} 条 · 已判定 {j.judged} 条 · 正确率 {j.correctPct==null?'—':j.correctPct+'%'} · {j.next}</p>
+ <div className="tc-segments">{['事件','模拟成交','判断','策略过程'].map(n=><button key={n} aria-pressed={tab===n} onClick={()=>pick(n)}>{n}</button>)}</div>
+ {tab==='事件'?inbox:tab==='判断'?<>
+ <div className="ma-numbers"><div>判断记录<strong>{j.total} 条</strong></div><div>已判定<strong>{j.judged} 条</strong></div><div>正确率<strong>{j.correctPct==null?'—':j.correctPct+'%'}</strong></div></div><p>{j.next}</p>
  {j.items.map((v:R)=><article key={v.id}><h4>{v.symbol} · {v.direction==='short'?'看空':v.direction==='long'?'看多':'震荡'} · {v.state}</h4>
  <p>{v.basis}</p><p>{date(v.created)} 至 {date(v.due)} · 当时 {v.start.price} · 结算 {v.last?.price??'—'} · {v.next}</p></article>)}
  </>:tab==='模拟成交'?<>
  {!fills.length&&<p>还没有模拟成交。</p>}
- {fills.map((r:R)=><article key={r.id}><h4>{r.detail.coin} · {r.detail.side} {r.detail.qty} × {r.detail.price} · {r.detail.reason}</h4><p>{date(r.stamp)} · 手续费 {r.detail.fee} · {r.strategy.slice(0,8)}</p></article>)}
+ {!!fills.length&&<div className="tc-table-wrap"><table aria-label="模拟成交明细"><thead><tr>{['时间','标的','方向','数量','价格','手续费','策略','原因'].map(v=><th key={v}>{v}</th>)}</tr></thead>
+ <tbody>{fills.map((r:R)=><tr key={r.id}><td>{date(r.stamp)}</td><td>{r.detail.coin}</td><td>{r.detail.side}</td><td>{r.detail.qty}</td><td>{r.detail.price}</td><td>{r.detail.fee}</td><td>{r.strategy.slice(0,8)}</td><td>{r.detail.reason}</td></tr>)}</tbody></table></div>}
  <a download="模拟成交.csv" href={'data:text/csv;charset=utf-8,'+encodeURIComponent('\uFEFF时间,策略,币种,数量,价格,费用,原因\n'+fills.map((v:R)=>[date(v.stamp),v.strategy,v.detail.coin,v.detail.qty,v.detail.price,v.detail.fee,v.detail.reason].map(x=>'"'+String(x).replace(/^([=+@-])/,"'$1").replaceAll('"','""')+'"').join(',')).join('\n'))}>导出当前成交</a>
  </>:events.map((v:R)=><p key={v.seq}>{date(v.stamp)} · {v.kind} · {v.detail}</p>)}
  </>:<>

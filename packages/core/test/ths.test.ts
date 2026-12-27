@@ -368,3 +368,25 @@ it('大批涨停池也要限制字节数，明确条数和截断状态',async()=
  expect(result.returnedCount).toBe(result.items.length);
  expect(result.truncated).toBe(true);
 });
+
+it('龙虎榜逐行识别 limit_reason，首行没给不误判整表，未给值不臆造',async()=>{
+ vi.useFakeTimers();vi.setSystemTime(at('14:00'));
+ const audit={ids:[] as string[],fields:[] as string[]};
+ const provider=new Provider({get:async (r:Route)=>({requestId:'fixture',fetchedAt:Date.now(),
+  data:r==='board'?{trade_date:day,stock_items:[{thscode:codes[0],net_value:5},{thscode:'600000.SH',net_value:1,limit_reason:'合成原因'}]}:demo(r)})});
+ const out=await provider.run('cn_dragon_tiger',{board:'all'},sig,audit);
+ expect(audit.fields).toContain('board.limit_reason');
+ expect(out.items[1].reason).toBe('合成原因');
+ expect(out.items[0].reason??null).toBeNull();
+});
+it('基本面四个同比字段按 index_id 核对，区分未给、零值和空值',async()=>{
+ vi.useFakeTimers();vi.setSystemTime(at('14:00'));
+ const ids=['net_profit','operating_income','operating_profit','operating_cash_net'].map(x=>x+'_yoy_growth_ratio');
+ for(const present of [true,false]){
+  const {run}=make(r=>r==='indicators'?{abilities:[{indicators:[{index_id:'sale_gross_margin',value:'3'},
+   ...present?ids.map((index_id,i)=>({index_id,value:[0,null,1.5,-2][i]})):[]]}]}:demo(r));
+  const out=await run('fundamentals',{codes:[codes[0]]});
+  expect(out.absentIndicators.filter((id:string)=>ids.includes(id))).toEqual(present?[]:ids);
+  expect(ids.map(id=>out.metrics.find((m:Row)=>m.id===id).valuePct)).toEqual(present?[0,null,1.5,-2]:[null,null,null,null]);
+ }
+});

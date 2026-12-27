@@ -130,3 +130,90 @@ it('单笔-3/4 逐档部分成交，严格穿越；网格-7 仅补剩余数量',
  expect(onceThrough(new D(101),new D(100),new D(100),true)).toBe(false);
  expect(rebuildFromBook(['1','2','3'],'1',1,0,{i:0,filled:.4}).orders[0].size).toBe('0.6')
 })
+
+it('补仓-1/4/7/10 上一轮现货零头不得改变本轮首单基准',async()=>{
+ const row=await open('dca',{market:'spot',firstAmount:123,addAmount:80,direction:'long',stepPct:2,maxAdds:3,takeProfitPct:3,stopLossPct:18,rounds:2});
+ await tick(100);await tick(106);
+ expect(row().paper.round).toBe(2);expect(+row().paper.qty).toBeGreaterThan(0);
+ await tick(120,61000);
+ expect(row().paper.first).toBe('120');
+ expect(row().paper.orders[0].price).toBe('117.6');
+ expect(+row().paper.avg).toBeLessThan(120);
+});
+
+it('停止-1/2/3/5 暂停保留保护，断网平仓醒后只减仓',async()=>{
+ const row=await open('order',{action:'open_long',amount:120,kind:'single',stopLossPct:10});
+ await tick(100);
+ b.tx(()=>s.paper.command(row(),'pause'));expect(row().paper.stop).toBe('90');expect(row().paper.qty).toBe('1.2');
+ failed=true;b.tx(()=>s.paper.command(row(),'flatten'));await tick(92);
+ expect(row().state).toBe('正在停止');expect(row().paper.qty).toBe('1.2');
+ failed=false;await tick(91);expect(row().state).toBe('已结束');expect(row().paper.qty).toBe('0');
+});
+it('停止-4 深度不足不假报平仓，保留剩余数量',async()=>{
+ const row=await open('order',{action:'open_long',amount:200,kind:'single',stopLossPct:10});
+ await tick(100);size='0.4';b.tx(()=>s.paper.command(row(),'flatten'));await tick(98);
+ expect(row().state).toBe('需要你处理');expect(row().paper.qty).toBe('1.6');
+});
+it('定投-7 更换时区先暂停再手动恢复',async()=>{
+ const row=await open('recurring',{every:'hours',hours:1,times:2,amount:30});
+ const d=row();d.rev++;d.paper.zone='test-other-zone';b.tx(()=>b.save(d,'strategies'));
+ await tick(100,3600000);expect(row().state).toBe('已暂停');expect(row().paper.qty).toBe('0');
+ b.tx(()=>s.paper.command(row(),'resume'));expect(row().state).toBe('运行中')
+});
+it('模拟-5 永续跨整点资金费按当时持仓，空仓不扣费',async()=>{
+ const row=await open('order',{kind:'single',amount:150,action:'open_long'});
+ await tick(100);await tick(110,3600000);
+ expect(row().paper.funding).toBe('-0.0165');expect(row().paper.net).toBe('14.916');
+ await tick(110);expect(row().paper.funding).toBe('-0.0165')
+});
+it('限额-12 连续五次模拟拒绝',async()=>{
+ const row=await open('order',{kind:'twap',durationMinutes:5,amount:400,action:'open_long'});
+ s=new Strategy(b,feed,undefined,async()=>({bids:[],asks:[]}));for(let i=0;i<5;i++)await tick(100,30000);
+ expect(row().state).toBe('已暂停');expect(row().paper.qty).toBe('0');
+});
+it('分批-6 止损按实际仓位退出，不超卖',async()=>{
+ const row=await open('order',{kind:'twap',amount:330,action:'open_long',durationMinutes:5,stopLossPct:8});
+ await tick(100);await tick(99,30000);expect(+row().paper.qty).toBeGreaterThan(0);
+ await tick(89);expect(row().paper.qty).toBe('0');expect(row().state).toBe('已结束');
+});
+it('网格-14 暂停后恢复重排，价格和数量按每一档核对',async()=>{
+ const row=await open('grid',{lower:80,upper:120,amount:1000,grids:4,spacing:'arithmetic',direction:'long'});
+ await tick(100);await tick(89);
+ b.tx(()=>s.paper.command(row(),'pause'));b.tx(()=>s.paper.command(row(),'resume'));
+ const p=row().paper;expect(p.orders).toEqual(rebuild(p.points,p.blank,p.unit));expect(p.blank).toBe(1);
+});
+it('单笔-6 到期后未成交的限价单不再执行',async()=>{
+ const row=await open('order',{kind:'single',action:'open_long',orderType:'limit',limitPrice:95,amount:100,expiresAt:new Date(t0+60000).toISOString()});
+ await tick(100);await tick(90,61000);expect(row().state).toBe('已结束');expect(row().paper.qty).toBe('0')
+});
+it('限额-7/8 调低不清仓，提高需要确认',async()=>{
+ const row=await open('order',{kind:'single',action:'open_long',amount:100,stopLossPct:8});await tick(100);
+ const v={single:200,gross:300,leverage:3,count:8,loss:100};
+ s.paper.settings(v,true);s.paper.settings({...v,single:15},false);
+ expect(row().paper.qty).toBe('1');expect(()=>s.paper.settings(v,false)).toThrow('确认');
+});
+it('限额-11 第三十一笔超速被拒绝',async()=>{
+ const row=await open('order',{kind:'single',action:'open_long',amount:100});
+ const d=row();d.rev++;d.paper.starts=Array(30).fill(t0);b.tx(()=>b.save(d,'strategies'));
+ await tick(100);expect(row().paper.qty).toBe('0');expect(row().next).toContain('过快');
+});
+
+it('停止-2 停止后保留未托管持仓及保护信息',async()=>{
+ const row=await open('order',{kind:'single',amount:100,action:'open_long',orderType:'market',stopLossPrice:90});
+ await tick(100);b.tx(()=>s.paper.command(row(),'stop'));
+ expect(row().state).toBe('已结束');expect(row().paper.qty).toBe('1');
+ expect(row().next).toMatch(/未托管持仓.*保留本机止损/)
+});
+it('模拟-5 逐仓越过维护保证金线触发模拟强平，现货不受影响',async()=>{
+ const perp=await open('order',{kind:'single',action:'open_long',orderType:'market',amount:100,leverage:5});
+ const cash=await open('order',{kind:'single',action:'buy',orderType:'market',amount:100,market:'spot'},'cash');
+ await tick(100);await tick(79);
+ expect(perp().paper.qty).toBe('0');expect(perp().next).toContain('强平');
+ expect(cash().paper.qty).toBe('0.9993');expect(Number(cash().paper.funding)).toBe(0)
+});
+it('止损-4 限价模拟仓位首次出现时同步绑定保护，平仓后不再触发',async()=>{
+ const row=await open('order',{kind:'single',orderType:'limit',action:'open_long',amount:99,limitPrice:99,stopLossPrice:95});
+ await tick(100);expect(row().paper.qty).toBe('0');await tick(98);expect(+row().paper.stop).toBe(95);
+ await tick(94);expect(row().paper.qty).toBe('0');await tick(90);
+ expect(s.paper.recent([row()],'fills')).toHaveLength(2)
+});
