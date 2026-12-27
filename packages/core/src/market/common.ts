@@ -27,6 +27,7 @@ export function parse(method:string,raw:any):[Method,Args]{
 }
 // All future strategy boundaries must call this before accepting a draft, trigger or valuation.
 export function assertStrategySource(draft:unknown):void{
+  if(typeof draft==='string')ensure(!/同花顺|hithink|(?:^|\W)ths(?:$|\W)|cn_(?:quote|search|candles|limit_up|dragon_tiger|fundamentals|news|screen)/i.test(draft),'策略不能使用同花顺行情');
   if(typeof draft==='string')ensure(!/binance|币安/i.test(draft),'策略不能使用币安行情');
   if(draft&&typeof draft==='object')for(const [k,v] of Object.entries(draft)){
     assertStrategySource(k);assertStrategySource(v);

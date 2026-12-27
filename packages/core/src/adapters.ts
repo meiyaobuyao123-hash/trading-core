@@ -23,6 +23,30 @@ async function specs(transport:typeof fetch,scope:string,symbols:string[],load:(
   return data;
 }
 
+const clocks=new WeakMap<typeof fetch,Map<string,{until:number,difference:number}>>();
+export async function serverDifference(input:ConnectionInput,net:Network,signal:AbortSignal){
+  if(input.venue==='hyperliquid')return 0;
+  const ok=input.venue==='okx', futures=input.kind==='usdm';
+  const url=ok?ORIGINS.okx[input.region??'global']+'/api/v5/public/time':
+    ORIGINS.binance[futures?'usdm':'spot'][input.environment]+(futures?'/fapi/v1/time':'/api/v3/time');
+  const scope=url+input.environment;
+  if(typeof net.fetcher!=='function')return 0;
+  const entries=clocks.get(net.fetcher)??new Map<string,{until:number,difference:number}>();
+  clocks.set(net.fetcher,entries);
+  const saved=entries.get(scope),before=Date.now();
+  if(saved&&saved.until>before)return saved.difference;
+  try{
+    const headers:Record<string,string>={};
+    if(ok&&input.environment==='test')headers['x-simulated-trading']='1';
+    const response=await net.request(url,'GET',headers,undefined,AbortSignal.any([signal,AbortSignal.timeout(3000)]));
+    const server=Number(ok?response?.data?.[0]?.ts:response?.serverTime);
+    const difference=Math.round((Date.now()+before)/2-server);
+    if(!Number.isSafeInteger(server)||Math.abs(difference)>86400000)return 0;
+    entries.set(scope,{until:before+600000,difference});
+    return difference;
+  }catch{return 0}
+}
+
 export class Adapter implements ReadAdapter {
   private exchange: any; private signal?: AbortSignal;
   constructor(private input: ConnectionInput, private id: string, secret?: Credential,
@@ -46,6 +70,10 @@ export class Adapter implements ReadAdapter {
   }
   private async get(path: string, api: string, signal: AbortSignal, params = {}): Promise<any> {
     this.signal = signal; if (signal.aborted) throw new CoreError('CANCELED');
+    if(api!=='public'&&!api.startsWith('fapiPublic')){
+      this.exchange.options.timeDifference=await serverDifference(this.input,this.network,signal);
+      if(signal.aborted)throw new CoreError('CANCELED');
+    }
     return this.exchange.fetch2(path, [api], 'GET', params);
   }
   private async info(type: string, signal: AbortSignal, user = false): Promise<any> {

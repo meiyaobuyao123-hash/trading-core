@@ -1,6 +1,20 @@
 {
-  "pages": ["agent", "exchanges", "assets", "settings"],
-  "actions": ["connect", "replace", "openBrowser", "openSafari"],
+  "pages": [
+    "agent",
+    "exchanges",
+    "assets",
+    "settings"
+  ],
+  "actions": [
+    "connect",
+    "replace",
+    "openBrowser",
+    "openSafari",
+    "thsStatus",
+    "thsPrompt",
+    "thsCheck",
+    "thsRemove"
+  ],
   "methods": {
     "view": "direct",
     "refresh": "direct",
@@ -9,6 +23,24 @@
     "save": "desktop",
     "cancel": "desktop"
   },
-  "presets": ["trading"],
-  "tools": ["ask_user_question","market_candles","market_funding_history","market_orderbook","market_overview","web_fetch","web_search"]
+  "presets": [
+    "trading"
+  ],
+  "tools": [
+    "ask_user_question",
+    "cn_candles",
+    "cn_dragon_tiger",
+    "cn_fundamentals",
+    "cn_limit_up",
+    "cn_news",
+    "cn_quote",
+    "cn_screen",
+    "cn_search",
+    "market_candles",
+    "market_funding_history",
+    "market_orderbook",
+    "market_overview",
+    "web_fetch",
+    "web_search"
+  ]
 }

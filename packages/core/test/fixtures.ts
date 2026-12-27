@@ -12,6 +12,8 @@ export const market = {symbols:[{symbol:'BTCUSDT',baseAsset:'BTC',quoteAsset:'US
 export const swap = {data:[{instId:'BTC-USDT-SWAP',ctType:'linear',ctVal:'0.01',ctValCcy:'BTC',ctMult:'1'}]};
 export const fixture = (url:string, init?:RequestInit): unknown => {
  const u=new URL(url),p=u.pathname;
+ if(p==='/api/v3/time'||p==='/fapi/v1/time')return {serverTime:Date.now()};
+ if(p==='/api/v5/public/time')return {code:'0',data:[{ts:String(Date.now())}]};
  if(p==='/sapi/v1/account/apiRestrictions')return restrictions;
  if(p==='/api/v3/account')return {uid:'synthetic-account',balances:[{asset:'BTC',free:'1',locked:'0.1'},{asset:'USDT',free:'100',locked:'0'}]};
  if(p==='/fapi/v3/account')return {assets:[{asset:'USDT',walletBalance:'100',availableBalance:'60',unrealizedProfit:'5',marginBalance:'105'}]};

@@ -14,7 +14,7 @@ export interface AgentRect { x:number; y:number; width:number; height:number }
 export interface ShellOptions {
   onAgentLayout?: (rect:AgentRect, visible:boolean) => void;
   agentPane?: HTMLElement;
-  portal?: { status:()=>Promise<string>; open:()=>Promise<void>; handoff?:(entry:EntryRequest)=>Promise<void> };
+  portal?: { ths?:(action:ThsAction)=>Promise<ThsState>; status:()=>Promise<string>; open:()=>Promise<void>; handoff?:(entry:EntryRequest)=>Promise<void> };
   bindConnectionDialog?: (open:(trigger:HTMLElement)=>void) => void;
   productName: string; onPage?: (page: Page) => void;
   openAgentSettings?: () => void; openGuide?: (url: string) => void;
@@ -124,6 +124,44 @@ export function Assets({active,now,snapshots}:{active:Connection[];now:number;sn
   </>;
 }
 
+type ThsAction='thsStatus'|'thsCheck'|'thsPrompt'|'thsRemove';
+type ThsState={state:'empty'|'checking'|'ready'|'partial'|'invalid'|'daily'|'offline';checked?:string;failed?:string[]};
+const thsNames:Record<string,string>={cn_search:'证券查询',cn_quote:'行情',cn_candles:'日线',cn_limit_up:'涨跌停',cn_dragon_tiger:'龙虎榜',cn_fundamentals:'财务',cn_news:'资讯',cn_screen:'选股'};
+function ThsSection({call}:{call:NonNullable<NonNullable<ShellOptions['portal']>['ths']>}){
+ const [info,update]=useState<ThsState>({state:'checking'});
+ const [waiting,setWaiting]=useState(false);
+ const [error,setError]=useState('');
+ useEffect(()=>{
+   let canceled=false;
+   async function status(){
+     if(!document.hidden&&!waiting)try{const s=await call('thsStatus');if(!canceled)update(s)}
+     catch{if(!canceled)update({state:'offline'})}
+   }
+   void status();const timer=setInterval(status,2000);
+   return ()=>{canceled=true;clearInterval(timer)};
+ },[call,waiting]);
+ const doAction=async(action:ThsAction)=>{
+   setWaiting(true);setError('');
+   try{update(await call(action))}
+   catch{setError('同花顺操作未完成，请重试')}
+   finally{setWaiting(false)}
+ };
+ const {state,checked,failed=[]}=info;
+ const titles={empty:'还没录入',checking:'正在检查…',ready:'正常',partial:'部分可用',invalid:'Key 无效',daily:'今天已停',offline:'连不上'};
+ const detail={empty:'',checking:'',ready:checked?'8 类数据都能查 · '+checked.slice(5,16).replace('T',' ')+' 检查':'',
+   partial:(8-failed.length)+' 类能查，'+failed.map(t=>thsNames[t]).join('、')+'暂时查不到',
+   invalid:'同花顺不认这个 Key，请重新录入',daily:'今天的额度用完了，北京时间明天 0 点后再查',offline:'暂时连不上同花顺，Key 没有丢'};
+ const busy=waiting||state==='checking';
+ return <section tabIndex={-1} id="pref-数据源"><h2>数据源</h2>
+   <p>Key 只保存在这台 Mac 的钥匙串里，不交给 AI。</p>
+   <div className="tc-ths" data-status={state}>
+    <span><h3>同花顺</h3><p>A 股、指数和 ETF 行情，只查询，不能下单</p><small aria-live="polite">{error||detail[state]}</small></span>
+    <span className="tc-ths-state">{titles[state]}</span>
+    {['partial','offline','ready'].includes(state)&&<button disabled={busy} onClick={()=>void doAction('thsCheck')}>重新检查</button>}
+    <button disabled={busy} className={['empty','invalid'].includes(state)?'tc-primary':''} onClick={()=>void doAction('thsPrompt')}>{state==='empty'?'录入 Key':'更换 Key'}</button>
+    {!['empty','checking'].includes(state)&&<button disabled={busy} onClick={()=>void doAction('thsRemove')}>删除</button>}
+   </div></section>
+}
 function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
   const [page, setPage] = useState<Page>('agent'); const [environment, setEnvironment] = useState<Environment>('test');
   const [view, setView] = useState<View>(empty); const [loading, setLoading] = useState(true);
@@ -159,7 +197,7 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
   const pane = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLElement | null>(null);
   const [online,setOnline] = useState(navigator.onLine);
-  const [section,setSection] = useState(options.portal?'网页版':'刷新');
+  const [section,setSection] = useState(options.portal?.ths?'数据源':options.portal?'网页版':'刷新');
   const [webState,setWebState]=useState('starting');
   const [replacing,setReplacing]=useState(false);
   useEffect(()=>{
@@ -360,8 +398,9 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
           </>}
           {!loading && page==='assets' && !!visible.length && <Assets active={active} snapshots={snapshots} now={now}/>}
           {page==='settings' && <div className="tc-preferences"><aside>
-            {(options.portal?['网页版','刷新','模型']:['刷新','模型']).map(v=><button key={v} aria-pressed={section===v} onClick={()=>{setSection(v);document.getElementById('pref-'+v)?.focus();}}>{v}</button>)}
+            {(options.portal?.ths?['数据源','网页版','刷新','模型']:options.portal?['网页版','刷新','模型']:['刷新','模型']).map(v=><button key={v} aria-pressed={section===v} onClick={()=>{setSection(v);document.getElementById('pref-'+v)?.focus();}}>{v}</button>)}
           </aside><div>
+            {options.portal?.ths && <ThsSection call={options.portal.ths}/>}
             {options.portal && <section tabIndex={-1} id="pref-网页版"><h2>网页版</h2><div>
               <button disabled={webState!=='ready'||busy} onClick={()=>void run(options.portal!.open)}>打开</button>
               <h3>在浏览器中打开</h3><p>{webState==='busy'?'网页入口不可用：端口被占用':webState==='offline'?'网页入口不可用':webState==='starting'?'正在启动网页版':'只能在这台 Mac 上访问，功能和客户端一样'}</p>

@@ -46,7 +46,11 @@ const bridge={
   disconnect:async()=>{if(window.fail)throw '断开失败';return fill(0)}
 };
 window.mount=(mode)=>{
-  const portal={open:async()=>calls.push('open'),status:async()=>window.state||'ready'};
+  const portal={ths:async action=>{
+    calls.push(action);
+    if(window.fail)throw Error('synthetic');
+    return {state:window.ths||'empty',checked:'2026-12-26T14:32:00+08:00',failed:window.ths==='partial'?['cn_dragon_tiger']:[]};
+  },open:async()=>calls.push('open'),status:async()=>window.state||'ready'};
   if(mode==='web')portal.handoff=async input=>calls.push('handoff:'+input.venue);
   window.end=mountTradingShell(document.querySelector('#app'),bridge,{portal:mode==='local'?undefined:portal,
     productName:'合成',onPage:name=>calls.push('page:'+name),agentPane:document.createElement('div'),openGuide:url=>calls.push(new URL(url).hostname),
@@ -120,6 +124,38 @@ try{
   assert.equal(await page.getByRole('dialog').count(),0);
   await page.evaluate(()=>{end();mount('local')});await button('设置');
   assert.equal(await page.getByText('网页版',{exact:true}).count(),0);
+  await page.evaluate(()=>{window.state='ready';end();mount('desktop')});
+  const css=await build({entryPoints:['packages/ui/src/style.css'],bundle:true,write:false,loader:{'.woff2':'dataurl'}});
+  await page.addStyleTag({content:css.outputFiles[0].text});
+  await button('设置');await has('还没录入');
+  await button('录入 Key');
+  const row=page.locator('.tc-ths');
+  for(const [state,text] of Object.entries({empty:'还没录入',checking:'正在检查…',partial:'部分可用',invalid:'Key 无效',daily:'今天已停',offline:'连不上',ready:'正常'})){
+    await page.evaluate(s=>{window.ths=s},state);
+    await row.getByText(text,{exact:true}).waitFor();
+    assert.equal(await page.locator('input').count(),0);
+    if(state==='checking')assert.equal(await row.locator('button:enabled').count(),0);
+    if(state==='partial')await has('7 类能查，龙虎榜暂时查不到');
+    if(state==='ready'){
+      await button('重新检查');await button('更换 Key');await button('删除');
+      await page.evaluate(()=>window.fail=true);await button('重新检查');
+      await has('同花顺操作未完成，请重试');
+      await page.evaluate(()=>window.fail=false);
+      await button('重新检查');await has('8 类数据都能查');
+      assert.ok(await page.evaluate(()=>['thsCheck','thsPrompt','thsRemove','thsStatus'].every(v=>calls.includes(v))));
+      await page.waitForFunction(()=>document.fonts.status==='loaded');
+      for(const [width,height] of [[1440,820],[960,640]]){
+        await page.setViewportSize({width,height});
+        await page.mouse.move(0,0);
+        assert.ok(await row.evaluate(e=>e.scrollWidth<=e.clientWidth+1&&e.getBoundingClientRect().bottom<=innerHeight));
+        assert.ok(!/SYNTHETIC_|sk-/.test(await page.locator('body').innerText()));
+        await page.screenshot({path:'.build/ths-'+width+'.png'});
+      }
+    }
+  }
+  await page.evaluate(()=>{end();mount('web')});
+  await button('设置');await has('同花顺');await button('更换 Key');
+  assert.equal(await page.locator('input').count(),0);
   await page.evaluate(()=>end());
   assert.deepEqual(errors,[]);
   console.log('account filters / portal / desktop handoff / clean unmount PASS');

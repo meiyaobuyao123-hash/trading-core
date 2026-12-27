@@ -44,10 +44,16 @@ try:
     assert '16 KB' in read()['error']
     for i,coin in enumerate(['BTC','ETH','ADA','SOL']):
         send(i,'market.orderbook',{'coin':coin})
-    send(5,'market.overview',{'coins':['BTC']})
-    assert '并发' in read()['error']
+    for i in range(4,20):send(i,'market.overview',{'coins':['BTC']})
+    send(20,'market.overview',{'coins':['BTC']})
+    excess=read()
+    assert excess['id']=='20' and '并发' in excess['error']
+    for i in range(14,20):send(i,'cancel')
+    assert {read()['error'] for _ in range(6)}=={'已取消'}
     for i in range(4):send(i,'cancel')
-    assert {read()['error'] for _ in range(4)}=={'已取消'}
+    replies=[read() for _ in range(14)]
+    assert {int(x['id']) for x in replies if x.get('error')=='已取消'}==set(range(4))
+    assert {int(x['id']) for x in replies if x.get('result',{}).get('items',[{}])[0].get('markPrice')=='123'}==set(range(4,14))
     send('deadline','market.orderbook',{'coin':'BTC'})
     start=time.monotonic()
     assert '超时' in read(22)['error'] and 19<=time.monotonic()-start<=21

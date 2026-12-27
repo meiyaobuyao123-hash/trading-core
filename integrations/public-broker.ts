@@ -4,7 +4,8 @@ import {Markets} from '../packages/core/src/market/index.js';
 import {ensure} from '../packages/core/src/market/metrics.js';
 import {parse,shape} from '../packages/core/src/market/common.js';
 import {randomUUID} from 'node:crypto';
-const market=new Markets(),active=new Map<string,AbortController>(),instance=randomUUID();
+import {Queue} from './queue.js';
+const market=new Markets(),active=new Queue(),instance=randomUUID();
 const max=16384;
 for(const fd of [3,4])ensure(fstatSync(fd).isFIFO());
 // Poll the inherited FIFOs through libuv, without a pending blocking file read on exit.
@@ -22,18 +23,10 @@ async function handle(row:Buffer){
     shape(item,['id','method','args']);ensure(typeof item.id==='string'&&/^[a-z0-9-]{1,64}$/i.test(item.id));
     id=item.id;
     if(item.method==='cancel'){
-      ensure(!('args' in item));active.get(id)?.abort();return;
+      ensure(!('args' in item));active.cancel(id);return;
     }
-    ensure(!active.has(id)&&active.size<4,'请求重复或并发已满');
     parse(item.method,item.args);
-    const ac=new AbortController();active.set(id,ac);
-    const timer=setTimeout(()=>ac.abort('timeout'),20000);
-    try{send(id,{result:await market.query(item.method,item.args,ac.signal)})}
-    catch(err){
-      const message=(err as Error).message;
-      send(id,{error:ac.signal.aborted?(ac.signal.reason==='timeout'?'行情查询超时':'已取消'):
-        /^[\u4e00-\u9fff]/.test(message)?message:'公开行情返回异常或无法连接'});
-    }finally{clearTimeout(timer);active.delete(id)}
+    active.add(id,signal=>market.query(item.method,item.args,signal),res=>send(id,res));
   }catch(error){send(id,{error:/^[\u4e00-\u9fff]/.test((error as Error).message)?(error as Error).message:'拒绝无效行情请求'})}
 }
 let pending:Buffer=Buffer.alloc(0),discard=false;

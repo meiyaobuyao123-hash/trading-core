@@ -1,5 +1,11 @@
 # Trading Core
 
+## MoneyAgent 0.4.0 的只读数据源
+
+`packages/core/src/data` 负责同花顺。入口为 `integrations/data-broker.ts`，通过独立管道提供 8 个工具。宿主控制和工具查询分离，详见[决策 0011](docs/decisions/0011-hithink-read-only.md)。请勿直接运行生产助手。
+
+离线开发检查按顺序执行 `node scripts/build.mjs`、`node node_modules/vitest/vitest.mjs run --no-file-parallelism --coverage`、`python3 -B scripts/test-ths-import.py`、`python3 -B scripts/test-ths-pipes.py` 和 `python3 -B scripts/test-public-pipes.py`。导入探针另编测试程序，只使用临时合成文件。
+
 ## MoneyAgent 0.3.0
 
 公开行情使用[独立 Broker](docs/decisions/0009-public-market.md)。默认 Hyperliquid 主市场永续，按指定来源支持币安现货与 USDT 永续，不需要连接账户。运行 `node scripts/build.mjs` 后再运行核心测试、`python3 -B scripts/test-public-pipes.py`、`node scripts/test-shell.mjs`。最后一项使用本机 Chrome、独立上下文和模拟接口。公开契约测试需要另外授权联网，与离线测试分开。

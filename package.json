@@ -35,6 +35,7 @@
     "packages/core/src",
     "packages/ui/src",
     "native/exchange-helper.swift",
+    "native/data-helper.swift",
     "scripts/build.mjs",
     "tsconfig.build.json",
     "tsconfig.json"

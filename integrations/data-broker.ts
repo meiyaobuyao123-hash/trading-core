@@ -1,0 +1,103 @@
+import {createInterface} from 'node:readline';
+import {spawn,type ChildProcess} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
+import {Socket} from 'node:net';
+import {fstatSync} from 'node:fs';
+import {Queue} from './queue.js';
+import {Service,type Store} from '../packages/core/src/data/service.js';
+import {Fault,guard,offline} from '../packages/core/src/data/http.js';
+import {validate} from '../packages/core/src/data/tools.js';
+
+const helper=fileURLToPath(new URL('./data-helper',import.meta.url));
+const root=process.argv[2];
+const synthetic=process.argv[3]==='isolated';
+const queue=new Queue();
+const children=new Set<ChildProcess>();
+for(const fd of [0,1,3,4])guard(fstatSync(fd).isFIFO());
+const incoming=new Socket({fd:3,readable:true,writable:false});
+const outgoing=new Socket({fd:4,readable:false,writable:true});
+process.umask(0o077);
+function stop(){
+  queue.clear();
+  for(const c of children)c.kill();
+  process.exit(0);
+}
+for(const ch of [incoming,process.stdin])ch.once('end',stop);
+process.once('SIGTERM',stop);
+outgoing.on('error',stop);
+async function invoke(op:string,value?:string){
+  guard(!synthetic);
+  const child=spawn(helper,[op],{env:{PATH:'/usr/bin:/bin'},stdio:['pipe','pipe','ignore']});
+  children.add(child);
+  child.on('exit',()=>children.delete(child));
+  child.stdin.on('error',()=>{});
+  const failure=new Promise<never>((_,no)=>child.once('error',()=>no(new Fault(offline))));
+  const result=async()=>{
+    const lines=createInterface({input:child.stdout});
+    if(op!=='prompt')child.stdin.end(value?value+'\n':'');
+    for await(const line of lines){
+      const row=JSON.parse(line);
+      if(op!=='prompt'||row.state!=='candidate')return row;
+      const outcome=await service.save(row.value);
+      child.stdin.write(outcome+'\n');
+    }
+    throw new Fault(offline);
+  };
+  return Promise.race([result(),failure]);
+}
+const store:Store=synthetic?async op=>op==='read'&&typeof Reflect.get(globalThis,'__testDataFeed')==='string'?
+  {state:'found',value:Reflect.get(globalThis,'__testDataFeed')}:{state:'missing'}:invoke;
+const service=new Service(root,store,fetch,()=>queue.clear());
+const ready=service.init().catch(()=>{service.unavailable()});
+let dialog=false;
+async function control(action:string){
+  await ready;
+  if(action==='thsStatus')return service.status();
+  if(action==='thsCheck'){void service.check();return service.status()}
+  guard(!dialog&&!synthetic);
+  dialog=true;
+  try{
+    if(action==='thsPrompt')await invoke('prompt');
+    else if(action==='thsRemove')await service.remove();
+    else throw new Fault(offline);
+    return service.status();
+  }finally{dialog=false}
+}
+// Control commands have a separate host-only pipe. Agent input never reaches the helper.
+function lines(input:NodeJS.ReadableStream,output:NodeJS.WritableStream,admin=false){
+  let pending=Buffer.alloc(0),drop=false;
+  function send(id:string,body:any){
+    const data=JSON.stringify({id,...body})+'\n';
+    output.write(Buffer.byteLength(data)<=16384?data:JSON.stringify({id,error:'结果超过 16 KB，请缩小查询范围'})+'\n');
+  }
+  function handle(line:Buffer){
+    let id='';
+    try{
+      const a=JSON.parse(line.toString());
+      guard(typeof a.id==='string'&&/^[a-zA-Z0-9-]{1,64}$/.test(a.id));
+      id=a.id;
+      if(admin){
+        guard(Object.keys(a).length===2&&['thsStatus','thsPrompt','thsRemove','thsCheck'].includes(a.method));
+        void control(a.method).then(result=>send(id,{result}),()=>send(id,{error:'同花顺操作未完成'}));
+        return;
+      }
+      if(a.method==='cancel'&&Object.keys(a).length===2){queue.cancel(id);return}
+      guard(Object.keys(a).length===3);validate(a.method,a.args);
+      queue.add(id,async signal=>{await ready;return service.query(a.method,a.args,signal)},reply=>send(id,reply),a.method==='cn_screen'?60000:20000);
+    }catch(e){send(id,{error:e instanceof Fault?e.message:e instanceof Error&&e.message.startsWith('并发')?e.message:'不支持的同花顺查询'})}
+  }
+  input.on('data',(b:Buffer)=>{
+    const chunk=Buffer.concat([pending,b]);let start=0;
+    for(let i=0;i<chunk.length;i++){
+      if(chunk[i]===10){if(!drop)handle(chunk.subarray(start,i));drop=false;start=i+1}
+      else if(!drop&&i-start>=16383){drop=true;send('',{error:'请求超过 16 KB'})}
+    }
+    pending=drop?Buffer.alloc(0):chunk.subarray(start);
+  });
+}
+let last='';
+setInterval(()=>{
+  const current=JSON.stringify(service.status());
+  if(last!==current){last=current;process.stdout.write(JSON.stringify({result:service.status()})+'\n')}
+},300).unref();
+lines(process.stdin,process.stdout,true);lines(incoming,outgoing);

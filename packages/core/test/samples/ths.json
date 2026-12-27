@@ -1,0 +1,492 @@
+{
+  "/api/meta/tickers/list": {
+    "timestamp": 1716105600000,
+    "item": [
+      {
+        "thscode": "600519.SH",
+        "ticker": "600519",
+        "name": "贵州茅台",
+        "exchange": "SH",
+        "asset_type": "a-share",
+        "currency": "CNY",
+        "list_date": "2001-08-27",
+        "end_date": null,
+        "last_trade_date": null,
+        "last_delivery_date": null
+      }
+    ]
+  },
+  "/api/meta/tickers/search": {
+    "timestamp": 1716105600000,
+    "item": [
+      {
+        "thscode": "601318.SH",
+        "ticker": "601318",
+        "name": "中国平安",
+        "exchange": "SH",
+        "asset_type": "a-share",
+        "currency": "CNY",
+        "list_date": "2007-03-01",
+        "end_date": null,
+        "last_trade_date": null,
+        "last_delivery_date": null
+      }
+    ]
+  },
+  "/api/a-share/calendar/trading-days": {
+    "timestamp": 1748275200000,
+    "item": [
+      {
+        "date_ms": 1747929600000,
+        "date": "20250523"
+      }
+    ]
+  },
+  "/api/a-share/prices/snapshot": {
+    "timestamp": 1784275991000,
+    "total": 2,
+    "item": [
+      {
+        "thscode": "600519.SH",
+        "ticker": "600519",
+        "volume": 3098875,
+        "turnover": 3937375200,
+        "last_price": 1277.8,
+        "price_change": 21.8,
+        "price_change_ratio_pct": 1.735669,
+        "open_price": 1252.08,
+        "high_price": 1282,
+        "low_price": 1250.21,
+        "prev_price": 1256
+      }
+    ]
+  },
+  "/api/a-share/prices/historical": {
+    "timestamp": 1747584000000,
+    "item": [
+      {
+        "date_ms": 1716134400000,
+        "open_price": 1611.602,
+        "high_price": 1626.602,
+        "low_price": 1601.722,
+        "close_price": 1602.612,
+        "volume": 3142572.0,
+        "turnover": 5401389334.87
+      }
+    ]
+  },
+  "/api/a-share-index/prices/snapshot": {
+    "timestamp": 1784275991000,
+    "total": 4,
+    "item": [
+      {
+        "thscode": "000001.SH",
+        "ticker": "000001",
+        "last_price": 3388.06,
+        "price_change": 12.21,
+        "price_change_ratio_pct": 0.3617,
+        "open_price": 3370.25,
+        "high_price": 3392.18,
+        "low_price": 3365.4,
+        "prev_price": 3375.85,
+        "volume": 321000000,
+        "turnover": 420000000000
+      }
+    ]
+  },
+  "/api/a-share-index/prices/historical": {
+    "timestamp": 1747584000000,
+    "adjust": null,
+    "item": [
+      {
+        "date_ms": 1716134400000,
+        "open_price": 3108.22,
+        "high_price": 3125.74,
+        "low_price": 3101.15,
+        "close_price": 3120.68,
+        "volume": 281000000,
+        "turnover": 360000000000
+      }
+    ]
+  },
+  "/api/fund/market/snapshot": {
+    "timestamp": 1784210584000,
+    "item": [
+      {
+        "thscode": "510300.SH",
+        "ticker": "510300",
+        "last_price": 4.753,
+        "open_price": 4.775,
+        "high_price": 4.825,
+        "low_price": 4.724,
+        "prev_price": 4.838,
+        "price_change_ratio_pct": -1.756924,
+        "price_change": -0.085,
+        "volume": 1657822800,
+        "turnover": 7909234100,
+        "price_amplitude_ratio_pct": 2.08764,
+        "turnover_ratio_pct": 9.012068
+      }
+    ]
+  },
+  "/api/fund/market/historical": {
+    "timestamp": 1784131200000,
+    "thscode": "510300.SH",
+    "interval": "1d",
+    "adjust": null,
+    "item": [
+      {
+        "date_ms": 1626624000000,
+        "volume": 332046160,
+        "turnover": 1709347700,
+        "open_price": 4.728,
+        "high_price": 4.769,
+        "low_price": 4.687,
+        "close_price": 4.759
+      }
+    ]
+  },
+  "/api/a-share/special-data/limit-up-pool": {
+    "timestamp": 1748102400000,
+    "pagination": {
+      "total": 126,
+      "pages": 3,
+      "size": 50,
+      "page": 1
+    },
+    "item": [
+      {
+        "thscode": "603986.SH",
+        "ticker": "603986",
+        "name": "兆易创新",
+        "is_st": false,
+        "is_new": false,
+        "last_price": 118.23,
+        "price_change_ratio_pct": 10.0008,
+        "limit_up_time": "09:34",
+        "limit_up_reason": "存储芯片",
+        "continue_day_text": "2连板",
+        "continue_day_cnt": 2,
+        "seal_money": 123456789.12,
+        "max_seal_money": 234567890.12
+      }
+    ]
+  },
+  "/api/a-share/special-data/limit-down-pool": {
+    "timestamp": 1786690800000,
+    "pagination": {
+      "total": 1,
+      "pages": 1,
+      "size": 50,
+      "page": 1
+    },
+    "item": [
+      {
+        "thscode": "600000.SH",
+        "ticker": "600000",
+        "name": "示例股票",
+        "last_price": 9.8,
+        "price_change_ratio_pct": -10.0,
+        "first_limit_time": "09:35",
+        "last_limit_time": "14:56",
+        "turnover_ratio_pct": 4.2
+      }
+    ]
+  },
+  "/api/a-share/special-data/limit-break-pool": {
+    "timestamp": 1786690800000,
+    "pagination": {
+      "total": 1,
+      "pages": 1,
+      "size": 50,
+      "page": 1
+    },
+    "item": [
+      {
+        "thscode": "000001.SZ",
+        "ticker": "000001",
+        "name": "示例股票",
+        "last_price": 12.5,
+        "price_change_ratio_pct": 7.6,
+        "open_times": 3,
+        "turnover_ratio_pct": 8.1,
+        "turnover": 1250000000
+      }
+    ]
+  },
+  "/api/a-share/special-data/limit-up-ladder": {
+    "timestamp": 1748102400000,
+    "window": {
+      "length": 30,
+      "date_list": [
+        "20250620"
+      ],
+      "board_caps": {
+        "two_board": 4,
+        "three_board": 4,
+        "four_board": 4,
+        "five_board": 4,
+        "six_board": 4,
+        "seven_over": 4
+      }
+    },
+    "item": [
+      {
+        "date": "20250620",
+        "boards": {
+          "two_board": [
+            {
+              "thscode": "603986.SH",
+              "ticker": "603986",
+              "name": "兆易创新",
+              "board_num": 2,
+              "seal_nextday": null,
+              "sign_level": 1
+            }
+          ],
+          "three_board": [],
+          "four_board": [],
+          "five_board": [],
+          "six_board": [],
+          "seven_over": []
+        }
+      }
+    ]
+  },
+  "/api/a-share/special-data/limit-up-statistics": {
+    "timestamp": 1791957420015,
+    "trade_date": "2026-10-12",
+    "seal_rate": 0.647887323943662,
+    "open_stock_count": 25,
+    "limit_up_stock_count": 46,
+    "touched_limit_up_stock_count": 71,
+    "page_boards": [
+      {
+        "board_level": "one",
+        "stock_count": 28,
+        "promotion_rate": null
+      }
+    ],
+    "exact_boards": [
+      {
+        "board_num": 10,
+        "stock_count": 1
+      }
+    ]
+  },
+  "/api/a-share/special-data/dragon-tiger-list": {
+    "timestamp": 1782921600000,
+    "board_type": "all",
+    "trade_date": "2026-07-01",
+    "count": 80,
+    "stock_count": 75,
+    "stock_items": [
+      {
+        "thscode": "002407.SZ",
+        "ticker": "002407",
+        "name": "多氟多",
+        "change": 0.09994,
+        "net_value": 1786253128.23,
+        "net_rate": 0.11901893,
+        "hot_rank": 2,
+        "buy_value": 2674755016.05,
+        "sell_value": 888501887.82,
+        "limit_reason": "半导体级氢氟酸涨价+六氟磷酸锂+大圆柱电池",
+        "range_days": 3
+      }
+    ],
+    "hot_money_items": []
+  },
+  "/api/a-share/special-data/dragon-tiger-stock-institution": {
+    "thscode": "301052.SZ",
+    "trade_date": "2026-10-12",
+    "item": [
+      {
+        "range_days": 1,
+        "start_date": "2026-10-12",
+        "end_date": "2026-10-12",
+        "org_buy_value": 78242315.6,
+        "org_sell_value": 83760760,
+        "org_net_value": -5518444.4,
+        "org_buy_num": 3,
+        "org_sell_num": 5,
+        "org_net_rate": -0.00945038,
+        "buy_departments": [
+          {
+            "department_id": "THS59",
+            "name": "机构专用"
+          }
+        ],
+        "sell_departments": [
+          {
+            "department_id": "THS59",
+            "name": "机构专用"
+          }
+        ]
+      }
+    ]
+  },
+  "/api/a-share/valuations/snapshot": {
+    "timestamp": 1784736000000,
+    "total": 1,
+    "item": [
+      {
+        "thscode": "600519.SH",
+        "ticker": "600519",
+        "name": "贵州茅台",
+        "pe_ttm": 21.3567,
+        "pe_mrq": 20.8841,
+        "pb_mrq": 7.1532,
+        "ps_ttm": 10.3284,
+        "pcf_ttm": 19.7716
+      }
+    ]
+  },
+  "/api/a-share/financials/indicators": {
+    "thscode": "300033.SZ",
+    "report": "2025-1",
+    "abilities": [
+      {
+        "ability": "growth",
+        "indicators": [
+          {
+            "index_id": "total_assets_growth_ratio",
+            "value": "-16.0031"
+          }
+        ]
+      }
+    ]
+  },
+  "/api/a-share/financials/income-statements-batch": {
+    "item": [
+      {
+        "thscode": "600519.SH",
+        "timestamp": 1735574400000,
+        "item": [
+          {
+            "thscode": "600519.SH",
+            "ticker": "600519",
+            "period": "annual",
+            "fiscal_year": 2024,
+            "fiscal_period": "FY",
+            "report_date_ms": 1735574400000,
+            "period_end_ms": 1735574400000,
+            "currency": "CNY",
+            "operating_income": 174144000000,
+            "operating_costs": 13000000000,
+            "operating_expenses": 50000000000,
+            "sales_fee": 5000000000,
+            "manage_fee": 9000000000,
+            "research_and_development_expenses": 150000000,
+            "operating_profit": 124000000000,
+            "interest_expenses": 0,
+            "profit_total": 124000000000,
+            "income_tax_expense": 31000000000,
+            "net_profit": 93000000000,
+            "parent_holder_net_profit": 86000000000,
+            "basic_eps": 68.5
+          }
+        ]
+      }
+    ]
+  },
+  "/api/news/flash/list": {
+    "items": [
+      {
+        "id": "5833519",
+        "seq": "682579071",
+        "title": "示例",
+        "encoded_url": "https://example.com/news",
+        "summary": "示例",
+        "tags": [
+          {
+            "id": 21107,
+            "name": "美股"
+          }
+        ],
+        "type": 0,
+        "create_time_ms": 1796471231000,
+        "update_time_ms": 1796471355000,
+        "pic_url": null
+      }
+    ]
+  },
+  "/api/news/notice/list": {
+    "items": [
+      {
+        "seq": "60233885",
+        "guid": "4614ce997a1a1ae",
+        "title": "同花顺：2026年三季度报告",
+        "time": "1.792685248233885E9",
+        "date": "2026-10-23",
+        "type": null,
+        "pc_url": "https://example.com/news",
+        "note_type": "001001001002001"
+      }
+    ],
+    "total": 1041,
+    "is_classify": true,
+    "types": [
+      {
+        "name": "全部公告",
+        "value": "all",
+        "stat": "qbgg"
+      }
+    ],
+    "next_ctime": "1.788797014689449E9"
+  },
+  "/api/news/notice/detail": {
+    "seq": "60233885",
+    "guid": "4614ce997a1a1ae",
+    "title": "同花顺：2026年三季度报告",
+    "report_period": "2026Q3",
+    "summary": {
+      "notice_type": "FINANCIAL_REPORT",
+      "items": [
+        {
+          "title": "业务规模扩张",
+          "content": "示例"
+        }
+      ]
+    },
+    "monthly_report_interpretation": null
+  },
+  "/api/news/stock/timeline-list": {
+    "items": [
+      {
+        "id": "1_682576263",
+        "type": 1,
+        "title": "“六张网”+AI应用低估值绩优潜力股出炉，仅12只",
+        "author": "",
+        "source": "证券时报网",
+        "summary": "示例",
+        "publish_time_ms": 1796429352000,
+        "jump_url": "https://example.com/news",
+        "pic_url": "https://example.com/news"
+      }
+    ],
+    "has_more": true,
+    "offset": "1793592163.347126"
+  },
+  "/api/news/anomaly/analysis": {
+    "items": [
+      {
+        "analysis_id": "22017513",
+        "domain": "FUTURES",
+        "analysis_content": "示例",
+        "key_word_list": [
+          "AI算力需求预期"
+        ],
+        "anomaly_type": null,
+        "tag_code": "SHARP_RISE",
+        "tag_name": "大涨",
+        "link_url": "https://example.com/news",
+        "create_time": 1796218442659,
+        "last_anomaly_time": 1796218440051,
+        "first_publish_time": 1796222223390,
+        "tag_code_update_time": 1796218442659
+      }
+    ],
+    "was_truncated": false
+  }
+}

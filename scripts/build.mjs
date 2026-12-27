@@ -10,6 +10,7 @@ execFileSync(process.execPath, [path.join(root, 'node_modules/typescript/bin/tsc
 // Declaration-only TypeScript output preserves the JSON import but omits its target.
 await copyFile(path.join(root,'packages/core/src/entrances.json'),path.join(root,'dist/types/packages/core/src/entrances.json'));
 await Promise.all([
+  build({ ...common, entryPoints: ['integrations/data-broker.ts'], outfile: 'dist/data-broker.mjs', platform: 'node', packages:'external' }),
   build({ ...common, entryPoints: ['integrations/public-broker.ts'], outfile: 'dist/public-broker.mjs', platform: 'node' }),
   build({ ...common, entryPoints: ['packages/core/src/index.ts'], outfile: 'dist/core.js', platform: 'node', packages: 'external' }),
   build({ ...common, entryPoints: ['integrations/broker.ts'], outfile: 'dist/broker.mjs', platform: 'node', packages: 'external' }),
@@ -18,6 +19,7 @@ await Promise.all([
 ]);
 if (process.platform === 'darwin') {
   await mkdir(path.join(root, '.build/clang'), { recursive: true });
+  execFileSync('/usr/bin/xcrun', ['swiftc','-O','-module-cache-path',path.join(root,'.build/clang'),path.join(root,'native/data-helper.swift'),'-o',path.join(root,'dist/data-helper')],{stdio:'inherit'});
   execFileSync('/usr/bin/xcrun', ['swiftc', '-O', '-module-cache-path', path.join(root, '.build/clang'),
     path.join(root, 'native/exchange-helper.swift'), '-o', path.join(root, 'dist/exchange-helper')], { stdio: 'inherit' });
 }
