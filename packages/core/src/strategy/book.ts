@@ -9,7 +9,7 @@ export class Book{
   readonly db:DatabaseSync;
   private folder?:string;
   private day='';
-  constructor(base:string,revision=6){
+  constructor(base:string,revision=8){
     let file=':memory:';
     if(base!==file){
       ensure(resolve(base)===base&&realpathSync(base)===base,'数据目录无效');

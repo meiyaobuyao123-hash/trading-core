@@ -1,3 +1,4 @@
+import {PaperPanel} from './paper.js';
 import {SourceDialog,AccountRows,TrackerSection,EquityView,useAccounts,type Sources} from './sources.js';
 import {Drafts,WatchPanel,Notify,type StrategyControl} from './strategy.js';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -355,6 +356,7 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
         {page==='agent'&&options.portal?.strategy&&<Drafts call={options.portal.strategy}/>}
         <div ref={pane} className="tc-agent" aria-hidden={page!=='agent' || modal}/>
         {page!=='agent' && <main className="tc-main" key={page}>
+          {(page==='strategies'||page==='events')&&options.portal?.strategy&&<PaperPanel view={page} call={options.portal.strategy}/>}
           {(page==='strategies'||page==='events')&&options.portal?.strategy&&<WatchPanel page={page} call={options.portal.strategy} go={()=>setPage('agent')}/>}
           {page==='settings'&&<p className="tc-muted">未签名版本可能无法发送系统通知。请留意 Dock 未读角标、窗口内横幅和记录。退出后提醒暂停。</p>}
           {error && !modal && <p role="alert" className="tc-error">{error}</p>}
@@ -419,6 +421,7 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
             {(options.portal?.ths?['数据源','网页版','刷新','模型']:options.portal?['网页版','刷新','模型']:['刷新','模型']).map(v=><button key={v} aria-pressed={section===v} onClick={()=>{setSection(v);document.getElementById('pref-'+v)?.focus();}}>{v}</button>)}
           </aside><div>
             {options.portal?.ths && <ThsSection call={options.portal.ths}/>}
+            {options.portal?.strategy&&<PaperPanel view="settings" call={options.portal.strategy}/>}
             {extra&&<TrackerSection call={extra} browser={!!options.portal?.handoff}/>}
             {options.portal && <section tabIndex={-1} id="pref-网页版"><h2>网页版</h2><div>
               <button disabled={webState!=='ready'||busy} onClick={()=>void run(options.portal!.open)}>打开</button>

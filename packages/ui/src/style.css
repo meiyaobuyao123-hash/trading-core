@@ -263,3 +263,14 @@ body,h1,h2,h3,p,ol{margin:0}
 .tc-shell .ma-equities footer{margin-top:24px}
 .tc-shell .ma-actions{display:flex;gap:8px}
 .tc-shell .ma-ht small{color:#384963}
+
+.tc-shell .ma-paper{background:white;border:1px solid #dae0eb;border-radius:12px;padding:18px 22px;margin-bottom:18px}
+.ma-paper header,.ma-paper .ma-numbers,.ma-paper .ma-settings{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin:10px 0}
+.ma-paper header{justify-content:space-between;color:#536177}
+.ma-paper header h3{color:#1d50ce}
+.ma-paper .ma-numbers>div{flex:auto;min-width:120px}
+.ma-paper strong{display:block;font:600 19px/1.6 ui-monospace,monospace}
+.ma-paper label{display:grid;gap:6px;max-width:140px}
+.ma-paper input{min-width:0;border:1px solid #b3bfd4;border-radius:7px;padding:9px}
+.ma-paper .ma-review{background:#f1f5ff;padding:14px;border-radius:10px;margin-top:10px}
+.ma-paper article{border-top:1px solid #ecedf0;padding-block:8px}

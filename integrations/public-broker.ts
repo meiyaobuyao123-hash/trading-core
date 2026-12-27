@@ -13,7 +13,7 @@ import type {Fields} from '../packages/core/src/strategy/evidence.js';
 const market=new Markets(),active=new Queue(),instance=randomUUID();
 const max=16384;
 process.umask(0o077);
-const allowed=new Set([...draftKinds.map(k=>'draft_'+k),'draft_update','draft_discard','strategy_status','strategy_change','strategy_pause','strategy_stop']);
+const allowed=new Set([...draftKinds.map(k=>'draft_'+k),'journal_add','journal_list','journal_close','draft_update','draft_discard','strategy_status','strategy_change','strategy_pause','strategy_stop']);
 const requests=new Map<string,(v:any)=>void>();
 let sendCN:Socket|undefined;
 if(process.env.MONEYAGENT_QUOTES==='1'){
@@ -51,7 +51,9 @@ async function quote(f:Fields){
 }
 let engine:Strategy|undefined;
 if(process.argv[2]){
-  try{engine=new Strategy(new Book(process.argv[2]),quote,(f,t,m)=>market.history(t.coin??f.symbol,m?'1m':f.window??'1h'));
+  try{engine=new Strategy(new Book(process.argv[2]),quote,(f,t,m)=>market.history(t.coin??f.symbol,m?'1m':f.window??'1h'),(f,t)=>market.depth(t.coin??f.symbol));
+    setInterval(()=>engine?.journal.check().catch(()=>{}),30000).unref();
+    setInterval(()=>engine?.paper.cycle().catch(()=>{}),2500).unref();
     if(live)setInterval(()=>live.housekeep(),2000).unref();
     setInterval(()=>engine?.watch.cycle().catch(()=>{}),2500).unref()}
   catch{ /* Keep public prices available if local storage needs recovery. */ }

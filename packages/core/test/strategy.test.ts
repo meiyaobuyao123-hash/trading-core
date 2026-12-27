@@ -62,7 +62,8 @@ it('确认仅由宿主访问，隔离会话，双击幂等，旧版本拒绝',as
   await expect(s.control({op:'confirm',id:d.id,rev:1})).rejects.toThrow();
   const results=await Promise.all([0,1].map(()=>s.control({op:'confirm',id:d.id,rev:2})));
   expect(results.filter(x=>x.duplicate)).toHaveLength(1);
-  expect(s.book.get(d.id).state).toContain('已确认');
+  expect(s.book.get(d.id).state).toBe('运行中');
+  expect(s.book.get(d.id,'strategies').environment).toBe('paper');
   expect((await s.request('strategy_status',packet({}))).ok).toBe(true);
 });
 it('过期、重算、断网恢复、归档',async()=>{

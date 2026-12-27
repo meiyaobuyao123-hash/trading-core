@@ -61,7 +61,7 @@ export function Drafts({call}:{call:StrategyControl}){
    <dl>{Object.entries(f).map(([key,value])=><div className="ma-param" key={key}><dt>{names[key]??key}</dt><dd>{value==='market'?'市价':show(value)}</dd><small data-origin={row.sources[key]}>{row.sources[key]}</small></div>)}</dl>
    {row.warnings.map((w:string)=><p className="ma-warning" key={w}>{w}</p>)}
    <p role="status">{error||note||row.next}</p>
-   {row.kind==='alert'||f.action==='alert'?<small>只提醒，不下单。需保持 MoneyAgent 运行。</small>:<small>只记录确认，策略暂时不会运行。</small>}
+   {row.kind==='alert'||f.action==='alert'?<small>只提醒，不下单。需保持 MoneyAgent 运行。</small>:<small>只启动模拟盘，实际成交可能更差。</small>}
   </section>
   {waiting&&<footer><button disabled={busy} onClick={()=>doAction('discard')}>放弃</button><button onClick={()=>hint('在左边聊天中说出要修改的字段，再核对新版本。')}>去聊天里改</button>
     {row.warnings.some((w:string)=>w.includes('条件已经满足'))&&<button disabled={busy} onClick={()=>doAction('notifyNow')}>现在就提醒</button>}
@@ -113,11 +113,17 @@ export function WatchPanel({page,call,go}:{page:string,call:StrategyControl,go:(
     <section><h2>{d.fields.symbol} · {show(d.kind)}</h2><p>{d.next}</p>
      <dl>{Object.entries(d.fields).map(([k,v])=><div key={k}><dt>{names[k]??k}</dt><dd>{show(v)}</dd></div>)}</dl>
      {d.fields.market==='cn_stock'&&<p>非实时 · 快照为查询时间，未核实成交延迟</p>}
-     <p>启动时间 {date(d.created)} · 有效至 {date(d.until)}</p>
+     <p>启动时间 {date(d.created)} · 有效至 {d.until?date(d.until):'长期'}</p>
+     {d.paper&&<><strong>模拟盘 · {d.id.slice(0,8)}</strong>
+     <dl>{[['持仓',d.paper.qty],['均价',d.paper.avg],['最近标记价',d.paper.mark],['模拟挂单',d.paper.orderCount],['已实现',d.paper.realized],['浮动盈亏',d.paper.floating],['手续费',d.paper.fees],['资金费',d.paper.funding],['合计',d.paper.net],['保护止损',d.paper.stop??'无']].map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
+     {Number(d.paper.qty)!==0&&<button onClick={()=>confirm('flatten-'+d.id)}>停止并模拟平仓</button>}
+     </>}
      {d.lastTrigger&&<p>上次触发 {date(d.lastTrigger)}</p>}
-     {d.state!=='已结束'&&(ask===d.id||d.pending?<div role="group"><p>确认{d.pending==='pause'?'暂停':'停止'}？之后不再检查新信号，持仓不变。</p>
+     {(d.pending==='flatten'||ask==='flatten-'+d.id)?<div role="group"><p>仅模拟平仓 {d.paper.qty}，标记价 {d.paper.mark}，预计盈亏 {d.paper.floating}，实际以盘口为准。</p>
+       <button className="tc-danger" onClick={()=>act('flatten',d)}>确认模拟平仓</button><button onClick={()=>d.pending?act('cancelPending',d):confirm('')}>取消</button></div>:
+     d.state!=='已结束'&&(ask===d.id||d.pending?<div role="group"><p>确认{d.pending==='pause'?'暂停':'停止'}？之后不再检查新信号，持仓不变。</p>
      <button onClick={()=>act(d.pending??'stop',d)}>确认</button><button onClick={()=>d.pending?act('cancelPending',d):confirm('')}>取消</button></div>:
-     <><button onClick={()=>act(d.state==='已暂停'?'resume':'pause',d)}>{d.state==='已暂停'?'恢复':'暂停'}</button><button onClick={()=>confirm(d.id)}>停止</button></>)}
+     <><button onClick={()=>act(['已暂停','需要你处理'].includes(d.state)?'resume':'pause',d)}>{['已暂停','需要你处理'].includes(d.state)?'恢复':'暂停'}</button><button onClick={()=>confirm(d.id)}>停止</button></>)}
     </section></div>}
   </>}
  </section>;

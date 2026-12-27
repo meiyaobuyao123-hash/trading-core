@@ -1,3 +1,5 @@
+import {Paper} from './paper.js';
+import {Journal} from './journal.js';
 import {current,Watch,watching} from './watch.js';
 import D from 'decimal.js';
 import {randomUUID} from 'node:crypto';
@@ -11,11 +13,19 @@ type Feed=(f:Fields)=>Promise<Tick>;
 const liveDraft=(r:Fields)=>['待确认','缺少信息','行情中断'].includes(r.state);
 const safeMessage=(e:unknown)=>e instanceof Error&&/^[\u4e00-\u9fff]/.test(e.message)?e.message:'请检查参数后重试';
 const now=()=>new Date().toISOString();
-const rowView=({quotes,session,raw,...r}:Fields)=>r;
-const ready='已确认，等引擎上线';
+const rowView=({quotes,session,raw,paper,preview,...r}:Fields)=>({...r,preview:preview?{...preview,points:undefined}:preview,paper:paper?{...paper,points:undefined,orders:undefined,orderCount:paper.orders.length}:undefined});
+
 export class Strategy{
   readonly watch:Watch;
-  constructor(readonly book:Book,readonly feed:Feed,history?:ConstructorParameters<typeof Watch>[2]){this.watch=new Watch(book,feed,history)}
+  readonly paper:Paper;
+  readonly journal:Journal;
+  constructor(readonly book:Book,readonly feed:Feed,history?:ConstructorParameters<typeof Watch>[2],depth?:ConstructorParameters<typeof Paper>[3]){
+    this.watch=new Watch(book,feed,history);
+    this.paper=new Paper(book,this.watch,feed,depth);
+    this.journal=new Journal(book,feed);
+    this.watch.paperCommand=(d,op)=>this.paper.command(d,op);
+  }
+  rows(){return this.book.list('strategies').filter(r=>!r.archived)}
   async make(kind:string,input:Fields,session:string,lines:string[],old?:Fields){
     const raw={...input,symbol:String(input.symbol??'').toUpperCase()};
     const parameters=validate(kind,raw,lines);
@@ -29,23 +39,26 @@ export class Strategy{
     for(const field of Object.keys(checked.sources))if(checked.sources[field]==='默认值')delete clean[field];
     const alert=watching({kind,fields:checked.fields});
     if(alert&&tick&&current(checked.fields,tick))checked.warnings.push('条件已经满足。默认等下一次，也可以选择现在就提醒。');
-    const item={...checked,...(old?.replaces?{replaces:old.replaces,previousRev:old.previousRev}:{}),id:old?.id??randomUUID(),session,kind,rev:(old?.rev??0)+1,raw:clean,state,
-      changed:Date.now(),next:checked.question??(tick?alert?'请用户在卡片上确认后开始盯盘':'等用户在卡片上点确认，确认后也暂时不会运行':'等行情恢复，用户刷新预估')};
+    const item={journal:this.journal.linked(session,checked.fields),...checked,...(old?.replaces?{replaces:old.replaces,previousRev:old.previousRev}:{}),id:old?.id??randomUUID(),session,kind,rev:(old?.rev??0)+1,raw:clean,state,
+      changed:Date.now(),next:checked.question??(tick?alert?'请用户在卡片上确认后开始盯盘':'请用户核对后在卡片上确认启动模拟盘':'等行情恢复，用户刷新预估')};
+    this.paper.warning(item);
     this.book.tx(()=>this.book.save(item));
     return this.response(item);
   }
   response(item:Fields){
-    const r={ok:true,source:'MoneyAgent 本机模拟',asOf:now(),draftId:item.id??null,rev:0,missing:[],problems:[],warnings:[],preview:null,...rowView(item)};
+    const r={ok:true,source:'MoneyAgent 本机模拟',asOf:now(),draftId:item.id??null,rev:0,missing:[],problems:[],warnings:[],...rowView(item)};
     ensure(Buffer.byteLength(JSON.stringify(r))<15800,'结果太长，请减少条数');return r;
   }
   async request(name:string,packet:Fields){
     try{
       const {session,lines,args:a}=packet;
       ensure(/^[\w-]{1,128}$/.test(session)&&session&&Array.isArray(lines)&&lines.every(x=>typeof x==='string')&&a&&typeof a==='object','会话无效');
+      if(['journal_add','journal_close','journal_list'].includes(name))return this.response(await this.journal.request(name,a,session,lines.at(-1)??''));
       const kind=name.slice(6);
       if(name==='strategy_status'){
-        const running=this.watch.rows();const rows=[...running,...this.book.list().filter(d=>!running.some(v=>v.id===d.id))].filter(v=>v.session===session&&(!a.strategyId||v.id===a.strategyId)).slice(0,Math.min(20,a.limit??10));
-        return this.response({state:'本机记录',next:'按实际状态核对，未确认的不会运行',items:rows.map(({id,rev,state,kind,fields,lastTrigger,until,next})=>({id,rev,state,kind,symbol:fields.symbol,lastTrigger,until,next}))});
+        const running=this.rows();const rows=[...running,...this.book.list().filter(d=>!running.some(v=>v.id===d.id))].filter(v=>v.session===session&&(!a.strategyId||v.id===a.strategyId)).slice(0,Math.min(20,a.limit??10));
+        if(a.include==='events'||a.include==='fills')return this.response({state:'仅模拟盘',items:this.paper.recent(rows,a.include,Math.min(20,Math.max(1,a.limit??10))),next:'请按实际记录回答'});
+        return this.response({limits:this.paper.preferences(),state:'本机记录',next:'按实际状态核对，未确认的不会运行',items:rows.map(({id,rev,state,kind,fields,lastTrigger,until,next,paper})=>({id,rev,state,kind,simulation:paper?{qty:paper.qty,avg:paper.avg,realized:paper.realized,floating:paper.floating,fees:paper.fees,funding:paper.funding,net:paper.net}:undefined,symbol:fields.symbol,lastTrigger,until,next}))});
       }
       if(name==='strategy_change'){
         const d=this.book.get(a.strategyId,'strategies');
@@ -81,12 +94,18 @@ export class Strategy{
     let {op,id,rev}=input;
     const immediate=op==='notifyNow';
     if(immediate)op='confirm';
-    if(op==='events')return {items:this.watch.rows().slice(0,100).map(rowView),events:this.watch.inbox()};
+    if(op==='pauseAll'&&input.approved===true){
+      this.book.tx(()=>{for(const d of this.paper.rows().filter(r=>r.state==='运行中'))this.paper.command(d,'pause')});return {ok:true}
+    }
+    if(op==='paper')return {balance:this.paper.balance(),limits:this.paper.preferences(),journal:this.journal.report(this.journal.rows(),{limit:20}),fills:this.paper.recent(this.paper.rows(),'fills'),events:this.paper.recent(this.paper.rows(),'events')};
+    if(op==='limits')return this.paper.settings(input.value,input.approved===true);
+    if(op==='resetPaper')return this.paper.reset(input.approved===true);
+    if(op==='events')return {items:this.rows().slice(0,100).map(rowView),events:this.watch.inbox()};
     if(op==='seen'){this.watch.acknowledge();return {ok:true}}
-    if(['pause','resume','stop','cancelPending'].includes(op)){
+    if(['pause','resume','stop','flatten','cancelPending'].includes(op)){
       const row=this.book.get(id,'strategies');
       ensure(rev===row.rev,'请核对最新状态');
-      this.book.tx(()=>this.watch.command(row,op));
+      this.book.tx(()=>row.paper?this.paper.command(row,op):this.watch.command(row,op));
       return {state:row.state,next:row.next};
     }
     if(op==='list'){
@@ -94,7 +113,7 @@ export class Strategy{
       for(const d of rows)if(liveDraft(d)&&Date.now()-d.changed>=86400000){
         d.state='已归档';d.next='需要时请重新起草';d.rev++;this.book.tx(()=>this.book.save(d));
       }
-      const byId=new Map(this.watch.rows().map(d=>[d.id,d]));
+      const byId=new Map(this.rows().map(d=>[d.id,d]));
       return {items:rows.slice(0,20).map(d=>rowView(byId.get(d.id)??d))};
     }
     ensure(typeof id==='string'&&Number.isInteger(rev),'请重新打开卡片');
@@ -121,14 +140,8 @@ export class Strategy{
       const prior=this.book.db.prepare('SELECT result FROM confirmations WHERE id=?').get(confirm);
       if(prior)return {...JSON.parse(String(prior.result)),duplicate:true};
       ensure(this.book.get(id).rev===rev,'卡片已更新，请重新核对');
-      if(d.kind!=='alert'&&d.fields.action!=='alert'){
-        const locked=this.book.list().filter(r=>r.state===ready&&r.kind!=='alert'&&r.fields.action!=='alert');
-        ensure(!locked.some(r=>r.fields.symbol===d.fields.symbol&&r.fields.market===d.fields.market),'同币种同市场已有确认记录');
-        const available=locked.reduce((v,r)=>v.sub(r.preview.capital??0),new D(10000));
-        ensure(available.gte(d.preview.capital??0),'模拟资金不足，剩余 '+available.toFixed(2)+' USDC');
-      }
       if(watching(d))this.watch.activate(d,t,immediate);
-      else{d.state=ready;d.next='已记录确认，还不会运行'}
+      else this.paper.activate(d,t,input.via==='web'?'web':'desktop');
       d.rev++;
       this.book.save(d);
       const result={state:d.state,next:d.next,id:d.id,rev:d.rev};

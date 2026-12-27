@@ -18,7 +18,7 @@ export function preview(kind:string,f:Fields,t:Tick):Fields{
   if(alert)return result;
   ensure(t.source==='hyperliquid','模拟交易只能使用 Hyperliquid 的行情');
   ensure(lev.gte(1)&&lev.isInteger()&&lev.lte(spot?1:t.max??1),'杠杆超限或缺少交易对上限');
-  const total=kind==='recurring'?new D(f.amount).times(f.times??12):kind==='dca'?new D(f.firstAmount).plus(new D(f.addAmount??f.firstAmount).times(f.maxAdds)):new D(f.amount??0);
+  const total=kind==='rule'?new D(f.amount??0).mul(f.times??1):kind==='recurring'?new D(f.amount).times(f.times??(Math.ceil((Date.parse(f.until)-t.at)/3600000/(f.every==='hours'?f.hours:24))+1)):kind==='dca'?new D(f.firstAmount).plus(new D(f.addAmount??f.firstAmount).times(f.maxAdds)):new D(f.amount??0);
   const capital=f.amountType==='position'?total.div(lev):total,notional=capital.mul(lev);
   Object.assign(result,{capital:capital.toString(),notional:notional.toString(),worst:cash(capital),slippagePct:'0.5',makerFeePct:fee.mul(100).toString(),takerFeePct:taker.mul(100).toString()});
   if(!spot&&lev.gt(1)&&t.max){
@@ -63,7 +63,7 @@ export function preview(kind:string,f:Fields,t:Tick):Fields{
       result.losses=losses.map(cash);
       if(losses.length===2&&f.direction==='neutral')result.worst=cash(D.max(...losses));
     }
-    return {...result,quantity:q,spacing:f.spacing==='geometric'?ratio:gap,grids:g,empty:lines[empty],buyCount:empty,sellCount:g-empty,buyReserve:cash(lower),
+    return {...result,points:lines.map(v=>v.toString()),quantity:q,spacing:f.spacing==='geometric'?ratio:gap,grids:g,empty:lines[empty],buyCount:empty,sellCount:g-empty,buyReserve:cash(lower),
       orderMin:cash(q.mul(a)),orderMax:cash(q.mul(b)),netPct:[D.min(...rents).toFixed(3),D.max(...rents).toFixed(3)]};
   }
   if(kind==='dca'){
@@ -82,7 +82,7 @@ export function preview(kind:string,f:Fields,t:Tick):Fields{
     result.onlineLoss=cash(cost.sub(exit).times(side).add(fees).add(exit.mul(taker)));
     if(!spot)result.worst=result.onlineLoss;
   }else if(f.amount){
-    const entry=new D(f.limitPrice??price),value=kind==='recurring'?new D(f.amount):notional;
+    const entry=new D(f.limitPrice??price),value=kind==='recurring'?new D(f.amount).mul(lev):kind==='rule'?notional.div(f.times??1):notional;
     const qty=down(value.div(entry),n);
     ensure(qty.mul(entry).gte(11),'精度取整后每笔至少需要 11 美元');
     result.quantity=qty.toString();

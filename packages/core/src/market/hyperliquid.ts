@@ -44,6 +44,13 @@ export class Hyperliquid {
     if(r.status===429)this.budget.wait(60000);
     return json(r);
   }
+  async paperDepth(coin:string){
+    const r=await this.post({type:'l2Book',coin},AbortSignal.timeout(6000));
+    ensure(r.coin===coin&&Number.isFinite(r.time)&&Math.abs(Date.now()-r.time)<10000,'盘口过期');
+    const sides=r.levels.map((rows:any[])=>rows.map(v=>[v.px,v.sz]));
+    book(sides[0],sides[1],r.time);
+    return {bids:sides[0],asks:sides[1]}
+  }
   async history(coin:string,interval:string,signal:AbortSignal){
     const step=interval==='1m'?60000:intervals[interval as keyof typeof intervals];
     ensure(step>0);

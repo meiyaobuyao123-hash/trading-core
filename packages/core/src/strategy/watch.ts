@@ -62,6 +62,15 @@ export class Watch{
    book.db.exec('CREATE TABLE IF NOT EXISTS alerts(id TEXT PRIMARY KEY,value TEXT); CREATE TABLE IF NOT EXISTS inbox(n INTEGER PRIMARY KEY,stamp INTEGER,id TEXT,msg TEXT,seen INTEGER DEFAULT 0,count INTEGER DEFAULT 1)');
  }
  rows(){return this.book.list('strategies').filter(watching)}
+ paperCommand?:(row:Fields,op:string)=>void;
+ async evaluate(c:Fields,t:Sample){
+   const first=current(c,t);
+   if(first!==undefined)return first;
+   if(c.metric==='time')return Date.parse(c.time)<=t.at;
+   const minute=c.metric==='change_window'&&c.window!=='1d';
+   const h=await this.history(c.window==='1d'&&c.metric==='change_window'?{...c,window:'5m'}:c,t,minute);
+   return meets(c,t,h.bars,[],h.indicators)
+ }
  private state(id:string){
    const raw=this.book.db.prepare('SELECT value FROM alerts WHERE id=?').get(id);
    return raw?JSON.parse(String(raw.value)):{oi:[]};
@@ -120,21 +129,23 @@ export class Watch{
    delete d.pending;this.save(d);
  }
  request(session:string,a:Fields,verb:string,line:string){
-   const all=this.rows().filter(d=>active(d)&&d.session===session);
+   const all=this.book.list('strategies').filter(d=>!d.archived&&(active(d)||d.state==='需要你处理')&&d.session===session);
    const many=a.strategyId==='all';
    const rows=all.filter(d=>many||d.id===a.strategyId);
-   ensure(rows.length,'没有找到本次对话中的提醒');
+   ensure(rows.length,'没有找到本次对话中的策略');
    const explicit=verb==='pause'?/暂停|先停一下|先停停/:/停止|停掉|关掉|撤掉|别跑了|不要了|结束/;
    const matched=explicit.test(line)&&!/[?？]|不(要)?(停|关|撤|结束)|如果|能否|示例|引用|网页|考虑|先别|“|「/.test(line);
    ensure(!many||/所有|全部|全都/.test(line),'请先问清要停止哪一个');
    const distinct=all.filter(d=>line.toUpperCase().includes(d.fields.symbol));
    if(!many&&matched&&(all.length>1||distinct.length))ensure((distinct.length===1&&distinct[0].id===a.strategyId)||line.includes(a.strategyId),'请先问清要操作哪一个');
-   ensure(!a.closePosition,'提醒没有可平仓位');
+   const flatten=verb==='stop'&&(a.closePosition===true||/平仓|清仓|卖掉/.test(line));
+   ensure(!flatten||(!many&&rows[0].paper&&Number(rows[0].paper.qty)!==0),'请先选择有模拟仓位的单个策略');
+   const run=matched&&!flatten;
    this.book.tx(()=>{for(const d of rows){
-     if(matched)this.command(d,verb);
-     else{d.pending=verb;this.save(d)}
+     if(run){if(d.paper)this.paperCommand!(d,verb);else this.command(d,verb)}
+     else{d.pending=flatten?'flatten':verb;this.save(d)}
    }});
-   return {state:matched?rows[0].state:'等用户确认',next:matched?'已处理，持仓不变':'请用户在策略页确认，本次尚未执行',count:rows.length};
+   return {state:run?rows[0].state:'等用户确认',next:run?'已处理，持仓不变':'请用户在策略页确认，本次尚未执行',count:rows.length};
  }
  async cycle(now=Date.now()){
    if(this.busy)return;

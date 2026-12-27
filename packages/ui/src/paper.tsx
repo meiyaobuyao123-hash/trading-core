@@ -1,0 +1,52 @@
+import React,{useEffect,useState} from 'react';
+import type {StrategyControl} from './strategy.js';
+type R=Record<string,any>;
+const labels:R={single:'单笔名义金额',gross:'总投入',leverage:'最大杠杆',loss:'单日最大亏损',count:'运行策略数'};
+const money=(v:any)=>Number(v).toLocaleString('zh-CN',{maximumFractionDigits:6});
+const date=(n:number)=>new Date(n).toLocaleString('zh-CN',{hour12:false});
+export function PaperPanel({call,view}:{call:StrategyControl,view:string}){
+ const [info,set]=useState<R>(),[prefs,edit]=useState<R>(),[what,confirm]=useState(''),[msg,report]=useState(''),[tab,pick]=useState('判断');
+ useEffect(()=>{
+  let closed=false;
+  const poll=async()=>{
+    try{const v=await call({op:'paper'});if(!closed){set(v);edit(p=>p??v.limits??{})}}catch{if(!closed)report('未能读取模拟盘')}
+  };
+  void poll();const id=setInterval(poll,4500);
+  return ()=>{closed=true;clearInterval(id)}
+ },[call]);
+ if(!info||!info.balance)return <p className="tc-muted">{msg||'正在读取模拟盘…'}</p>;
+ const {balance:b,journal:j,fills,events}=info;
+ const apply=async(op:string)=>{
+  try{
+   const values=op==='limits'?{value:Object.fromEntries(Object.keys(labels).map(k=>[k,Number(prefs?.[k])]))}:{};
+   await call({op,...values,approved:true});set(await call({op:'paper'}));report('已完成')
+  }catch{report('操作未完成，请检查参数和当前状态')}
+  confirm('')
+ };
+ return <section className="ma-paper">
+ <header><h3>模拟盘</h3><span>仅使用 Hyperliquid 行情 · 实际成交可能更差</span></header>
+ {msg&&<p role="status">{msg}</p>}
+ {view==='settings'?<>
+ <h3>参考限额</h3><p>超出时模拟盘仍可运行，卡片会提示。本页不会开启实盘。金额单位为 USDC。</p>
+ <div className="ma-settings">{Object.entries(labels).map(([k,label])=><label key={k}>{label}<input type="number" min="0" value={prefs?.[k]??''} onChange={e=>edit({...prefs,[k]:e.target.value})}/></label>)}</div>
+ <button className="tc-primary" onClick={()=>confirm('limits')}>保存限额</button> <button className="tc-danger" onClick={()=>confirm('resetPaper')}>重置模拟盘</button>
+ </>:view==='events'?<>
+ <div className="tc-segments">{['判断','模拟成交','策略过程'].map(n=><button key={n} aria-pressed={tab===n} onClick={()=>pick(n)}>{n}</button>)}</div>
+ {tab==='判断'?<>
+ <p>共 {j.total} 条 · 已判定 {j.judged} 条 · 正确率 {j.correctPct==null?'—':j.correctPct+'%'} · {j.next}</p>
+ {j.items.map((v:R)=><article key={v.id}><h4>{v.symbol} · {v.direction==='short'?'看空':v.direction==='long'?'看多':'震荡'} · {v.state}</h4>
+ <p>{v.basis}</p><p>{date(v.created)} 至 {date(v.due)} · 当时 {v.start.price} · 结算 {v.last?.price??'—'} · {v.next}</p></article>)}
+ </>:tab==='模拟成交'?<>
+ {!fills.length&&<p>还没有模拟成交。</p>}
+ {fills.map((r:R)=><article key={r.id}><h4>{r.detail.coin} · {r.detail.side} {r.detail.qty} × {r.detail.price} · {r.detail.reason}</h4><p>{date(r.stamp)} · 手续费 {r.detail.fee} · {r.strategy.slice(0,8)}</p></article>)}
+ <a download="模拟成交.csv" href={'data:text/csv;charset=utf-8,'+encodeURIComponent('\uFEFF时间,策略,币种,数量,价格,费用,原因\n'+fills.map((v:R)=>[date(v.stamp),v.strategy,v.detail.coin,v.detail.qty,v.detail.price,v.detail.fee,v.detail.reason].map(x=>'"'+String(x).replace(/^([=+@-])/,"'$1").replaceAll('"','""')+'"').join(',')).join('\n'))}>导出当前成交</a>
+ </>:events.map((v:R)=><p key={v.seq}>{date(v.stamp)} · {v.kind} · {v.detail}</p>)}
+ </>:<>
+ <div className="ma-numbers"><div>账户余额<strong>{money(b.cash)}</strong></div><div>占用<strong>{money(b.locked)}</strong></div><div>浮动盈亏<strong>{money(b.floating)}</strong></div><div>可用 USDC<strong>{money(b.available)}</strong></div>
+ <button className="tc-danger" onClick={()=>confirm('pauseAll')}>全部暂停</button></div>
+ </>}
+ {what&&<section className="ma-review" role="group">
+ {what==='limits'?<><p>请核对限额变化</p>{Object.keys(labels).map(k=><span key={k}>{labels[k]} {info.limits?.[k]??'未设置'} → {prefs?.[k]??'未填写'}　</span>)}</>:what==='resetPaper'?<p>将结束所有模拟交易策略，并恢复为 10,000 USDC。历史保留。</p>:<p>暂停全部模拟交易策略，持仓不变，保留止损。盯盘提醒继续运行。</p>}
+ <div><button onClick={()=>confirm('')}>取消</button> <button className="tc-primary" onClick={()=>void apply(what)}>确认</button></div></section>}
+ </section>
+}

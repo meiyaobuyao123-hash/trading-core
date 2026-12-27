@@ -76,6 +76,10 @@ batch('ht_cohort_history',['BTC','ETH','SOL'].map(x=>'查第 1 群在 '+x+' 过�
 batch('ht_coin_positions',['BTC','ETH'].map(x=>'查链上统计的 '+x+' 持仓量变化，多空两边分别看。'));
 batch('ht_wallet',['用测试地址 '+'0x'+'0'.repeat(40)+' 查询钱包画像。查不到就说明。']);
 
+batch('journal_add',symbols.map(x=>'请记录我的判断，'+x+' 永续合约未来三天看空，依据是成交量走弱。'));
+batch('journal_list',['最近的判断正确率？','有多少条未结算？','只看 ETH 的历史判断。','样本足够吗？']);
+batch('journal_close',['提前结束刚记录的那条判断，用程序结算。']);
+
 export async function additional(start){
  const failures=[];
  for(const item of extraCases){
