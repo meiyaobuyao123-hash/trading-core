@@ -109,14 +109,16 @@ export class ThsHTTP {
   private inflight=new Map<string,{cancel:AbortController,count:number,work:Promise<Reply>}>();
   private cache=new Map<string,{until:number,value:Reply}>();
   constructor(private key:string,private limits=new Limits(),private http:Fetcher=fetch){}
-  async get(route:Route,args:Params,signal:AbortSignal,ttl=0):Promise<Reply>{
+  async get(route:Route,args:Params,signal:AbortSignal,ttl=0,refresh=false):Promise<Reply>{
     guard(this.key,missing);
     const url=new URL(paths[route],host);
     for(const [k,v] of Object.entries(args))url.searchParams.set(k,String(v));
     check(url,'GET');
     const old=this.cache.get(url.href);
     if(this.limits.blockedDay===dateBJ(Date.now()))throw new Fault(dailyLimit,4001);
-    if(old&&old.until>Date.now())return old.value;
+    // A snapshot can contain a listing added since the last directory fetch.
+    // Ignore the completed cache only. Concurrent refreshes share the same GET.
+    if(!refresh&&old&&old.until>Date.now())return old.value;
     signal.throwIfAborted();
     if(!ttl)return this.request(url,signal,0);
     // Multiplex identical, cacheable GETs. Cancelling one caller never cancels its peers.

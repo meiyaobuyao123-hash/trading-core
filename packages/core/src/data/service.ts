@@ -31,6 +31,38 @@ function restore(file:string):Row {
    }finally{closeSync(fd)}
  }catch{return {}}
 }
+// The byte ceiling covers the result, the longest valid request ID and the newline.
+// Size the actual UTF-8 JSON, never cut serialized bytes or change the original cache.
+function fitToolResult(result:Row):Row {
+ const fits=(value:Row)=>Buffer.byteLength(JSON.stringify({id:'0'.repeat(64),result:value})+'\n')<=16384;
+ const key=['items','summary','bars'].find(k=>Array.isArray(result[k]));
+ if(!key)return result;
+ const rows:Row[]=result[key];
+ const full={...result,returnedCount:rows.length};
+ if(fits(full))return full;
+ const pack=(items:Row[])=>({...result,[key]:items,returnedCount:items.length,truncated:true});
+ // Prefer keeping titles, times, source links and the input order.
+ let items=rows;
+ for(const cap of [144,96,64,32,16]){
+   items=rows.map(row=>{
+     const out={...row};
+     for(const field of ['summary','content','reason']){
+       const value=out[field];
+       if(typeof value!=='string')continue;
+       const chars=Array.from(value);
+       if(chars.length>cap)out[field]=chars.slice(0,cap-1).join('')+'…';
+     }
+     return out;
+   });
+   if(fits(pack(items)))return pack(items);
+ }
+ for(let count=items.length-1;count>=0;count--){
+   const subset=key==='bars'?items.slice(items.length-count):items.slice(0,count);
+   const reduced=pack(subset);
+   if(fits(reduced))return reduced;
+ }
+ throw new Fault('结果超过 16 KB，请缩小查询范围');
+}
 export class Service {
  private limits:Limits;
  private summary:string;
@@ -125,7 +157,9 @@ export class Service {
      const result=await api.run(tool,args,AbortSignal.any([signal,own.signal]));
      own.signal.throwIfAborted();
      guard(!JSON.stringify(result).includes(this.secret));
-     return result;
+     const output=fitToolResult(result);
+     guard(!JSON.stringify(output).includes(this.secret));
+     return output;
    }catch(e){
      if(own===this.life&&e instanceof Fault&&[bad,dailyLimit,offline].includes(e.message))this.info={state:this.state(e)};
      if(e instanceof Fault&&!e.message.includes(this.secret))throw e;

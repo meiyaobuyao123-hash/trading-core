@@ -85,3 +85,27 @@ it('界面发布声明引用的入口清单必须与源码逐字节一致',()=>{
  const declared='dist/types/packages/core/src/entrances.json';
  expect(readFileSync(declared,'utf8')).toBe(readFileSync('packages/core/src/entrances.json','utf8'));
 });
+
+
+it('market_candles 计算已收盘指标距查询的整分钟数，缓存命中跨分钟时更新',async()=>{
+ const rows=sample('candleSnapshot');
+ const end=rows.at(-1).T;
+ vi.useFakeTimers();vi.setSystemTime(end+194*60000+55000);
+ const send=vi.fn(async(_url:any,opts:any)=>Response.json(sample(JSON.parse(opts.body).type)));
+ const api=new Markets(send),args={coin:'BTC',interval:'1h'};
+ const r=await api.query('market.candles',args);
+ expect(r.asOfAgeMinutes).toBe(194);
+ vi.advanceTimersByTime(6000);
+ const later=await api.query('market.candles',args);
+ expect(later.asOfAgeMinutes).toBe(195);
+ expect(later.fetchedAt).toBe(r.fetchedAt);
+ expect(r.asOfAgeMinutes).toBe(194);
+ expect(send).toHaveBeenCalledTimes(2);
+});
+it('market_candles 没有收盘时间时不伪造分钟数',async()=>{
+ const row=sample('candleSnapshot').at(-1);
+ vi.useFakeTimers();vi.setSystemTime(row.T-1);
+ const api=new Markets(async(_url:any,opts:any)=>Response.json(JSON.parse(opts.body).type==='candleSnapshot'?[row]:sample('metaAndAssetCtxs')));
+ const r=await api.query('market.candles',{coin:'BTC',interval:'1h'});
+ expect(r).toMatchObject({asOf:null,asOfAgeMinutes:null});
+});

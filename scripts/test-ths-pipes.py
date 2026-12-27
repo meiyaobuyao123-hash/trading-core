@@ -17,6 +17,10 @@ globalThis.fetch=async (url,options)=>{
  if(url.pathname.endsWith('/trading-days'))item=[{date:'20261225'}];
  else if(url.pathname.endsWith('/tickers/list'))item=[{thscode:'600519.SH',name:'合成股票',asset_type:'a-share'}];
  else if(url.pathname==='/api/a-share/prices/snapshot')item=[{thscode:'600519.SH',last_price:1234.56,price_change_ratio_pct:1.735669}];
+ else if(['/api/news/flash/list','/api/news/stock/timeline-list','/api/news/notice/list','/api/news/anomaly/analysis'].includes(url.pathname)){
+   const items=Array.from({length:20},(_,i)=>({seq:String(i+1),title:'标'.repeat(100),summary:'文'.repeat(200),pc_url:'https://example.org/'+i}));
+   return Response.json({code:0,data:{items}});
+ }
  else if(url.pathname.endsWith('/tickers/search')){
    const q=url.searchParams.get('q');
    if(q==='Echo')return Response.json({code:0,data:{item:[{name:__testDataFeed}]}});
@@ -75,6 +79,14 @@ with tempfile.TemporaryDirectory(prefix='ths-isolated-') as tmp:
         for x in replies:
             assert x['result']['source']=='同花顺'
             assert x['result']['items'][0]['price']==1234.56
+        for kind in ('flash','stock','notice','anomaly'):
+            send('cn_news',{'kind':kind,'code':'600519.SH','limit':20},'b'*64)
+            reply=read(results)
+            assert reply['id']=='b'*64 and 'result' in reply, kind
+            result=reply['result']
+            assert result['truncated'] and result['returnedCount']==len(result['items'])==20
+            assert 0<len(result['items'][0]['summary'])<200
+        print('four news routes, 20 titles, full 16 KiB frame PASS')
         for i in range(21):send('cn_search',{'query':'Test'},i)
         extra=read(results)
         assert extra['id']=='20' and '排队已满' in extra['error']

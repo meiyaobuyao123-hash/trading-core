@@ -1,4 +1,5 @@
 // Exercise the real component with an in-memory bridge. No browser profile or remote URL is used.
+import { test } from 'node:test';
 import { chromium } from '@playwright/test';
 import { build } from 'esbuild';
 import { strict as assert } from 'node:assert';
@@ -127,12 +128,74 @@ try{
   await page.evaluate(()=>{window.state='ready';end();mount('desktop')});
   const css=await build({entryPoints:['packages/ui/src/style.css'],bundle:true,write:false,loader:{'.woff2':'dataurl'}});
   await page.addStyleTag({content:css.outputFiles[0].text});
+  await test('Chromium button hover',async()=>{
+  // Real input via Chromium. Keep the pointer above the primary button as the
+  // React state changes. Sample immediately on input and for at least 350 ms.
+  await button('交易所');await button('连接交易所');
+  try {
+  const aliasField=page.getByLabel('连接名称'),nextButton=page.locator('.tc-dialog .tc-primary');
+  await aliasField.fill('合成');
+  await page.evaluate(async()=>{await document.fonts.ready;});
+  await page.mouse.move(0,0);
+  await page.bringToFront();
+  await page.evaluate(()=>{
+    window.hoverHit=false;
+    const hit=e=>{
+      if(e.isTrusted&&e.target.closest?.('.tc-dialog .tc-primary')&&(!e.pointerType||e.pointerType==='mouse'))window.hoverHit=true;
+    };
+    for(const kind of ['pointermove','mousemove','mouseover'])window.addEventListener(kind,hit,true);
+  });
+  // Playwright scrolls the remounted dialog into view and waits for a stable hit target.
+  await nextButton.hover();
+  const rect=await nextButton.boundingBox();assert.ok(rect);
+  await page.mouse.move(10,10);
+  await page.mouse.move(rect.x+rect.width/2,rect.y+rect.height/2,{steps:10});
+  const landed=await nextButton.evaluate(b=>({hit:window.hoverHit,hover:b.matches(':hover'),active:document.hasFocus(),enabled:!b.disabled}));
+  console.log('Chromium pointer',landed);
+  assert.ok(landed.hit&&landed.hover&&landed.enabled);
+  for(const disabled of [true,false]){
+    await aliasField.evaluate((field,target)=>{
+      const b=document.querySelector('.tc-dialog .tc-primary');
+      const lum=c=>c.match(/[\d.]+/g).slice(0,3).reduce((sum,p,i)=>{
+        const n=Number(p)/255;
+        return sum+[.2126,.7152,.0722][i]*(n<=.04045?n/12.92:((n+.055)/1.055)**2.4);
+      },0);
+      const initial=b.disabled!==target&&b.matches(':hover')&&window.hoverHit;
+      window.hoverResult=new Promise(resolve=>{
+        const observe=new MutationObserver(()=>{
+          observe.disconnect();
+          const start=performance.now();
+          let min=Infinity,count=0,last=0,gap=0,correct=initial;
+          function sample(){
+            const elapsed=performance.now()-start,s=getComputedStyle(b);
+            const a=lum(s.backgroundColor),z=lum(s.color);
+            min=Math.min(min,(Math.max(a,z)+.05)/(Math.min(a,z)+.05));
+            correct=correct&&b.isConnected&&b.matches(':hover')&&b.disabled===target&&
+              s.transitionProperty==='none'&&b.getAnimations().length===0;
+            count++;gap=Math.max(gap,elapsed-last);last=elapsed;
+            if(elapsed<350)setTimeout(sample,8);
+            else resolve({min,count,gap,last,correct});
+          }
+          sample();
+        });
+        observe.observe(b,{attributes:true,attributeFilter:['disabled']});
+      });
+    },disabled);
+    await aliasField.fill(disabled?'':'合成');
+    const sample=await page.evaluate(()=>Promise.race([window.hoverResult,new Promise((_,fail)=>setTimeout(()=>fail(Error('button did not switch')),2000))]));
+    console.log('Chromium hover',disabled?'disable':'enable',JSON.stringify(sample));
+    assert.ok(sample.correct&&sample.count>=15&&sample.last>=350&&sample.gap<80&&sample.min>=4.5);
+  }
+  } finally {await button('取消连接')}
+  });
   await button('设置');await has('还没录入');
   await button('录入 Key');
   const row=page.locator('.tc-ths');
+  const colors={};
   for(const [state,text] of Object.entries({empty:'还没录入',checking:'正在检查…',partial:'部分可用',invalid:'Key 无效',daily:'今天已停',offline:'连不上',ready:'正常'})){
     await page.evaluate(s=>{window.ths=s},state);
     await row.getByText(text,{exact:true}).waitFor();
+    colors[state]=await row.locator('small').evaluate(e=>getComputedStyle(e).color);
     assert.equal(await page.locator('input').count(),0);
     if(state==='checking')assert.equal(await row.locator('button:enabled').count(),0);
     if(state==='partial')await has('7 类能查，龙虎榜暂时查不到');
@@ -153,6 +216,9 @@ try{
       }
     }
   }
+  console.log('seven status colors',JSON.stringify(colors));
+  const muted='rgb(86, 96, 114)',warn='rgb(166, 74, 0)';
+  assert.deepEqual(colors,{empty:muted,checking:muted,partial:warn,invalid:'rgb(188, 33, 23)',daily:warn,offline:warn,ready:'rgb(0, 115, 69)'});
   await page.evaluate(()=>{end();mount('web')});
   await button('设置');await has('同花顺');await button('更换 Key');
   assert.equal(await page.locator('input').count(),0);

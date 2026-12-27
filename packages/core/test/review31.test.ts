@@ -46,6 +46,7 @@ it('时间包含采样时刻的本地偏移和毫秒，日汇总按 UTC',async()
  const k=await api.query('market.candles',{...q,interval:'1h'});
  expect(k.bars.at(-1)).toMatchObject({start:'2026-12-25T20:51:24-05:00',end:'2026-12-25T21:51:23.999-05:00'});
  expect(k.asOf).toBe(k.bars.at(-1).end);
+ expect(k.asOfAgeMinutes).toBe(0);
  const f=await api.query('market.funding',q);
  expect(f.special[0].time).toBe('2026-12-25T17:51:24-05:00');
  expect(f.daily.at(-1).dayUTC).toBe('2026-12-26');

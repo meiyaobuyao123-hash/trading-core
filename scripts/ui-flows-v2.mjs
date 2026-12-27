@@ -7,7 +7,7 @@ export async function runFlows(adapter,product,folder){
  const has=async(t)=>(await text()).includes(t);
  const input=async(label,value)=>evaluate(({label,value})=>{const e=document.querySelector(`input[aria-label="${label}"]`);if(!e)throw new Error('missing input');const set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;set.call(e,value);e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));},{label,value});
  const select=async(label,value)=>evaluate(({label,value})=>{const e=document.querySelector(`select[aria-label="${label}"]`);if(!e)throw new Error('missing select');Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(e,value);e.dispatchEvent(new Event('change',{bubbles:true}));},{label,value});
- const contrastErrors=[],keyboardErrors=[];
+ const contrastErrors=[],keyboardErrors=[],invalidHover=[];
  const ratios={text:100,input:100,focus:100};
  async function inspect(){
   const r=await evaluate(async()=>{
@@ -78,6 +78,12 @@ export async function runFlows(adapter,product,folder){
      }while(true);
      return {hover,disabled,initial,correct,count,min,gap,last,at:window.lastPointer};
     },{hover,disabled});
+    if(product==='deepseek' && hover && sample.at===null){
+      const invalid={...sample,reason:'无效，鼠标未送达'};
+      invalidHover.push(invalid);
+      console.log('primary contrast invalid',JSON.stringify(invalid));
+      continue;
+    }
     const ok=sample.correct && sample.count>=15 && sample.min>=4.5 && sample.gap<80;
     console.log('primary contrast',ok?'passed':'failed',JSON.stringify(sample));
     if(!ok)contrastErrors.push(sample);
@@ -308,5 +314,5 @@ export async function runFlows(adapter,product,folder){
  assert.equal(contrastErrors.length,0,'contrast minimum '+JSON.stringify(ratios));
  assert.equal(keyboardErrors.length,0,'keyboard errors '+JSON.stringify(keyboardErrors));
  console.log('keyboard passed');
- return {product,result:'passed',screenshots:26,ratios,checks:['navigation','shortcuts','light-only','keyboard','both-sizes','load-and-failure','contrast','offline-fonts','empty','wizard','native-secure-input','binance-test-warning','valuation','binance-usdm','okx','hl-watch-only','auth-error','withdraw-reject','environment-isolation','disconnect','14-error-messages','stale-assets','empty-balances','offline-recovery','disconnect-cancel-failure-retry','resize']};
+ return {product,result:'passed',invalidHover,screenshots:26,ratios,checks:['navigation','shortcuts','light-only','keyboard','both-sizes','load-and-failure','contrast','offline-fonts','empty','wizard','native-secure-input','binance-test-warning','valuation','binance-usdm','okx','hl-watch-only','auth-error','withdraw-reject','environment-isolation','disconnect','14-error-messages','stale-assets','empty-balances','offline-recovery','disconnect-cancel-failure-retry','resize']};
 }

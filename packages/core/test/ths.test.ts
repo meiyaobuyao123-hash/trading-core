@@ -285,3 +285,86 @@ it('盘前日期和来源时间互不混用，缓存有明确有效期',async()=
  const after=await go();expect(after.tradeDate).toBe(day);expect(after.session).toBe('休市');
  expect(get.mock.calls.filter(([u])=>u.pathname===paths.calendar)).toHaveLength(2);
 });
+
+
+it('选股快照新增证券绕过 HTTP 旧表缓存重新查一次，缺名跳过并报告',async()=>{
+ vi.useFakeTimers();vi.setSystemTime(at('15:06'));
+ const rows=stocks(5);
+ let tableCalls=0;
+ const http=async(u:URL)=>{
+   const r=check(u,'GET');
+   const data=r==='list'?{item:++tableCalls===1?rows.slice(0,1):[...rows.slice(0,3),{...rows[3],name:'   '}]}:
+     r==='stock'?{total:rows.length,item:rows}:demo(r);
+   return Response.json({code:0,data});
+ };
+ const provider=new Provider(new ThsHTTP(fake,new Limits(),http));
+ const pending=provider.run('cn_screen',{},sig).catch(e=>({error:e.message} as Row));
+ await vi.advanceTimersByTimeAsync(4000);
+ const out=await pending;
+ expect(out).toMatchObject({total:5,skippedMissingNames:2,matched:2});
+ expect(tableCalls).toBe(2);
+ expect(out.note).toContain('跳过 2 只');
+ expect(out.items.map((x:Row)=>x.code)).toEqual(['600000.SH','600002.SH']);
+ const repeat=await provider.run('cn_screen',{excludeST:false},sig);
+ expect(repeat.items).toHaveLength(3);
+ expect(tableCalls).toBe(2);
+});
+it('更新后名字补齐，不少报新证券',async()=>{
+ const rows=stocks(3);
+ let n=0;
+ const {run}=make(r=>r==='list'?{item:rows.slice(0,++n===1?1:3)}:r==='stock'?{total:3,item:rows}:demo(r));
+ const result=await run('screen');
+ expect(result).toMatchObject({skippedMissingNames:0,matched:2});
+ expect(n).toBe(2);
+});
+
+async function largeResult(kind:string,longURL=false){
+ vi.useFakeTimers();vi.setSystemTime(at('15:06'));
+ const root=mkdtempSync(join(tmpdir(),'ths-news-'));roots.push(root);mkdirSync(join(root,'logs'));
+ const store:Store=async()=>({state:'found',value:fake});
+ const items=Array.from({length:20},(_,i)=>({title:'标题'.repeat(50),seq:String(1000+i),time:1780000000,
+   pc_url:'https://example.org/'+(longURL?'a'.repeat(465):'news')+i,
+   [kind==='anomaly'?'analysis_content':'summary']:'快讯😀'.repeat(75)}));
+ const service=new Service(root,store,async u=>{
+   if(!(u instanceof URL))throw new Error('预期 URL 请求');
+   const route=check(u,'GET');
+   const data=['flash','news','notice','anomaly'].includes(route)?{items}:demo(route);
+   return Response.json({code:0,data});
+ });
+ await service.init();
+ const pending=service.query('cn_news',{kind,limit:20,code:codes[0]},sig);
+ await vi.advanceTimersByTimeAsync(5000);
+ return pending;
+}
+it.each(['flash','stock','notice','anomaly'])('20 条长新闻 %s 必须先缩摘要且计入整帧字节',async kind=>{
+ const result=await largeResult(kind);
+ expect(Buffer.byteLength(JSON.stringify({id:'a'.repeat(64),result})+'\n')).toBeLessThanOrEqual(16384);
+ expect(result).toMatchObject({returnedCount:20,truncated:true});
+ expect(result.items).toHaveLength(20);
+ expect(result.items.every((x:Row)=>x.summary.length>0&&[...x.summary].length<200&&!/[\ud800-\udfff]/u.test(x.summary))).toBe(true);
+ expect(result.items[19].seq).toBe('1019');
+});
+it('摘要缩短仍超长才减少条数，保序保留链接',async()=>{
+ const result=await largeResult('notice',true);
+ expect(result.items.length).toBeLessThan(20);
+ expect(result.items.length).toBeGreaterThan(0);
+ expect(result.returnedCount).toBe(result.items.length);
+ expect(result.items[0].link.endsWith('0')).toBe(true);
+ expect(Buffer.byteLength(JSON.stringify({id:'b'.repeat(64),result})+'\n')).toBeLessThanOrEqual(16384);
+});
+
+
+it('大批涨停池也要限制字节数，明确条数和截断状态',async()=>{
+ const root=mkdtempSync(join(tmpdir(),'ths-pool-'));roots.push(root);mkdirSync(join(root,'logs'));
+ const service=new Service(root,async()=>({state:'found',value:fake}),async u=>{
+   if(!(u instanceof URL))throw new Error('预期 URL 请求');
+   const route=check(u,'GET');
+   const data=route==='down'?{item:stocks(50).map(x=>({...x,limit_up_reason:'原因'.repeat(100)}))}:demo(route);
+   return Response.json({code:0,data});
+ });
+ await service.init();
+ const result=await service.query('cn_limit_up',{pool:'down',limit:50},sig);
+ expect(Buffer.byteLength(JSON.stringify({id:'b'.repeat(64),result})+'\n')).toBeLessThanOrEqual(16384);
+ expect(result.returnedCount).toBe(result.items.length);
+ expect(result.truncated).toBe(true);
+});

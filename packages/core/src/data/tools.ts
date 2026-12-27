@@ -96,15 +96,15 @@ export type Audit={ids:string[],fields:string[],bars?:any[],code?:number};
 export class Provider {
  private table=new Map<string,Row>();
  private expiry=0;
- private market?:{rows:Row[],reply:Reply,until:number};
+ private market?:{rows:Row[],reply:Reply,until:number,refreshedNames?:boolean};
  constructor(private http:Pick<ThsHTTP,'get'>){}
  async run(name:string,a:Row,signal:AbortSignal,audit?:Audit):Promise<Row>{
   validate(name,a);
   const now=Date.now();
   let base:Reply|undefined;
-  const read=async(route:Route,p:Params={},ttl=0)=>{
+  const read=async(route:Route,p:Params={},ttl=0,refresh=false)=>{
     signal.throwIfAborted();
-    const r=await this.http.get(route,p,signal,ttl);
+    const r=await this.http.get(route,p,signal,ttl,refresh);
     if(audit){
       audit.ids.push(r.requestId);
       const row=r.data.item?.[0]??r.data.items?.[0]??r.data.stock_items?.[0];
@@ -116,11 +116,11 @@ export class Provider {
   const date=cal.tradeDate;
   const ttl=(live:number,off=600)=>1000*Math.min(cal.live?live:off,Math.max(0,(cal.nextOpen-now)/1000));
   const wrap=(fields:Row,day=date,ref=base)=>({source:'同花顺',dataTime:iso(ref?.data.timestamp),fetchedAt:iso(ref?.fetchedAt),tradeDate:day,session:cal.session,...fields});
-  const load=async()=>{
-    if(this.expiry>now)return;
+  const load=async(refresh=false)=>{
+    if(!refresh&&this.expiry>now)return;
     const t=new Map<string,Row>();
     for(let offset=0;offset<100000;offset+=10000){
-      const rows=list((await read('list',{asset_type:typeset,offset,limit:10000},86400000)).item);
+      const rows=list((await read('list',{asset_type:typeset,offset,limit:10000},86400000,refresh)).item);
       for(const x of rows)if(code.test(x.thscode)&&types.includes(x.asset_type))t.set(x.thscode,x);
       if(rows.length<10000){guard(t.size,'同花顺代码表为空');this.table=t;this.expiry=now+86400000;return}
     }
@@ -260,10 +260,20 @@ export class Provider {
     snapshot={rows,reply:ref,until:cal.live?now+60000:cal.nextOpen};
     if(!audit)this.market=snapshot;
   }
-  let picks=snapshot.rows.map(x=>{
-    const name=this.table.get(x.thscode)?.name;
-    guard(typeof name==='string','代码表缺少股票名称，无法验证 ST');
-    return {...price(x),name,pe:null as number|null,pb:null as number|null};
+  const stockName=(x:Row)=>{
+    const entry=this.table.get(x.thscode);
+    return entry?.asset_type==='a-share'&&typeof entry.name==='string'?entry.name.trim():'';
+  };
+  // The snapshot is complete at this point. A missing name is not a missing page.
+  if(!snapshot.refreshedNames&&snapshot.rows.some(x=>!stockName(x))){
+    await load(true);
+    snapshot.refreshedNames=true;
+  }
+  let skippedMissingNames=0;
+  let picks=snapshot.rows.flatMap(x=>{
+    const name=stockName(x);
+    if(!name){skippedMissingNames++;return []}
+    return [{...price(x),name,pe:null as number|null,pb:null as number|null}];
   }).filter(x=>(a.excludeST===false||!/^([*＊]|S)?ST/i.test(x.name))&&inRange(x.changePct,a.minChangePct,a.maxChangePct)
      &&inRange(x.price,a.minPrice,a.maxPrice)&&inRange(x.turnover,a.minTurnover,a.maxTurnover))
     .sort((x,y)=>(y.turnover??-1)-(x.turnover??-1));
@@ -281,6 +291,9 @@ export class Provider {
   }
   const get=(x:Row)=>x[sort]??-Infinity;
   const items=picks.sort((x,y)=>get(y)-get(x)).slice(0,a.limit??10).map(x=>({code:x.code,name:x.name,price:x.price,turnover:x.turnover,changePct:x.changePct,pe:x.pe,pb:x.pb}));
-  return wrap({items,missing,total:snapshot.rows.length,filtered:before,matched:picks.length,note:audit?'自检只查第一页':need&&before>100?'估值只检查成交额最大的 100 只':null},date,snapshot.reply);
+  const notes=[audit?'自检只查第一页':'',need&&before>100?'估值只检查成交额最大的 100 只':'',
+    skippedMissingNames?'更新代码表后仍缺少名称，已跳过 '+skippedMissingNames+' 只':''];
+  return wrap({items,missing,total:snapshot.rows.length,filtered:before,matched:picks.length,skippedMissingNames,
+    note:notes.filter(Boolean).join('。')||null},date,snapshot.reply);
  }
 }

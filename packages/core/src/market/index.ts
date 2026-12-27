@@ -11,7 +11,7 @@ export class Markets {
     const [key,args]=parse(method,input);
     const {source,market,coins}=args;
     if(source==='binance')this.bn.check();
-    return this.cache.get(JSON.stringify([key,args]),durations[key],signal,async s=>{
+    const result=await this.cache.get(JSON.stringify([key,args]),durations[key],signal,async s=>{
       const bn=source==='binance';
       let data;
       try{data=await (bn?this.bn:this.hl).query(key,args,s)}
@@ -20,5 +20,10 @@ export class Markets {
       return present({source,market,symbol:symbols.length>1?symbols:symbols[0],quote:bn?'USDT':'USDC',environment:'live',
         fetchedAt:Date.now(),stale:false,...data});
     });
+    if(key!=='candles')return result;
+    // Keep the source timestamp immutable. Age can cross a minute inside the 15 s cache TTL.
+    const age=result.asOf==null?null:Math.max(0,Math.floor((Date.now()-Date.parse(result.asOf))/60000));
+    if(!Object.hasOwn(result,'asOfAgeMinutes'))result.asOfAgeMinutes=age;
+    return result.asOfAgeMinutes===age?result:{...result,asOfAgeMinutes:age};
   }
 }
