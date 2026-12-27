@@ -217,3 +217,56 @@ it('止损-4 限价模拟仓位首次出现时同步绑定保护，平仓后不�
  await tick(94);expect(row().paper.qty).toBe('0');await tick(90);
  expect(s.paper.recent([row()],'fills')).toHaveLength(2)
 });
+
+it('定投-2 盘口仅部分满足时一分钟后重试，最多两次不透支',async()=>{
+ const row=await open('recurring',{every:'hours',hours:1,times:3,amount:100});
+ size='0.15';await tick(100,3600000);
+ expect(row().paper.qty).toBe('0.15');
+ await tick(100,57000);expect(row().paper.qty).toBe('0.15');
+ await tick(100,3000);expect(row().paper.qty).toBe('0.3');
+ await tick(100,60000);expect(row().paper.qty).toBe('0.45');
+ await tick(100,60000);expect(row().paper.qty).toBe('0.45');
+ expect(row().paper.index).toBe(1)
+});
+it('移动-1/2/4 空头以最低价跟踪，反弹只平空一次',async()=>{
+ await open('order',{kind:'single',action:'open_short',orderType:'market',amount:100});
+ await tick(100);
+ const row=await open('order',{kind:'trailing',trailPct:5},'follow');
+ await tick(80);expect(row().paper.stop).toBe('84');
+ await tick(83);expect(row().paper.stop).toBe('84');
+ await tick(85);await tick(90);
+ expect(row().paper.qty).toBe('0');expect(row().state).toBe('已结束')
+});
+it('移动-6 既有固定保护早于回撤线时以更严格价格退出',async()=>{
+ const original=await open('order',{kind:'single',action:'open_long',orderType:'market',amount:100,stopLossPrice:97});
+ await tick(100);b.tx(()=>s.paper.command(original(),'stop'));
+ const row=await open('order',{kind:'trailing',trailPct:6},'follow');
+ await tick(101);expect(+row().paper.stop).toBe(97);
+ await tick(96);await tick(90);
+ expect(row().paper.qty).toBe('0');expect(row().state).toBe('已结束')
+});
+it('单笔-3 市价部分成交立即保护，取消余量，通知成交数量',async()=>{
+ const row=await open('order',{kind:'single',action:'open_long',orderType:'market',amount:100,stopLossPct:10});
+ size='0.6';await tick(100);
+ expect(s.watch.inbox().some((x:any)=>x.msg.includes('0.6'))).toBe(true);
+ expect(+row().paper.stop).toBe(90);expect(row().paper.qty).toBe('0.6');
+ size='100';await tick(100);expect(row().paper.qty).toBe('0.6');
+ await tick(89);expect(row().paper.qty).toBe('0')
+});
+it('网格-3/5/8/18 同距离选低价，出界不移动区间，最后一档后无买单',async()=>{
+ const row=await open('grid',{lower:85,upper:125,amount:1000,market:'spot',direction:'long',grids:4,spacing:'arithmetic'});
+ expect(row().paper.blank).toBe(1);
+ await tick(100);await tick(84);
+ const p=row().paper;
+ expect(p.points).toEqual(['85','95','105','115','125']);
+ expect(p.blank).toBe(0);expect(p.orders.every((o:any)=>o.side===-1)).toBe(true);
+ expect(+p.floating).toBeLessThan(0);
+ expect(s.watch.inbox().some((x:any)=>x.msg.includes('离开区间'))).toBe(true)
+});
+it('补仓-3/6 最后一档外的止损和启动时的全额占用',async()=>{
+ const plan={firstAmount:100,addAmount:80,direction:'long',stepPct:5,maxAdds:3,takeProfitPct:5,rounds:1};
+ await expect(open('dca',{...plan,stopLossPct:14})).rejects.toThrow('第 3 档');
+ const row=await open('dca',{...plan,stopLossPct:20});
+ expect(row().paper.cap).toBe('340');
+ expect(+s.paper.balance().available).toBe(9660)
+});
