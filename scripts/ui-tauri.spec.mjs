@@ -155,5 +155,9 @@ describe('DeepSeek M1 native client',()=>{it('navigation, wizard, assets and rea
    issues.push(error);
  }
  if(issues.length){fs.writeFileSync('test-artifacts/ordinary-ui-failure','1');throw issues[0];}
+ if(process.env.DSH_UI_REVIEW==='1'){
+   const {reviewNative}=await import('./acceptance/native.mjs');
+   await reviewNative(browser,status,resize,dir);
+ }
  fs.writeFileSync('test-artifacts/deepseek-ui.json',JSON.stringify({...result,max,harnessEmbedded:true,screenshots:count},null,2));
 });});

@@ -42,3 +42,10 @@ run 是本轮打印的目录名。report 在时间未满、账本不一致、四
 node scripts/acceptance/ui.mjs 使用阻断外部请求的隔离浏览器。需同时检出总体方案仓库以读取原稿，仅在测试时使用。拼图左为原图，右为当前组件。宽度与高度使用 CSS 像素，不为对齐而拉伸原图。
 
 对话执行入口 scripts/dialogues.mjs 的 plan(round) 仅计算预算。run 一次只能提交一遍。驱动必须隔离、仅模拟，fresh 和 freshExtra 分别开启主、补充会话，requestCount 是底层传输尝试的单调计数，包含重试和工具返回后的模型请求。由宿主展示本遍报告并保存回执，收到新一遍明确同意后才可继续。禁止从本目录直接调用模型。
+
+## 0.10.0 回归
+
+- `node scripts/acceptance/legacy.mjs` 用本地 Git 中 0.9.0 对应的源码启动合成策略与提醒，写入草稿和判断，再用本分支打开同一份测试库并继续操作。只执行 SQLite 模拟盘。
+- `node scripts/acceptance/live.mjs` 仅在本轮未触发数据源停用时运行一次。HTTP 403、451 会写入本地停止标记，后续不再向该来源发送请求。只测试公开接口。
+- `node scripts/acceptance/ui.mjs` 使用与客户端共用的场景，设置网页版桥接，生成 56 张拼图。涉及原生凭据输入的步骤只验证交接行为。
+- 测试 App 在单独的调试目录构建。开启 DSH_UI_REVIEW=1 的 M1 隔离验收用 WDIO 读取实际 WKWebView 尺寸，并保存 62 张页面截图。安全扫描通过后才能导出。用 `node scripts/acceptance/ui.mjs native ui-review-run-<本次编号>` 与同一套设计稿拼合。测试页面只接合成桥，不参与发行构建。
