@@ -53,6 +53,20 @@ window.mount=(mode)=>{
     return {state:window.ths||'empty',checked:'2026-12-26T14:32:00+08:00',failed:window.ths==='partial'?['cn_dragon_tiger']:[]};
   },open:async()=>calls.push('open'),status:async()=>window.state||'ready'};
   if(mode==='web')portal.handoff=async input=>calls.push('handoff:'+input.venue);
+  if(mode==='securities'){
+    portal.strategy=async({op})=>op==='paper'?{
+      balance:{cash:10000,locked:0,floating:0,available:10000},limits:{},journal:{total:0,judged:0,items:[]},fills:[],events:[]
+    }:{items:[],events:[]};
+    portal.sources=async({op})=>{
+      calls.push('extra:'+op);
+      if(op==='view'&&window.failView)throw Error('offline');
+      if(op==='privacy')return {enabled:false,securities:false};
+      if(op==='inspect')return {options:[]};
+      return {ht:'未连接',opend:{configured:true,stale:true,state:'已连接',items:['live','test'].map(env=>({
+        env,suffix:'样例',currency:1,balance:1,positions:[{name:env==='live'?'合成证券':'合成测试持仓',qty:2,value:30,pnl:1}],orders:[]
+      }))},fund:{state:'已连接',items:[{name:'合成基金',value:3,qty:1,pnl:1,daily:0}]}};
+    };
+  }
   window.end=mountTradingShell(document.querySelector('#app'),bridge,{portal:mode==='local'?undefined:portal,
     productName:'合成',onPage:name=>calls.push('page:'+name),agentPane:document.createElement('div'),openGuide:url=>calls.push(new URL(url).hostname),
     onAgentLayout:(_,visible)=>calls.push('agent:'+visible),openAgentSettings:()=>calls.push('settings')});
@@ -222,6 +236,34 @@ try{
   await page.evaluate(()=>{end();mount('web')});
   await button('设置');await has('同花顺');await button('更换 Key');
   assert.equal(await page.locator('input').count(),0);
+  // A synthetic read-only connection can coexist with no exchange connection.
+  await page.evaluate(()=>{end();fill(0);mount('securities')});
+  await button('交易所');await has('证券');
+  assert.equal(await page.locator('.tc-empty').count(),0);
+  await button('连接账户');
+  assert.equal(await page.locator('.ma-source-list button').count(),1);
+  await page.locator('.ma-source-list button').first().click();await has('连接富途');await button('取消');
+  await button('实盘');await button('连接账户');
+  assert.equal(await page.locator('.ma-source-list button').count(),2);
+  await page.locator('.ma-source-list button').last().click();await has('连接同花顺基金');await button('取消');
+  await button('资产');await button('证券和基金');await has('合成基金');
+  await has('合成证券');await has('证券数据已过期');
+  assert.ok(!await page.getByText('合成测试持仓').count());
+  await button('刷新');await page.waitForFunction(()=>calls.includes('extra:refresh'));
+  await button('测试网');await has('合成测试持仓');
+  await page.getByText('合成基金').waitFor({state:'detached'});
+  await button('加密');await has('还没有可查看的资产');
+  await page.evaluate(()=>{window.failView=true;dispatchEvent(new Event('moneyagent:account'))});
+  await has('证券和基金数据未更新');
+  await page.evaluate(()=>{window.failView=false;dispatchEvent(new Event('moneyagent:account'))});
+  await page.getByText('证券和基金数据未更新').waitFor({state:'detached'});
+  await button('策略');await has('没有符合条件的策略');
+  await button('前往 Agent');await page.waitForFunction(()=>calls.filter(x=>x.startsWith('page:')).at(-1)==='page:agent');
+  await button('记录');await has('还没有事件');
+  await button('去聊天设置提醒');
+  await button('设置');await has('账户隐私');await has('参考限额');
+  assert.equal(await page.getByRole('checkbox',{name:'让 AI 看到我的余额和持仓'}).isChecked(),false);
+  console.log('read-only source / recovery / environment filters / strategy event entry PASS');
   await page.evaluate(()=>end());
   assert.deepEqual(errors,[]);
   console.log('account filters / portal / desktop handoff / clean unmount PASS');

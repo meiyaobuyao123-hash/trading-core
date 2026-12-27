@@ -248,7 +248,7 @@ body,h1,h2,h3,p,ol{margin:0}
 .ma-notify{max-width:36%;text-align:left;text-overflow:ellipsis;overflow:hidden;white-space:nowrap;color:#1647b4;background:#eef4ff}
 .ma-watch header,.ma-list dl>div,.ma-watch article{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 0;border-bottom:1px solid var(--tc-line)}
 .ma-watch article{justify-content:flex-start}.ma-watch time,.ma-list dt{font-size:12px;color:var(--tc-muted);font-variant-numeric:tabular-nums}
-.ma-list{margin-top:20px;display:grid;grid-template-columns:minmax(220px,30%) 1fr;gap:24px}.ma-list>div button{display:grid;grid-template-columns:1fr auto;text-align:left;width:100%;padding:14px;gap:6px;margin-bottom:6px}
+.ma-list{margin-top:20px;display:grid;grid-template-columns:minmax(220px,30%) 1fr;gap:24px}.tc-shell .ma-list>div button{display:grid;height:auto;white-space:normal;overflow-wrap:anywhere;grid-template-columns:minmax(0,1fr) auto;text-align:left;width:100%;padding:14px;gap:6px;margin-bottom:6px}
 .ma-list>div button[aria-pressed=true]{background:#edf3ff;color:#144295}.ma-list small{grid-column:1/-1}.ma-list dd{font-variant-numeric:tabular-nums}
 .ma-list>section{padding:16px 20px;border:1px solid var(--tc-line);border-radius:12px;background:white}.ma-list>section button{margin-right:8px}
 
@@ -274,3 +274,15 @@ body,h1,h2,h3,p,ol{margin:0}
 .ma-paper input{min-width:0;border:1px solid var(--tc-border-input);border-radius:7px;padding:9px}
 .ma-paper .ma-review{background:#f1f5ff;padding:14px;border-radius:10px;margin-top:10px}
 .ma-paper article{border-top:1px solid #ecedf0;padding-block:8px}
+
+.tc-preferences .ma-paper .ma-settings{display:grid;grid-template-columns:repeat(auto-fit,minmax(116px,1fr));gap:12px}
+.ma-paper .ma-settings label{max-width:none}
+.ma-paper .ma-settings input{width:100%}
+.tc-preferences .ma-paper button,.tc-preferences .ma-privacy button{float:none}
+.tc-preferences .ma-paper button+button,.tc-preferences .ma-privacy button+button{margin-inline-start:8px}
+.tc-shell .ma-privacy{display:grid;gap:8px;border-bottom:1px solid var(--tc-line-soft);padding-bottom:20px}
+.tc-shell .ma-privacy label{display:flex;align-items:center;gap:8px;margin-top:8px}
+.tc-shell .ma-privacy input[type=checkbox]{width:16px;height:16px;margin:0;padding:0;accent-color:var(--tc-accent)}
+.tc-shell .ma-privacy label+p{margin-left:24px;color:var(--tc-muted)}
+.tc-shell .ma-privacy [role=group]{padding:14px;border:1px solid var(--tc-border);border-radius:10px}
+.tc-shell .ma-privacy [role=group] p{margin-bottom:10px}

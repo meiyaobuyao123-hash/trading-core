@@ -5,6 +5,7 @@ import {strict as assert} from 'node:assert';
 import {mkdir,readFile} from 'node:fs/promises';
 const manifest=JSON.parse(await readFile('packages/core/src/entrances.json'));
 const count=manifest.tools.length;
+const clipErrors=[];
 const out='.build/component-'+count;
 await mkdir(out,{recursive:true});
 const s=await build({stdin:{resolveDir:process.cwd(),contents:`
@@ -55,6 +56,26 @@ try{
      await page.waitForTimeout(130);
      assert.ok(!await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1||[...document.querySelectorAll('.tc-main')].some(m=>m.scrollWidth>m.clientWidth+1)));
      assert.doesNotMatch(await page.locator('body').innerText(),/Invalid Date|NaN/);
+     const faults=await page.evaluate(()=>{
+       const out=[];
+       for(const [parent,child] of [['.ma-list>div button','small'],['.tc-preferences .ma-paper','button']]){
+         for(const row of document.querySelectorAll(parent)){
+            const p=row.getBoundingClientRect();
+            for(const node of row.querySelectorAll(child)){
+              const c=node.getBoundingClientRect();
+              if(c.bottom>p.bottom+1||c.top<p.top-1||c.x<p.x-1||c.right>p.right+1)out.push([parent,child,'overflow',Math.round(c.bottom-p.bottom)]);
+            }
+         }
+       }
+       for(const box of document.querySelectorAll('.tc-ths input[type=checkbox]')){
+         const text=document.createRange();text.selectNodeContents(box.closest('label').lastChild);
+         const a=box.getBoundingClientRect(),b=text.getBoundingClientRect();
+         const delta=Math.abs(a.y+a.height/2-b.y-b.height/2);
+         if(delta>2)out.push(['checkbox','center',Math.round(delta)]);
+       }
+       return out;
+     });
+     clipErrors.push(...faults.map(f=>[mode,width,name,...f]));
      await page.screenshot({path:out+'/'+mode+'-'+width+'-'+name+'.png'});
    };
    await button('策略');await show('等待价格突破');
@@ -107,5 +128,6 @@ try{
   await page.evaluate(()=>window.end());
  }
  assert.deepEqual(errors,[]);
+ assert.deepEqual(clipErrors,[]);
  console.log('两种外壳 × 两个尺寸 · 操作与滚动检查通过',count);
 }finally{await browser.close()}

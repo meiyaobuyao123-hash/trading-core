@@ -173,7 +173,7 @@ export function Privacy({call,browser}:{call:Sources,browser:boolean}){
    try{set(await call({op:'share',enabled,securities,approved:true}))}
    catch{fail('未能保存开关，请重新打开设置核对。')}finally{pending(false)}
  }
- return <section className="tc-ths"><h3>账户隐私</h3>
+ return <section className="tc-ths ma-privacy"><h3>账户隐私</h3>
    {browser?<p>请在客户端管理 AI 读取账户的权限。开关同时适用于两个入口。</p>:<>
    <label><input type="checkbox" disabled={!access||busy} checked={!!access?.enabled} onChange={e=>share(e.currentTarget.checked,false)}/> 让 AI 看到我的余额和持仓</label>
    <p>打开后，余额、持仓和普通挂单会随对话发给 DeepSeek 的模型。关闭仅阻止新的查询，无法收回已发送的内容。</p>
