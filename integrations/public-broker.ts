@@ -13,6 +13,26 @@ import type {Fields} from '../packages/core/src/strategy/evidence.js';
 const market=new Markets(),active=new Queue(),instance=randomUUID();
 const max=16384;
 process.umask(0o077);
+const summaryJobs=new Map<string,(v:any)=>void>();
+let ask:Socket|undefined;
+if(process.env.MONEYAGENT_SUMMARY==='1'){
+  for(const fd of [11,12])ensure(fstatSync(fd).isFIFO());
+  ask=new Socket({fd:12,writable:true,readable:false});
+  createInterface({input:new Socket({fd:11,writable:false,readable:true})}).on('line',line=>{
+    if(Buffer.byteLength(line)>16000)return;
+    try{const r=JSON.parse(line);summaryJobs.get(r.id)?.(r.value)}catch{}
+  });
+}
+function summary(section:string){
+ const output=ask;
+ if(!output)return {state:'没有打开'};
+ return new Promise((resolve,reject)=>{
+   const id=randomUUID();
+   const t=setTimeout(()=>{summaryJobs.delete(id);reject(Error('账户摘要暂不可用'))},5000);
+   summaryJobs.set(id,v=>{clearTimeout(t);summaryJobs.delete(id);resolve(v)});
+   output.write(JSON.stringify({id,section})+'\n');
+ });
+}
 const allowed=new Set([...draftKinds.map(k=>'draft_'+k),'journal_add','journal_list','journal_close','draft_update','draft_discard','strategy_status','strategy_change','strategy_pause','strategy_stop']);
 const requests=new Map<string,(v:any)=>void>();
 let sendCN:Socket|undefined;
@@ -92,6 +112,12 @@ async function handle(row:Buffer){
     id=item.id;
     if(item.method==='cancel'){
       ensure(!('args' in item));active.cancel(id);return;
+    }
+    if(item.method==='account_overview'){
+      shape(item.args,['section']);
+      const section=item.args.section??'all';
+      ensure(['all','balances','orders','positions'].includes(section),'请选择余额、持仓、挂单或全部');
+      return active.add(id,async()=>summary(section),r=>send(id,r));
     }
     if(allowed.has(item.method)){
       const service=engine;

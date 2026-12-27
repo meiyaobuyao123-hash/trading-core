@@ -92,7 +92,14 @@ try{
       if(mode==='desktop'){
         const box=page.getByRole('checkbox',{name:'让 AI 看到我的余额和持仓'});
         assert.equal(await box.isChecked(),false);
-        page.once('dialog',d=>d.accept());await box.check();await box.uncheck();
+        await box.click();await button('取消共享');assert.equal(await box.isChecked(),false);
+        await box.click();await button('确认共享');
+        await page.waitForFunction(()=>document.querySelector('.tc-ths input[type=checkbox]:checked'));
+        const more=page.getByRole('checkbox',{name:'另含证券和基金持仓'});
+        assert.equal(await more.isChecked(),false);
+        await more.click();await button('确认共享');
+        await page.waitForFunction(()=>document.querySelectorAll('.tc-ths input[type=checkbox]:checked').length===2);
+        await box.uncheck();assert.equal(await more.isChecked(),false);
       }else assert.equal(await page.getByRole('checkbox',{name:'让 AI 看到我的余额和持仓'}).count(),0);
     }
    }

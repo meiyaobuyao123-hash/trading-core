@@ -1,5 +1,27 @@
 import {Holdings} from './holdings.js';
 import {terminatePanels} from './provider-native.js';
+import {overview,sharing} from '../packages/core/src/overview.js';
+import {stateFile} from './providers.js';
+let gate:ReturnType<typeof stateFile>|undefined;
+let epoch=0;
+async function source(input:any){
+ if(!['privacy','share','summary'].includes(input?.op))return (holdings??=new Holdings(data)).action(input);
+ const prefs=(gate??=stateFile(path.join(data,'trading'),'overview'));
+ const permission=()=>sharing(prefs.get('shared'));
+ if(input.op==='privacy')return permission();
+ if(input.op==='share'){
+   if(typeof input.enabled!=='boolean'||typeof input.securities!=='boolean'||input.approved!==true)throw Error();
+   epoch++;
+   prefs.put('shared',sharing(input));
+   return permission();
+ }
+ const granted=permission(),revision=epoch;
+ if(!granted.enabled)return {state:'没有打开'};
+ const extra=granted.securities&&['all','positions'].includes(input.section)?await (holdings??=new Holdings(data)).action({op:'view'}):undefined;
+ const view=await service.view();
+ if(epoch!==revision)return {state:'没有打开'};
+ return overview(granted,input.section,view,extra);
+}
 let holdings:Holdings|undefined;
 import { createInterface } from 'node:readline';
 import path from 'node:path';
@@ -21,7 +43,7 @@ lines.on('line', line => {
   let request: any; try { request = JSON.parse(line); } catch { return; }
   if(request?.method==='externalHoldings'&&bundle==='com.wenruiwei.tradingagent.deepseek'&&/^[a-f0-9-]{36}$/.test(request.id)){
     const id=request.id;
-    void Promise.resolve().then(()=> (holdings??=new Holdings(data)).action(request.args?.[0])).then(
+    void Promise.resolve().then(()=> source(request.args?.[0])).then(
       result=>process.stdout.write(JSON.stringify({id,result})+'\n'),
       ()=>process.stdout.write(JSON.stringify({id,error:{message:'未完成，请检查 OpenD 登录状态或重新扫码'}})+'\n'));
     return

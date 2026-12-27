@@ -10,13 +10,13 @@ const reads: Record<string, number> = {
   '/sapi/v1/account/apiRestrictions': 1,
   '/api/v3/account': 20, '/api/v3/openOrders': 80, '/api/v3/time': 1,
   '/api/v3/exchangeInfo': 20, '/api/v3/ticker/price': 4,
-  '/fapi/v3/account': 5, '/fapi/v3/positionRisk': 5, '/fapi/v1/openOrders': 40,
+  '/fapi/v3/account': 5, '/fapi/v3/positionRisk': 5, '/fapi/v1/symbolConfig': 5, '/fapi/v1/openOrders': 40,
   '/fapi/v1/time': 1, '/fapi/v1/exchangeInfo': 1, '/fapi/v2/ticker/price': 2,
   '/api/v5/account/config': 1, '/api/v5/account/balance': 1,
   '/api/v5/account/positions': 1, '/api/v5/trade/orders-pending': 1,
   '/api/v5/public/time': 1, '/api/v5/public/instruments': 1, '/api/v5/market/tickers': 1
 };
-const info = new Set(['meta', 'spotMeta', 'allMids', 'clearinghouseState', 'frontendOpenOrders']);
+const info = new Set(['meta', 'spotMeta', 'allMids', 'clearinghouseState', 'frontendOpenOrders', 'userAbstraction', 'spotClearinghouseState']);
 const query = new Set(['timestamp', 'recvWindow', 'signature', 'symbol', 'instType', 'limit', 'after', 'before', 'omitZeroBalances']);
 export function assertReadRequest(input: ConnectionInput, url: string, method: string, body?: string): number {
   let u: URL; try { u = new URL(url); } catch { throw new CoreError('INVALID_INPUT'); }
@@ -26,7 +26,7 @@ export function assertReadRequest(input: ConnectionInput, url: string, method: s
     let data: any; try { data = JSON.parse(body ?? ''); } catch { throw new CoreError('INVALID_INPUT'); }
     if (!info.has(data.type) || Object.keys(data).some(k => !['type', 'user', 'dex'].includes(k))
       || ('user' in data && data.user !== input.address) || (data.dex !== undefined && data.dex !== '')) throw new CoreError('INVALID_INPUT');
-    if (['clearinghouseState', 'frontendOpenOrders'].includes(data.type) && data.user !== input.address) throw new CoreError('INVALID_INPUT');
+    if (['clearinghouseState', 'frontendOpenOrders', 'userAbstraction', 'spotClearinghouseState'].includes(data.type) && data.user !== input.address) throw new CoreError('INVALID_INPUT');
     return ['allMids', 'clearinghouseState'].includes(data.type) ? 2 : 20;
   }
   if (method !== 'GET' || body || !Object.hasOwn(reads, u.pathname) || [...u.searchParams.keys()].some(k => !query.has(k))) throw new CoreError('INVALID_INPUT');

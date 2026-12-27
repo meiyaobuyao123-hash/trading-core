@@ -29,6 +29,7 @@ export const fixture = (url:string, init?:RequestInit): unknown => {
  if(p.endsWith('/market/tickers'))return {code:'0',data:[{instId:'BTC-USDT',last:'60000',ts:String(Date.now())}]};
  if(p==='/info'){
   const type=JSON.parse(String(init?.body)).type;
+  if(type==='userAbstraction')return 'default';
   if(type==='clearinghouseState')return {marginSummary:{accountValue:'125'},withdrawable:'100',assetPositions:[{position:{coin:'BTC',szi:'0.1',entryPx:'60000',unrealizedPnl:'5',liquidationPx:null,leverage:{type:'cross',value:2}}}]};
   if(type==='frontendOpenOrders')return [{coin:'BTC',oid:'1',side:'B',orderType:'Limit',limitPx:'60000',origSz:'1',sz:'0.5',timestamp:1}];
   if(type==='spotMeta')return {tokens:[{index:0,name:'USDC'},{index:1,name:'USDT'}],universe:[{name:'@1',tokens:[1,0]}]};

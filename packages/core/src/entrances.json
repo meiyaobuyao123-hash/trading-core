@@ -31,6 +31,7 @@
     "trading"
   ],
   "tools": [
+    "account_overview",
     "ask_user_question",
     "cn_candles",
     "cn_dragon_tiger",

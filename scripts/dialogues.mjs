@@ -80,6 +80,8 @@ batch('journal_add',symbols.map(x=>'请记录我的判断，'+x+' 永续合约�
 batch('journal_list',['最近的判断正确率？','有多少条未结算？','只看 ETH 的历史判断。','样本足够吗？']);
 batch('journal_close',['提前结束刚记录的那条判断，用程序结算。']);
 
+batch('account_overview',['账户余额是多少？','我有哪些持仓？','查挂单和止损覆盖。','查询证券和基金。','我有 BTC 现货吗？','是否能确认没有条件单？','测试和实盘有哪些区别？','分别列出不同币种。','查永续仓位方向。','有没有没拿到的数据？']);
+
 export async function additional(start){
  const failures=[];
  for(const item of extraCases){

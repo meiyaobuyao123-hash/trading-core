@@ -155,3 +155,31 @@ export function EquityView({data,env}:{data:Row,env:string}){
  <footer>富途 {labelTime(data.opend?.at)}{env==='live'&&' · 同花顺基金 '+labelTime(data.fund?.at)+' · 净值每个交易日更新一次，不是实时价格。'}</footer>
  </div>
 }
+
+export function Privacy({call,browser}:{call:Sources,browser:boolean}){
+ const [ask,review]=useState<{enabled:boolean,securities:boolean}>();
+ const [access,set]=useState<Row>(),[busy,pending]=useState(false),[error,fail]=useState('');
+ useEffect(()=>{
+   if(browser)return;
+   let closed=false;
+   call({op:'privacy'}).then(v=>{if(!closed)set(v)},()=>{if(!closed)fail('读取开关失败，请重新打开设置。')});
+   return ()=>{closed=true};
+ },[call,browser]);
+ async function share(enabled:boolean,securities:boolean,approved=false){
+   if(!access||busy)return;
+   if(!approved&&(enabled&&!access.enabled||securities&&!access.securities)){review({enabled,securities});return}
+   review(undefined);
+   pending(true);fail('');
+   try{set(await call({op:'share',enabled,securities,approved:true}))}
+   catch{fail('未能保存开关，请重新打开设置核对。')}finally{pending(false)}
+ }
+ return <section className="tc-ths"><h3>账户隐私</h3>
+   {browser?<p>请在客户端管理 AI 读取账户的权限。开关同时适用于两个入口。</p>:<>
+   <label><input type="checkbox" disabled={!access||busy} checked={!!access?.enabled} onChange={e=>share(e.currentTarget.checked,false)}/> 让 AI 看到我的余额和持仓</label>
+   <p>打开后，余额、持仓和普通挂单会随对话发给 DeepSeek 的模型。关闭仅阻止新的查询，无法收回已发送的内容。</p>
+   <label><input type="checkbox" disabled={!access?.enabled||busy} checked={!!access?.securities} onChange={e=>share(true,e.currentTarget.checked)}/> 另含证券和基金持仓</label>
+   <p>只分享名称、数量、成本和盈亏。</p>
+   {ask&&<div role="group" aria-label="确认共享范围"><p>{ask.securities?'证券和基金的名称、数量、成本和盈亏':'各交易所的余额、持仓和挂单'}会随对话发给 DeepSeek 的模型。两个入口都会生效，确认允许吗？</p><button onClick={()=>review(undefined)}>取消共享</button> <button className="tc-primary" onClick={()=>share(ask.enabled,ask.securities,true)}>确认共享</button></div>}
+   {error&&<p role="alert">{error}</p>}</>}
+ </section>;
+}

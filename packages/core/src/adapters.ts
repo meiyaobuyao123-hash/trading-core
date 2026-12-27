@@ -2,6 +2,7 @@ import { binance, okx } from 'ccxt';
 import type { ConnectionInput, Credential, Permission, ReadAdapter, Snapshot, Price } from './types.js';
 import { permission, TEST_WARNING } from './permissions.js';
 import { Network, ORIGINS } from './network.js';
+import { decimal,sub } from './valuation.js';
 import { estimateUsdt } from './valuation.js';
 import { CoreError } from './errors.js';
 import * as p from './parsers.js';
@@ -87,7 +88,7 @@ export class Adapter implements ReadAdapter {
     return permission(this.input, response);
   }
   async snapshot(signal: AbortSignal): Promise<Snapshot> {
-    const now = Date.now(); let balances; let positions; let orders; let prices: Price[] = [];
+    const now = Date.now(); let balances:Snapshot['balances']; let positions; let orders; let prices: Price[] = [];
     const warnings: string[] = []; let partial = false; let identity: string | undefined;
     function rows<T>(name:string,items:unknown,parse:(row:any)=>T[],exclude=(row:any)=>false){
       const values:T[]=[];let missed=0;
@@ -114,6 +115,19 @@ export class Adapter implements ReadAdapter {
       if (account.uid !== undefined) identity = String(account.uid);
       // 不能确定UID时不猜账户所有权，服务层会阻止同分区的不明重复连接。
       positions = spot ? [] : rows('仓位',await this.get('positionRisk','fapiPrivateV3',signal),v=>p.binancePositions([v]),v=>/^0(?:\.0+)?$/.test(v.positionAmt));
+      if(!spot&&positions.some(p=>!p.leverage||!p.marginMode)){
+        try{
+          const settings=new Map(p.array(await this.get('symbolConfig','fapiPrivate',signal)).map(s=>[s.symbol,s]));
+          for(const position of positions){
+            const cfg=settings.get(position.market);
+            if(!cfg)continue;
+            if(!position.leverage&&Number(cfg.leverage)>0)position.leverage=decimal(cfg.leverage);
+            position.marginMode??=cfg.marginType==='CROSSED'?'cross':cfg.marginType==='ISOLATED'?'isolated':undefined;
+          }
+        }catch{if(signal.aborted)throw new CoreError('CANCELED')}
+        const missing=positions.filter(p=>!p.leverage||!p.marginMode).length;
+        if(missing){partial=true;warnings.push(missing+' 个仓位缺少杠杆或保证金模式，请在交易所核对。')}
+      }
       orders = rows('挂单',await this.get('openOrders', spot ? 'private' : 'fapiPrivate', signal),o=>p.binanceOrders([o]));
       if (this.input.environment === 'test') warnings.push(TEST_WARNING);
       await priced(async()=>{
@@ -142,7 +156,22 @@ export class Adapter implements ReadAdapter {
       identity = this.input.address;
       const data = await this.info('clearinghouseState', signal, true);
       balances=data?.marginSummary?.accountValue!=null?p.hlBalances(data,now):[];
-      if(!balances.length||data.unifiedAccount||data.isUnifiedAccount){
+      let mode:unknown;
+      try{mode=await this.info('userAbstraction',signal,true)}
+      catch{if(signal.aborted)throw new CoreError('CANCELED')}
+      if(mode==='unifiedAccount'||mode==='portfolioMargin'){
+        // Unified collateral is booked in spot. Never add perpetual accountValue twice.
+        balances=[];
+        try{
+          const state=await this.info('spotClearinghouseState',signal,true);
+          balances=rows('余额',state.balances,b=>{
+            const total=decimal(b.total),used=decimal(b.hold);
+            return [{asset:p.label(b.coin),net:total,total,used,free:sub(total,used),fetchedAt:now}]
+          },b=>zero(b.total)&&zero(b.hold));
+          warnings.push((mode==='portfolioMargin'?'组合保证金':'统一账户')+'按现货抵押余额展示，估算不等于可提金额。');
+          if(!balances.length||mode==='portfolioMargin'){partial=true;warnings.push('请在交易所核对抵押、借款和实际净值。')}
+        }catch{partial=true;warnings.push('无法核实统一账户抵押余额，请到交易所核对。')}
+      }else if(!['default','disabled'].includes(String(mode))||!balances.length||data.unifiedAccount||data.isUnifiedAccount){
         partial=true;warnings.push('无法确认统一账户余额，当前永续数据不完整，请到交易所核对。');
       }
       positions=rows('仓位',data.assetPositions??[],v=>p.hlPositions({assetPositions:[v]}),v=>/^0(?:\.0+)?$/.test(v.position?.szi));
