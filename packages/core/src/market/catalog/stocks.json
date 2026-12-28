@@ -1,0 +1,281 @@
+{
+  "asOf": "2026-12-28",
+  "stocks": {
+    "AAOIB": {
+      "underlying": null,
+      "region": null
+    },
+    "AAPLB": {
+      "underlying": null,
+      "region": null
+    },
+    "ALABB": {
+      "underlying": null,
+      "region": null
+    },
+    "AMATB": {
+      "underlying": null,
+      "region": null
+    },
+    "AMDB": {
+      "underlying": null,
+      "region": null
+    },
+    "AMZNB": {
+      "underlying": null,
+      "region": null
+    },
+    "ARMB": {
+      "underlying": null,
+      "region": null
+    },
+    "ASMLB": {
+      "underlying": null,
+      "region": null
+    },
+    "ASTSB": {
+      "underlying": null,
+      "region": null
+    },
+    "AVGOB": {
+      "underlying": null,
+      "region": null
+    },
+    "AXTIB": {
+      "underlying": null,
+      "region": null
+    },
+    "BABAB": {
+      "underlying": null,
+      "region": null
+    },
+    "BEB": {
+      "underlying": null,
+      "region": null
+    },
+    "BMNRB": {
+      "underlying": null,
+      "region": null
+    },
+    "CBRSB": {
+      "underlying": null,
+      "region": null
+    },
+    "COHRB": {
+      "underlying": null,
+      "region": null
+    },
+    "COINB": {
+      "underlying": null,
+      "region": null
+    },
+    "CRCLB": {
+      "underlying": "CRCL",
+      "region": "us"
+    },
+    "CRDOB": {
+      "underlying": null,
+      "region": null
+    },
+    "CRWVB": {
+      "underlying": null,
+      "region": null
+    },
+    "DELLB": {
+      "underlying": null,
+      "region": null
+    },
+    "DJTB": {
+      "underlying": null,
+      "region": null
+    },
+    "DRAMB": {
+      "underlying": null,
+      "region": null
+    },
+    "EWYB": {
+      "underlying": null,
+      "region": null
+    },
+    "FLNCB": {
+      "underlying": null,
+      "region": null
+    },
+    "GLWB": {
+      "underlying": null,
+      "region": null
+    },
+    "GMEB": {
+      "underlying": null,
+      "region": null
+    },
+    "GOOGLB": {
+      "underlying": null,
+      "region": null
+    },
+    "GSB": {
+      "underlying": null,
+      "region": null
+    },
+    "HOODB": {
+      "underlying": null,
+      "region": null
+    },
+    "IBMB": {
+      "underlying": null,
+      "region": null
+    },
+    "INTCB": {
+      "underlying": null,
+      "region": null
+    },
+    "INTWB": {
+      "underlying": null,
+      "region": null
+    },
+    "IRENB": {
+      "underlying": null,
+      "region": null
+    },
+    "KORUB": {
+      "underlying": null,
+      "region": null
+    },
+    "LITEB": {
+      "underlying": null,
+      "region": null
+    },
+    "METAB": {
+      "underlying": null,
+      "region": null
+    },
+    "MRVLB": {
+      "underlying": null,
+      "region": null
+    },
+    "MSFTB": {
+      "underlying": null,
+      "region": null
+    },
+    "MSTRB": {
+      "underlying": null,
+      "region": null
+    },
+    "MUB": {
+      "underlying": "MU",
+      "region": "us"
+    },
+    "MUUB": {
+      "underlying": null,
+      "region": null
+    },
+    "MVLLB": {
+      "underlying": null,
+      "region": null
+    },
+    "NBISB": {
+      "underlying": null,
+      "region": null
+    },
+    "NFLXB": {
+      "underlying": null,
+      "region": null
+    },
+    "NOKB": {
+      "underlying": null,
+      "region": null
+    },
+    "NVDAB": {
+      "underlying": "NVDA",
+      "region": "us"
+    },
+    "ORCLB": {
+      "underlying": null,
+      "region": null
+    },
+    "PLTRB": {
+      "underlying": null,
+      "region": null
+    },
+    "PYPLB": {
+      "underlying": null,
+      "region": null
+    },
+    "QCOMB": {
+      "underlying": null,
+      "region": null
+    },
+    "QNTB": {
+      "underlying": null,
+      "region": null
+    },
+    "QQQB": {
+      "underlying": null,
+      "region": null
+    },
+    "RKLBB": {
+      "underlying": null,
+      "region": null
+    },
+    "SKHYB": {
+      "underlying": null,
+      "region": null
+    },
+    "SMCIB": {
+      "underlying": null,
+      "region": null
+    },
+    "SMHB": {
+      "underlying": null,
+      "region": null
+    },
+    "SNDKB": {
+      "underlying": "SNDK",
+      "region": "us"
+    },
+    "SNXXB": {
+      "underlying": null,
+      "region": null
+    },
+    "SOXLB": {
+      "underlying": null,
+      "region": null
+    },
+    "SOXSB": {
+      "underlying": null,
+      "region": null
+    },
+    "SPCXB": {
+      "underlying": null,
+      "region": null
+    },
+    "SPYB": {
+      "underlying": null,
+      "region": null
+    },
+    "TQQQB": {
+      "underlying": null,
+      "region": null
+    },
+    "TSLAB": {
+      "underlying": "TSLA",
+      "region": "us"
+    },
+    "TSMB": {
+      "underlying": null,
+      "region": null
+    },
+    "USARB": {
+      "underlying": null,
+      "region": null
+    },
+    "WDCB": {
+      "underlying": null,
+      "region": null
+    },
+    "TENCENTB": {
+      "underlying": "TENCENT",
+      "region": "hk"
+    }
+  }
+}
