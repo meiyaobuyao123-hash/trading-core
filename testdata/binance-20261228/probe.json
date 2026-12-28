@@ -1,0 +1,586 @@
+[
+  {
+    "venue": "usdm",
+    "tag": "exchangeInfo",
+    "params": {},
+    "time": "2026-12-28T08:20:42.706Z",
+    "path": "/fapi/v1/exchangeInfo",
+    "status": 200,
+    "size": 1222872,
+    "count": 983,
+    "file": "usdm-exchangeInfo.json.gz",
+    "sha256": "1d6e82ed2e0b145c2e533242f7bfab0696014b774dd9e2b1b6bde1cef29a46c8"
+  },
+  {
+    "venue": "usdm",
+    "tag": "ticker-24hr",
+    "params": {},
+    "time": "2026-12-28T08:20:49.066Z",
+    "path": "/fapi/v1/ticker/24hr",
+    "status": 200,
+    "size": 311064,
+    "count": 838,
+    "file": "usdm-ticker-24hr.json.gz",
+    "sha256": "ccb2a4cec94ccdbd59532bf4048f035bfa878eabb1e8b7e07d74e53872122bd5"
+  },
+  {
+    "venue": "usdm",
+    "tag": "premiumIndex",
+    "params": {},
+    "time": "2026-12-28T08:20:52.606Z",
+    "path": "/fapi/v1/premiumIndex",
+    "status": 200,
+    "size": 218984,
+    "count": 986,
+    "file": "usdm-premiumIndex.json.gz",
+    "sha256": "33861206d7a595b47c767ba15b60eaf58f093df4a901bcaf0997ce9d0d996681"
+  },
+  {
+    "venue": "usdm",
+    "tag": "openInterest",
+    "params": {
+      "symbol": "BTCUSDT"
+    },
+    "time": "2026-12-28T08:20:55.899Z",
+    "path": "/fapi/v1/openInterest",
+    "status": 200,
+    "size": 69,
+    "file": "usdm-openInterest.json.gz",
+    "sha256": "faca73e5d42d5d412543d7f7979e5cda8d54e65707f1b388d693d3e18a183a60"
+  },
+  {
+    "venue": "usdm",
+    "tag": "klines",
+    "params": {
+      "symbol": "BTCUSDT",
+      "interval": "1h",
+      "limit": 120
+    },
+    "time": "2026-12-28T08:20:58.364Z",
+    "path": "/fapi/v1/klines",
+    "status": 200,
+    "size": 17170,
+    "count": 120,
+    "file": "usdm-klines.json.gz",
+    "sha256": "e4ab2941d808bd1b53be186def4c7efc28d61a78e95ae435c39a7bf277e80621"
+  },
+  {
+    "venue": "usdm",
+    "tag": "depth",
+    "params": {
+      "symbol": "BTCUSDT",
+      "limit": 100
+    },
+    "time": "2026-12-28T08:21:00.988Z",
+    "path": "/fapi/v1/depth",
+    "status": 200,
+    "size": 4286,
+    "file": "usdm-depth.json.gz",
+    "sha256": "9de52c693468c28340e9c415342a65f0c384c8d73d8c5fbdab48f1b2a1d9f05e"
+  },
+  {
+    "venue": "usdm",
+    "tag": "fundingRate",
+    "params": {
+      "symbol": "BTCUSDT",
+      "limit": 50
+    },
+    "time": "2026-12-28T08:21:03.413Z",
+    "path": "/fapi/v1/fundingRate",
+    "status": 200,
+    "size": 6309,
+    "count": 50,
+    "file": "usdm-fundingRate.json.gz",
+    "sha256": "765e62ed26f8d65e2d7c88efcc8ef5eb8b21b0d2a9a3cb0a3cadf54db055b987"
+  },
+  {
+    "venue": "usdm",
+    "tag": "fundingInfo",
+    "params": {},
+    "time": "2026-12-28T08:21:05.826Z",
+    "path": "/fapi/v1/fundingInfo",
+    "status": 200,
+    "size": 146033,
+    "count": 854,
+    "file": "usdm-fundingInfo.json.gz",
+    "sha256": "06bc564f2bbd08162e396f2162d262a564f6c5b482df8d81337484c879e1d746"
+  },
+  {
+    "venue": "usdm",
+    "tag": "tradingSchedule",
+    "params": {},
+    "time": "2026-12-28T08:21:09.183Z",
+    "path": "/fapi/v1/tradingSchedule",
+    "status": 200,
+    "size": 11558,
+    "file": "usdm-tradingSchedule.json.gz",
+    "sha256": "f1a5e7e52e25d2ce5bafb2f1ff7a252e199372d25a7c26e582b489b8906fc4a2"
+  },
+  {
+    "venue": "usdm",
+    "tag": "openInterestHist",
+    "params": {
+      "symbol": "BTCUSDT",
+      "period": "1h",
+      "limit": 24
+    },
+    "time": "2026-12-28T08:21:11.560Z",
+    "path": "/futures/data/openInterestHist",
+    "status": 200,
+    "size": 4105,
+    "count": 24,
+    "file": "usdm-openInterestHist.json.gz",
+    "sha256": "d08f13666254166b33b824d58243ec5d42638e2930b2c1c8f74309b68923f16c"
+  },
+  {
+    "venue": "usdm",
+    "tag": "globalLongShortAccountRatio",
+    "params": {
+      "symbol": "BTCUSDT",
+      "period": "1h",
+      "limit": 24
+    },
+    "time": "2026-12-28T08:21:14.222Z",
+    "path": "/futures/data/globalLongShortAccountRatio",
+    "status": 200,
+    "size": 2881,
+    "count": 24,
+    "file": "usdm-globalLongShortAccountRatio.json.gz",
+    "sha256": "dd35ace13fd45f1c15c6caa0be2ab255a2300842c6a59b2029c577dc0260b3a0"
+  },
+  {
+    "venue": "usdm",
+    "tag": "takerlongshortRatio",
+    "params": {
+      "symbol": "BTCUSDT",
+      "period": "1h",
+      "limit": 24
+    },
+    "time": "2026-12-28T08:21:16.784Z",
+    "path": "/futures/data/takerlongshortRatio",
+    "status": 200,
+    "size": 2283,
+    "count": 24,
+    "file": "usdm-takerlongshortRatio.json.gz",
+    "sha256": "5d9fc5caf9dfee65b35bd80e9d04af9424e46c568edd9db972a81410266460c9"
+  },
+  {
+    "venue": "usdm",
+    "tag": "basis",
+    "params": {
+      "pair": "BTCUSDT",
+      "contractType": "PERPETUAL",
+      "period": "1h",
+      "limit": 24
+    },
+    "time": "2026-12-28T08:21:19.430Z",
+    "path": "/futures/data/basis",
+    "status": 200,
+    "size": 4752,
+    "count": 24,
+    "file": "usdm-basis.json.gz",
+    "sha256": "cb0cadbf7fb559f9aa6b772ba33176ac72146e22cfdf863f83591c0c937edbc3"
+  },
+  {
+    "venue": "spot",
+    "tag": "exchangeInfo",
+    "params": {
+      "symbolStatus": "TRADING",
+      "showPermissionSets": "false"
+    },
+    "time": "2026-12-28T08:21:22.012Z",
+    "path": "/api/v3/exchangeInfo",
+    "status": 200,
+    "size": 2631163,
+    "count": 1389,
+    "file": "spot-exchangeInfo.json.gz",
+    "sha256": "b7052ba4a4d382cbb1d9f6d749d3b9e8888818afb183f9b3cdd9ab3b178578ec"
+  },
+  {
+    "venue": "spot",
+    "tag": "group",
+    "params": {
+      "permissions": "TRD_GRP_261",
+      "showPermissionSets": "false"
+    },
+    "time": "2026-12-28T08:21:28.071Z",
+    "path": "/api/v3/exchangeInfo",
+    "status": 200,
+    "size": 249017,
+    "count": 131,
+    "file": "spot-group.json.gz",
+    "sha256": "8b89fcb122ba7fdc5166c1d6d91c95833be607f222e86352e2fdc135b7cb4883"
+  },
+  {
+    "venue": "spot",
+    "tag": "ticker-24hr",
+    "params": {},
+    "time": "2026-12-28T08:21:32.154Z",
+    "path": "/api/v3/ticker/24hr",
+    "status": 200,
+    "size": 1925535,
+    "count": 3779,
+    "file": "spot-ticker-24hr.json.gz",
+    "sha256": "1b5cfdb9a83be00b4ca7dc0f3b428db3d0d87f31c9a5f2eaa890f156472adca8"
+  },
+  {
+    "venue": "spot",
+    "tag": "ticker-price",
+    "params": {},
+    "time": "2026-12-28T08:21:38.097Z",
+    "path": "/api/v3/ticker/price",
+    "status": 200,
+    "size": 160412,
+    "count": 3779,
+    "file": "spot-ticker-price.json.gz",
+    "sha256": "c34bca6aed3b9fad74996ee774e22417733fafcfe94c1c388629563085f6f771"
+  },
+  {
+    "venue": "spot",
+    "tag": "klines",
+    "params": {
+      "symbol": "BTCUSDT",
+      "interval": "1h",
+      "limit": 120
+    },
+    "time": "2026-12-28T08:21:41.980Z",
+    "path": "/api/v3/klines",
+    "status": 200,
+    "size": 21462,
+    "count": 120,
+    "file": "spot-klines.json.gz",
+    "sha256": "4e6f7018b043ddc44aaf0527e550104c645b6b4c3652c1a9a44d2363b05fcf05"
+  },
+  {
+    "venue": "spot",
+    "tag": "depth",
+    "params": {
+      "symbol": "BTCUSDT",
+      "limit": 100
+    },
+    "time": "2026-12-28T08:21:45.136Z",
+    "path": "/api/v3/depth",
+    "status": 200,
+    "size": 6447,
+    "file": "spot-depth.json.gz",
+    "sha256": "9b9b863a8557362c34fac19388d0196d1e239fab3aeb2d01ae632fc00080d5d4"
+  },
+  {
+    "venue": "coin",
+    "tag": "exchangeInfo",
+    "params": {},
+    "time": "2026-12-28T08:21:48.174Z",
+    "path": "/dapi/v1/exchangeInfo",
+    "status": 200,
+    "size": 35723,
+    "count": 30,
+    "file": "coin-exchangeInfo.json.gz",
+    "sha256": "ac22bf2641c7e6a5df6a94b95de5ddb68cc1ee46fbe1c95bd0173a3a1b80c7f9"
+  },
+  {
+    "venue": "coin",
+    "tag": "ticker-24hr",
+    "params": {},
+    "time": "2026-12-28T08:21:50.860Z",
+    "path": "/dapi/v1/ticker/24hr",
+    "status": 200,
+    "size": 11083,
+    "count": 30,
+    "file": "coin-ticker-24hr.json.gz",
+    "sha256": "4491ba1b4d7b8f6d025ffc1f3908891575dba5d6461622e4b591e9626695bc9c"
+  },
+  {
+    "venue": "coin",
+    "tag": "premiumIndex",
+    "params": {},
+    "time": "2026-12-28T08:21:53.414Z",
+    "path": "/dapi/v1/premiumIndex",
+    "status": 200,
+    "size": 7219,
+    "count": 30,
+    "file": "coin-premiumIndex.json.gz",
+    "sha256": "4213bd139660a51ed7597354e4d8ec022cebe89e97870aed25249f7acabfed82"
+  },
+  {
+    "venue": "coin",
+    "tag": "openInterest",
+    "params": {
+      "symbol": "BTCUSD_PERP"
+    },
+    "time": "2026-12-28T08:21:55.840Z",
+    "path": "/dapi/v1/openInterest",
+    "status": 200,
+    "size": 113,
+    "file": "coin-openInterest.json.gz",
+    "sha256": "b603a3fa2bfda7a2816c586676d732a8b8148bbf904c81e141b1700d36427ee6"
+  },
+  {
+    "venue": "coin",
+    "tag": "klines",
+    "params": {
+      "symbol": "BTCUSD_PERP",
+      "interval": "1h",
+      "limit": 120
+    },
+    "time": "2026-12-28T08:21:57.937Z",
+    "path": "/dapi/v1/klines",
+    "status": 200,
+    "size": 15065,
+    "count": 120,
+    "file": "coin-klines.json.gz",
+    "sha256": "a9726b45cd0fe7ea86e6d5c4a46e5ec71dd22a515ef23ddf15be729259b43abe"
+  },
+  {
+    "venue": "coin",
+    "tag": "depth",
+    "params": {
+      "symbol": "BTCUSD_PERP",
+      "limit": 100
+    },
+    "time": "2026-12-28T08:22:00.306Z",
+    "path": "/dapi/v1/depth",
+    "status": 200,
+    "size": 3551,
+    "file": "coin-depth.json.gz",
+    "sha256": "bd2592e65723b6bc39a4c616e277dc24c49d917476e1beabda8e69e79b066930"
+  },
+  {
+    "venue": "coin",
+    "tag": "fundingRate",
+    "params": {
+      "symbol": "BTCUSD_PERP",
+      "limit": 50
+    },
+    "time": "2026-12-28T08:22:02.720Z",
+    "path": "/dapi/v1/fundingRate",
+    "status": 200,
+    "size": 6507,
+    "count": 50,
+    "file": "coin-fundingRate.json.gz",
+    "sha256": "74ea819891f31eb1019f74a158b0fda11154ae193a3718115d25612f6c7c5f89"
+  },
+  {
+    "venue": "coin",
+    "tag": "fundingInfo",
+    "params": {},
+    "time": "2026-12-28T08:22:05.111Z",
+    "path": "/dapi/v1/fundingInfo",
+    "status": 200,
+    "size": 2,
+    "count": 0,
+    "file": "coin-fundingInfo.json.gz",
+    "sha256": "b49153039ab3d17e6eb1256bc1076131c306b30f3b77e951232beb47748fa564"
+  },
+  {
+    "venue": "coin",
+    "tag": "openInterestHist",
+    "params": {
+      "pair": "BTCUSD",
+      "period": "1h",
+      "limit": 24
+    },
+    "time": "2026-12-28T08:22:07.374Z",
+    "path": "/futures/data/openInterestHist",
+    "status": 200,
+    "size": 3409,
+    "count": 24,
+    "file": "coin-openInterestHist.json.gz",
+    "sha256": "49eb5b6758697d8c72039eff5cc4ca9a8b4ef89e3ac541d906cfde2736ab819c"
+  },
+  {
+    "venue": "coin",
+    "tag": "globalLongShortAccountRatio",
+    "params": {
+      "pair": "BTCUSD",
+      "period": "1h",
+      "limit": 24
+    },
+    "time": "2026-12-28T08:22:09.521Z",
+    "path": "/futures/data/globalLongShortAccountRatio",
+    "status": 200,
+    "size": 2809,
+    "count": 24,
+    "file": "coin-globalLongShortAccountRatio.json.gz",
+    "sha256": "57cba5adf0793522fcb7643775d8f858b998cb63ca44a5fff47031ecee68fd51"
+  },
+  {
+    "venue": "coin",
+    "tag": "takerBuySellVol",
+    "params": {
+      "pair": "BTCUSD",
+      "contractType": "PERPETUAL",
+      "period": "1h",
+      "limit": 24
+    },
+    "time": "2026-12-28T08:22:11.876Z",
+    "path": "/futures/data/takerBuySellVol",
+    "status": 200,
+    "size": 4166,
+    "count": 24,
+    "file": "coin-takerBuySellVol.json.gz",
+    "sha256": "c868dd28caf6feb572b50691882904ee83bd80ac57fb694d18b0b89dcc067bc2"
+  },
+  {
+    "venue": "coin",
+    "tag": "basis",
+    "params": {
+      "pair": "BTCUSD",
+      "contractType": "PERPETUAL",
+      "period": "1h",
+      "limit": 24
+    },
+    "time": "2026-12-28T08:22:14.193Z",
+    "path": "/futures/data/basis",
+    "status": 200,
+    "size": 4705,
+    "count": 24,
+    "file": "coin-basis.json.gz",
+    "sha256": "da8a02210677122c0e1b5d563c5ae0ac7fd5ec4777744ad0d9433fcbd04bbf0c"
+  },
+  {
+    "venue": "options",
+    "tag": "exchangeInfo",
+    "params": {},
+    "time": "2026-12-28T08:22:16.585Z",
+    "path": "/eapi/v1/exchangeInfo",
+    "status": 200,
+    "size": 1025365,
+    "count": 1616,
+    "file": "options-exchangeInfo.json.gz",
+    "sha256": "eef4b62f936f79bb4bdc7c565193338fd37188428b8f5c6957a931b58503d3a0"
+  },
+  {
+    "venue": "options",
+    "tag": "mark",
+    "params": {},
+    "time": "2026-12-28T08:22:21.015Z",
+    "path": "/eapi/v1/mark",
+    "status": 200,
+    "size": 437092,
+    "count": 1616,
+    "file": "options-mark.json.gz",
+    "sha256": "5f5bd8cc9d689aaa4879cad18bebf2a2c0a4dc98f55bbf3917174c2e9896ca15"
+  },
+  {
+    "venue": "options",
+    "tag": "ticker",
+    "params": {},
+    "time": "2026-12-28T08:22:24.955Z",
+    "path": "/eapi/v1/ticker",
+    "status": 200,
+    "size": 550668,
+    "count": 1616,
+    "file": "options-ticker.json.gz",
+    "sha256": "7d0a0d03165f1210e96d5dd48d12ce2a0ff63870c6f0e89e933cc46575858c2b"
+  },
+  {
+    "venue": "options",
+    "tag": "index",
+    "params": {
+      "underlying": "BTCUSDT"
+    },
+    "time": "2026-12-28T08:22:28.885Z",
+    "path": "/eapi/v1/index",
+    "status": 200,
+    "size": 52,
+    "file": "options-index.json.gz",
+    "sha256": "6885b3ca24d2d7e71fa1695aa86b3439a327e402782f15b23dadbfd1b6ef3e2c"
+  },
+  {
+    "venue": "options",
+    "tag": "openInterest",
+    "params": {
+      "underlyingAsset": "BTC",
+      "expiration": "270326"
+    },
+    "time": "2026-12-28T08:22:31.491Z",
+    "path": "/eapi/v1/openInterest",
+    "status": 200,
+    "size": 11835,
+    "count": 90,
+    "file": "options-openInterest.json.gz",
+    "sha256": "06dc605d289eb16f54874813811508394144b4527b65d23f787b99a0f177b410"
+  },
+  {
+    "venue": "alpha",
+    "tag": "get-exchange-info",
+    "params": {},
+    "time": "2026-12-28T08:22:33.893Z",
+    "path": "/bapi/defi/v1/public/alpha-trade/get-exchange-info",
+    "status": 200,
+    "size": 1247921,
+    "count": 1478,
+    "file": "alpha-get-exchange-info.json.gz",
+    "sha256": "2b5532264296c924c23b40d490d7d48afabfb5fa08b20be72d76e64f4ad53a0e"
+  },
+  {
+    "venue": "alpha",
+    "tag": "tokens",
+    "params": {},
+    "time": "2026-12-28T08:22:38.213Z",
+    "path": "/bapi/defi/v1/public/wallet-direct/buw/wallet/cex/alpha/all/token/list",
+    "status": 200,
+    "size": 863749,
+    "count": 690,
+    "file": "alpha-tokens.json.gz",
+    "sha256": "0a8d13eae931d2b41987efde81bbbdaf1c2766f115842a320476152d969401f0"
+  },
+  {
+    "venue": "alpha",
+    "tag": "ticker",
+    "params": {
+      "symbol": "ALPHA_1156USDT"
+    },
+    "time": "2026-12-28T08:22:44.604Z",
+    "path": "/bapi/defi/v1/public/alpha-trade/ticker",
+    "status": 200,
+    "size": 462,
+    "file": "alpha-ticker.json.gz",
+    "sha256": "b7377e685e5a281068f0e83adea527232f17da50527a40dd96c0787f8754e10d"
+  },
+  {
+    "venue": "alpha",
+    "tag": "klines",
+    "params": {
+      "symbol": "ALPHA_1156USDT",
+      "interval": "1h",
+      "limit": 120
+    },
+    "time": "2026-12-28T08:22:47.306Z",
+    "path": "/bapi/defi/v1/public/alpha-trade/klines",
+    "status": 200,
+    "size": 17697,
+    "count": 120,
+    "file": "alpha-klines.json.gz",
+    "sha256": "36eb209ca2479d064ab6c8f828fab8475ee69ef8464000a3fdfc9efc802cd011"
+  },
+  {
+    "venue": "alpha",
+    "tag": "fullDepth",
+    "params": {
+      "symbol": "ALPHA_1156USDT",
+      "limit": 20
+    },
+    "time": "2026-12-28T08:22:50.040Z",
+    "path": "/bapi/defi/v1/public/alpha-trade/fullDepth",
+    "status": 200,
+    "size": 1377,
+    "file": "alpha-fullDepth.json.gz",
+    "sha256": "9773276f81a02c8c8708f1e9ac3210aa91f3c1a595ec2d671781e3987b8b2fcf"
+  },
+  {
+    "venue": "alpha",
+    "tag": "agg-trades",
+    "params": {
+      "symbol": "ALPHA_1156USDT",
+      "limit": 10
+    },
+    "time": "2026-12-28T08:22:52.731Z",
+    "path": "/bapi/defi/v1/public/alpha-trade/agg-trades",
+    "status": 200,
+    "size": 1030,
+    "count": 10,
+    "file": "alpha-agg-trades.json.gz",
+    "sha256": "45046435369874dcef5dd68fc88e0d6d64cd33de610f8fddae9af5895299e457"
+  }
+]
