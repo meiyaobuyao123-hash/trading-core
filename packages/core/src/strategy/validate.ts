@@ -4,7 +4,7 @@ import {preview,type Tick} from './preview.js';
 import {ensure} from '../market/metrics.js';
 
 const groups:Record<string,string>={
-  alert:'metric compare value window repeat expiresAt',
+  alert:'source regularHoursOnly metric compare value window repeat expiresAt',
   grid:'lower upper amount grids direction leverage spacing lowerStop upperStop takeProfitAmount expiresAt reason',
   recurring:'amount every hours weekday monthDay time times until maxPrice',
   dca:'direction firstAmount stepPct maxAdds addAmount takeProfitPct stopLossPrice stopLossPct leverage rounds reason',
@@ -15,7 +15,7 @@ export const active=Object.keys(groups);
 const labels:Record<string,string>={symbol:'标的',amount:'金额',firstAmount:'首单金额',direction:'方向',action:'买卖方向',amountType:'本金还是仓位价值',lower:'下限',upper:'上限',stepPct:'每档百分比',maxAdds:'补仓次数',takeProfitPct:'止盈百分比',stop:'止损价格或百分比',orderType:'市价或限价',limitPrice:'限价',value:'比较值',every:'周期',time:'时间',weekday:'星期',monthDay:'日期',hours:'间隔小时',durationMinutes:'分批时长',closePct:'平仓比例',trail:'回撤百分比或价差',reducePct:'减仓比例',strategyId:'策略编号',metric:'指标',compare:'比较方式'};
 const ranges:Record<string,number[]>={stepPct:[.3,30],maxAdds:[1,20],grids:[2,200],rounds:[1,10],weekday:[1,7],monthDay:[1,31],durationMinutes:[5,10080],trailPct:[.1,50],closePct:[.0001,100],reducePct:[.0001,100],hours:[1,168],times:[1,366],leverage:[1,100]};
 const enums:Record<string,string[]>={
-  kind:['single','protect','trailing','twap'],spacing:['arithmetic','geometric'],orderType:['market','limit'],amountType:['position','margin'],join:['all','any'],
+  source:['hyperliquid','binance'],kind:['single','protect','trailing','twap'],spacing:['arithmetic','geometric'],orderType:['market','limit'],amountType:['position','margin'],join:['all','any'],
   every:['day','week','month','hours'],compare:['above','below'],window:['5m','15m','1h','4h','1d'],
   metric:['price','change_24h','change_window','funding_hourly','open_interest_1h','rsi14','ema20_cross','ema50_cross','volume_ratio','position_pnl','liquidation_distance']
 };
@@ -26,7 +26,7 @@ function checkFields(kind:string,f:Fields){
   for(const [k,v] of Object.entries(f)){
     ensure(allowed.includes(k),'参数包含此策略不支持的字段');
     if(k==='conditions'){ensure(Array.isArray(v)&&v.length>=1&&v.length<=3,'请提供 1 至 3 个条件');continue}
-    if(k==='repeat'){ensure(typeof v==='boolean','请指定是否重复提醒');continue}
+    if(k==='repeat'||k==='regularHoursOnly'){ensure(typeof v==='boolean','请指定是否重复提醒');continue}
     if(enums[k])ensure(enums[k].includes(v),'请检查 '+k+' 的取值');
     else if(['reason','symbol','action','direction','market','time','expiresAt','until','strategyId'].includes(k)){
       ensure(typeof v==='string'&&v.length>0&&v.length<=240&&!/[\x00-\x1f<>]|https?:|0x[a-f\d]{40}|sk-[\w-]{12,}/i.test(v),'请检查文字字段，不能包含链接或敏感信息');
@@ -49,7 +49,15 @@ function condition(v:Fields,market:string){
   if(market==='spot')ensure(!['funding_hourly','liquidation_distance','open_interest_1h'].includes(v.metric),'现货没有这项合约指标');
   if(market.endsWith('_stock'))ensure(['price','change_24h'].includes(v.metric),'股票只支持价格和 24 小时涨跌幅');
 }
+export function rejectExternal(raw:Fields){
+  const items=[raw,...(Array.isArray(raw.conditions)?raw.conditions:[])];
+  for(const f of items)ensure(f&&(!f.source||f.source==='hyperliquid')&&
+     !/(?:USDT|USDC|USD_PERP|USD_\d{6})$/i.test(f.symbol??'')&&
+     !['stock','fx','commodity','premarket'].includes(f.kind)&&!['delivery','coin_m','alpha'].includes(f.market),
+     '策略目前只支持 Hyperliquid 的加密货币');
+}
 export function validate(kind:string,raw:Fields,lines:string[],tick?:Tick){
+  if(kind!=='alert')rejectExternal(raw);
   checkFields(kind,raw);
   const alert=kind==='alert'||kind==='rule'&&raw.action==='alert';
   if(!alert){
@@ -76,7 +84,20 @@ export function validate(kind:string,raw:Fields,lines:string[],tick?:Tick){
   const spot=f.market==='spot';
   const cn=f.market==='cn_stock',hk=f.market==='hk_stock',us=f.market==='us_stock';
   ensure(['perp','spot'].includes(f.market)||(kind==='alert'&&(cn||hk||us)),'暂不支持这个市场');
-  ensure((hk?/^HK\.\d{5}$/:us?/^US\.[A-Z][A-Z0-9-]{0,12}$/:cn?/^\d{6}\.(SH|SZ|BJ)$/:/^[A-Z0-9]{1,16}$/).test(f.symbol??''),'请先确认标的代码');
+  if(f.source!==undefined||f.regularHoursOnly!==undefined){
+    ensure(kind==='alert'&&!cn&&!hk&&!us,'请对合约和现货设置币安来源');
+    ensure(!f.regularHoursOnly||f.source==='binance','只在开盘时提醒仅用于币安');
+  }
+  if(f.source==='binance'){
+    ensure(!['position_pnl','liquidation_distance'].includes(f.metric),'币安不提供账户指标');
+    if(tick){
+      ensure(tick.source==='binance','行情来源不匹配');
+      if(f.regularHoursOnly&&!['stock','commodity','fx'].includes(tick.kind??'')){
+        f.regularHoursOnly=false;warnings.push('此品种不区分正常开盘时段，已忽略开盘限制。')
+      }
+    }
+  }
+  ensure((f.source==='binance'?/^[\p{L}\p{M}\p{N}_-]{1,80}$/u:hk?/^HK\.\d{5}$/:us?/^US\.[A-Z][A-Z0-9-]{0,12}$/:cn?/^\d{6}\.(SH|SZ|BJ)$/:/^[A-Z0-9]{1,16}$/).test(f.symbol??''),'请先确认标的代码');
   if(hk||us)warnings.push('富途行情等级未核实，可能延迟。');
   if(cn)warnings.push('同花顺快照为查询时间。未验证成交延迟，非实时。');
   if(alert&&f.expiresAt)ensure(Date.parse(f.expiresAt)<=Date.now()+365*86400000,'有效期最长一年');

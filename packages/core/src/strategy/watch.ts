@@ -2,7 +2,7 @@ import D from 'decimal.js';
 import {Book} from './book.js';
 import type {Fields} from './evidence.js';
 import {ensure} from '../market/metrics.js';
-export type Sample={source:string,mark:string,at:number,change24hPct?:string,hourlyPct?:string,oi?:string,asset?:string,coin?:string,status?:string,exRight?:boolean,delayMs?:number,pnl?:string,distance?:string};
+export type Sample={session?:string|null,identity?:string,sampleAt?:number,source:string,mark:string,at:number,change24hPct?:string,hourlyPct?:string,oi?:string,asset?:string,coin?:string,status?:string,exRight?:boolean,delayMs?:number,pnl?:string,distance?:string};
 type Bar={start:number,end:number,high:string,low:string,close:string,volume:string};
 export const watching=(d:Fields)=>d.kind==='alert'||d.kind==='rule'&&d.fields.action==='alert';
 const active=(d:Fields)=>['运行中','已暂停'].includes(d.state);
@@ -102,9 +102,12 @@ export class Watch{
    d.state='运行中';d.next='已开始盯盘，只提醒，不下单';
    const started:Fields={...d,rev:0,until:end,created:confirmAt};
    const met=combine(f,(f.conditions??[f]).map((c:Fields)=>current(c,t)));
-   const state={last:confirmAt,met,oi:[],cool:0};
+   const dual=f.source==='binance'&&f.market==='spot';
+   const closed=f.regularHoursOnly&&t.session!=='regular';
+   const state={last:confirmAt,met:closed||dual&&immediate?false:met,oi:[],cool:0,
+     ...(dual?{first:immediate&&met&&!closed?t.sampleAt:null}:{})};
    this.save(started);this.store(d.id,state);
-   if(immediate&&met){this.fire(started,state,confirmAt);this.store(d.id,state);d.state=started.state;d.next=started.next}
+   if(immediate&&met&&!dual&&!closed){this.fire(started,state,confirmAt);this.store(d.id,state);d.state=started.state;d.next=started.next}
  }
  private fire(d:Fields,s:Fields,at:number,hit?:Bar){
    if(s.cool>at)return;
@@ -121,10 +124,10 @@ export class Watch{
    ensure(active(d),'已经结束');
    if(op==='cancelPending'){delete d.pending;this.save(d);return}
    if(op==='pause'||op==='stop'){
-     d.state=op==='stop'?'已结束':'已暂停';d.next='不再检查新信号，持仓不变';
+     delete d.autoPause;d.state=op==='stop'?'已结束':'已暂停';d.next='不再检查新信号，持仓不变';
    }else{
      ensure(op==='resume'&&d.state==='已暂停'&&Date.now()<d.until,'无法恢复');
-     d.state='运行中';d.next='继续盯盘';this.store(d.id,{oi:[],last:Date.now(),cool:this.state(d.id).cool})
+     delete d.autoPause;d.state='运行中';d.next='继续盯盘';this.store(d.id,{oi:[],last:Date.now(),cool:this.state(d.id).cool})
    }
    delete d.pending;this.save(d);
  }
@@ -151,7 +154,7 @@ export class Watch{
    if(this.busy)return;
    this.busy=true;
    try{
-    const live=this.rows().filter(d=>d.state==='运行中');
+    const live=this.rows().filter(d=>d.state==='运行中'||(d.state==='已暂停'&&d.autoPause));
     const unique=new Map<string,Promise<Sample>>();
     await Promise.allSettled(live.map(async d=>{
       if(this.running.has(d.id))return;
@@ -160,9 +163,35 @@ export class Watch{
        if(now>=d.until){
         this.book.tx(()=>{d.state='已结束';d.next='提醒已到期';this.save(d);this.notify(d,now,d.fields.symbol+' 提醒已到期，需重新设置')});return;
        }
-       const f=d.fields,k=f.market+'/'+f.symbol,s=this.state(d.id);
+       const f=d.fields,bn=f.source==='binance',s=this.state(d.id);
+       const k=[f.source,f.market,f.symbol,bn?f.metric:''].join('/');
+       const dual=bn&&f.market==='spot';
        if(!unique.has(k))unique.set(k,this.feed(f));
        const t=await unique.get(k)!;
+       if(bn){
+         ensure(t.source==='binance','行情来源不符');
+         const reason=t.status??(t.identity!==d.preview.identity?'品种更名或换类':f.regularHoursOnly&&!t.session?'无法获取时间表':null);
+         if(reason){
+           const retry=reason==='已暂停'||reason==='无法获取时间表';
+           if(d.next!==reason)this.book.tx(()=>{
+             if(this.book.get(d.id,'strategies').rev!==d.rev)return;
+             d.autoPause=retry;d.state=retry?'已暂停':'已结束';d.next=reason;
+             this.save(d);this.notify(d,now,f.symbol+' '+d.state+'，'+reason);
+             this.store(d.id,{...s,first:null,met:false,last:now})
+           });return
+         }
+         if(d.autoPause){
+           this.book.tx(()=>{
+             if(this.book.get(d.id,'strategies').rev!==d.rev)return;
+             delete d.autoPause;d.state='运行中';d.next='已恢复盯盘';this.save(d);
+             Object.assign(s,{last:now,first:null,met:false,oi:[],resetAt:now,base:t.mark});
+             this.store(d.id,s);this.notify(d,now,f.symbol+' 已恢复盯盘，重新计算涨跌幅')
+           });return
+         }
+         if(f.regularHoursOnly&&t.session!=='regular'){
+           this.store(d.id,{...s,met:false,first:null,last:now});return
+         }
+       }
        ensure(t.source===d.preview.source&&t.at<=Date.now()+5000&&now-t.at<15000,'行情过期');
        if(t.status==='休市')return;
        ensure(!t.status||t.status==='正常','行情不可判断');
@@ -175,6 +204,7 @@ export class Watch{
        if(t.oi&&(!s.oi.length||t.at-s.oi.at(-1).at>=59000)){s.oi.push({at:t.at,oi:t.oi});s.oi=s.oi.slice(-65)}
        const values=await Promise.all(conditions.map(async c=>{
          if(t.exRight&&c.metric==='change_24h')return;
+         if(s.resetAt&&c.metric==='change_24h'&&now-s.resetAt<86400000)return cmp(c,new D(t.mark).div(s.base).minus(1).mul(100));
          const h=c.metric==='change_window'&&c.window==='1d'?await this.history({...f,window:'5m'},t,false):/^(rsi14|ema|volume_ratio)/.test(c.metric)?await this.history({...f,...c},t,false):minute;
          return meets(c,t,h.bars,s.oi,'indicators' in h?h.indicators as Fields:undefined)
        }));
@@ -184,8 +214,16 @@ export class Watch{
          if(s.lost)this.notify(d,now,f.symbol+' 盯盘已恢复，请核对中断期间的行情');
          const hit=missed&&d.kind==='alert'&&s.met===false?recoverHit(f,minute.bars,s.last,now):undefined;
          if(missed&&!hit&&(f.metric!=='price'||!minute.bars.length||now-s.last>300*60000))this.notify(d,now,f.symbol+' 中断期间无法完整补查，请手动核对');
-         if(s.met===false&&(met===true||hit))this.fire(d,s,now,hit);
-         if(met!==undefined)s.met=met;
+         if(dual){
+           if(missed||!met)s.first=null;
+           if(met===true&&s.met!==true){
+             if(s.first!=null&&t.sampleAt!=null&&t.sampleAt>s.first){this.fire(d,s,now);s.met=true;s.first=null}
+             else if(t.sampleAt!=null)s.first=t.sampleAt
+           }else if(met===false)s.met=false;
+         }else{
+           if(s.met===false&&(met===true||hit))this.fire(d,s,now,hit);
+           if(met!==undefined)s.met=met;
+         }
          if(met==null&&!s.waiting)this.notify(d,now,f.symbol+' 指标数据不足，未触发，请核对数据');
          Object.assign(s,{waiting:met==null,last:now,lost:false,price:t.mark});this.store(d.id,s)
        });
@@ -193,6 +231,7 @@ export class Watch{
        this.book.tx(()=>{
          if(this.book.get(d.id,'strategies').rev!==d.rev)return;
          const s=this.state(d.id);
+         if(d.fields.source==='binance'&&s.first!=null){s.first=null;this.store(d.id,s)}
          if(!s.lost&&now-s.last>=120000){
            this.notify(d,now,d.fields.symbol+' 盯盘已中断，尚未执行任何操作，请检查数据源');
            s.lost=true;this.store(d.id,s)

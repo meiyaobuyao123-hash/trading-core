@@ -10,6 +10,11 @@ const clean=(v:unknown,n:number)=>{
 };
 function instrument(a:R){
  ensure(['spot','perp','cn_stock','us_stock','hk_stock'].includes(a.market),'请核对市场');
+ ensure(!a.source||['binance','hyperliquid'].includes(a.source)&&['perp','spot'].includes(a.market),'来源不适用');
+ if(a.source==='binance'){
+   ensure(typeof a.symbol==='string'&&/^[\p{L}\p{M}\p{N}_-]{1,80}$/u.test(a.symbol),'请核对币安品种');
+   return 'binance'
+ }
  const test=a.market==='hk_stock'?/^HK\.\d{5}$/:a.market==='us_stock'?/^US\.[A-Z][A-Z0-9-]{0,12}$/:a.market==='cn_stock'?/^\d{6}\.(SH|SZ|BJ)$/:/^[A-Z0-9]{1,16}$/;
  ensure(typeof a.symbol==='string'&&test.test(a.symbol),'请先核实标的代码');
  return a.market==='cn_stock'?'同花顺':a.market.endsWith('stock')?'富途':'hyperliquid'
@@ -27,11 +32,11 @@ export class Journal{
    return all.map(r=>({...JSON.parse(String(r.input)),...(r.output?JSON.parse(String(r.output)):{} )}))
  }
  linked(session:string,f:R){
-   return this.rows(session).find(j=>j.symbol===f.symbol&&j.market===f.market&&j.state===active)?.id
+   return this.rows(session).find(j=>j.symbol===f.symbol&&j.market===f.market&&(j.source??'hyperliquid')===(f.source??'hyperliquid')&&j.state===active)?.id
  }
  async fresh(f:R){
    const source=instrument(f),t=await this.quote(f);
-   ensure(source===t.source&&(!t.status||t.status==='正常')&&new D(t.mark).gt(0)&&t.at<=Date.now()&&Date.now()-t.at<=15000,'暂时取不到有效行情');
+   ensure(!t.exRight&&source===t.source&&(!t.status||t.status==='正常')&&new D(t.mark).gt(0)&&t.at<=Date.now()&&Date.now()-t.at<=15000,'暂时取不到有效行情');
    return {price:String(t.mark),asOf:new Date(t.at).toISOString(),source,ratePct:t.hourlyPct??null,oi:t.oi??null}
  }
  async request(name:string,a:R,session:string,line:string){
@@ -43,7 +48,7 @@ export class Journal{
     const {direction,confidence,symbol,market='perp',days=1,stopLossPrice}=a;
     ensure(['short','long','range'].includes(direction)&&['high','medium','low',undefined].includes(confidence),'请核对方向和把握程度');
     ensure(Number.isInteger(days)&&days>0&&days<=90,'观察期为 1 至 90 天');
-    const input={market,symbol,direction,confidence,days,stopLossPrice,basis:clean(a.basis,400),
+    const input={source:a.source,market,symbol,direction,confidence,days,stopLossPrice,basis:clean(a.basis,400),
      trigger:a.trigger?clean(a.trigger,180):undefined,invalidation:a.invalidation?clean(a.invalidation,180):undefined};
     ensure(stopLossPrice==null||Number.isFinite(stopLossPrice)&&stopLossPrice>0,'止损价无效');
     ensure(rows.filter(r=>r.state===active).length<100,'最多同时观察 100 条');
@@ -83,7 +88,7 @@ export class Journal{
    if(last)inspect(last.price,at);
    const correct=!last||v.direction==='range'||(v.stopLossPrice&&!stop&&gap)?null:!stop&&(v.direction==='long'?new D(last.price).gt(v.start.price):new D(last.price).lt(v.start.price));
    const result={state:ended,at,automatic,note,correct,last,stopSeen:v.stopLossPrice?stop?true:gap||!last?null:false:null,
-    next:correct===null?'无法判定，数据不足或未定义震荡范围':correct?'方向正确':'未命中方向或先触及止损'};
+    next:correct===null&&v.source==='binance'&&!last?'无法核对':correct===null?'无法判定，数据不足或未定义震荡范围':correct?'方向正确':'未命中方向或先触及止损'};
    this.book.tx(()=>{
     this.book.db.prepare('INSERT INTO settlements VALUES(?,?)').run(v.id,JSON.stringify(result));
     this.book.log(v.id,'结算判断',result.next)

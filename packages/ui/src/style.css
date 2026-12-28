@@ -302,3 +302,7 @@ body,h1,h2,h3,p,ol{margin:0}
 .tc-shell .ma-watch article{padding-block:15px;align-items:baseline}
 .tc-shell .ma-paper .tc-table-wrap{margin-block:16px}
 .tc-shell .ma-watch article p{margin:0}
+
+.tc-shell .ma-public-source>div {width:100%;min-width:0}
+.tc-shell .ma-public-line {display:grid;grid-template-columns:minmax(116px,1fr) minmax(112px,1.3fr) minmax(136px,1.4fr);gap:8px;align-items:center;padding:8px 0;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+@media(max-width:1050px){.tc-shell .ma-public-line{grid-template-columns:1fr 1fr}.tc-shell .ma-public-line small{grid-column:1/-1}}

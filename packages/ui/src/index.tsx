@@ -1,5 +1,5 @@
 import {PaperPanel} from './paper.js';
-import {Privacy,SourceDialog,AccountRows,TrackerSection,EquityView,useAccounts,type Sources} from './sources.js';
+import {BinanceMarkets,Privacy,SourceDialog,AccountRows,TrackerSection,EquityView,useAccounts,type Sources} from './sources.js';
 import {Drafts,WatchPanel,Notify,type StrategyControl} from './strategy.js';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -423,6 +423,7 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
             {options.portal?.ths && <ThsSection call={options.portal.ths}/>}
             {options.portal?.strategy&&<PaperPanel view="settings" call={options.portal.strategy}/>}
             {extra&&<Privacy call={extra} browser={!!options.portal?.handoff}/>}
+            {options.portal?.strategy&&<BinanceMarkets call={options.portal.strategy}/>}
             {extra&&<TrackerSection call={extra} browser={!!options.portal?.handoff}/>}
             {options.portal && <section tabIndex={-1} id="pref-网页版"><h2>网页版</h2><div>
               <button disabled={webState!=='ready'||busy} onClick={()=>void run(options.portal!.open)}>打开</button>

@@ -1,3 +1,4 @@
+import {rejectExternal} from './validate.js';
 import {localId,Receipts} from './replay.js';
 import D from 'decimal.js';
 import type {Fields as R} from './evidence.js';
@@ -19,6 +20,7 @@ const pnl=(s:R)=>num(s.realized).add(s.funding).minus(s.fees);
 const unreal=(s:R)=>num(s.mark).sub(s.avg).times(s.qty);
 export function prepare(d:R,t:Frame,now:number){
  const f=d.fields,spot=f.market==='spot';
+ rejectExternal(f);
  ensure(pairs(f.market)&&t.source==='hyperliquid'&&num(t.mark).gt(0),'仅支持 Hyperliquid 模拟盘');
  const setup=preview(d.kind,f,t);
  const previous=d.preview;
@@ -363,6 +365,7 @@ export class Paper{
     const f=d.fields,s=d.paper;
     if(now<s.threshold)continue;
     try{
+     rejectExternal(f);
      const t=await this.feed(f);
      ensure(t.source==='hyperliquid'&&t.at<=Date.now()&&Date.now()-t.at<=10000,'行情不新鲜');
      if(t.at<=s.last)continue;

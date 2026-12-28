@@ -125,6 +125,10 @@ export class Strategy{
     const d=this.book.get(id);
     ensure(liveDraft(d)&&d.rev===rev&&Date.now()-d.changed<86400000,'草稿已更新或失效，请重新核对');
     if(op==='discard')return this.discard(d);
+    if(op==='toggleHours'){
+      ensure(d.kind==='alert'&&d.fields.source==='binance'&&['stock','commodity','fx'].includes(d.preview?.kind),'该品种不适用');
+      return this.make(d.kind,{...d.raw,regularHoursOnly:!d.fields.regularHoursOnly},d.session,Object.values(d.quotes),d)
+    }
     if(op==='switch'||op==='reprice'){
       const edits=op==='switch'?{market:d.fields.market==='spot'?'perp':'spot'}:{};
       return this.make(d.kind,{...d.raw,...edits},d.session,Object.values(d.quotes),d);

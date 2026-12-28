@@ -2,7 +2,7 @@ import React,{useEffect,useRef,useState} from 'react';
 type Row=Record<string,any>;
 export type StrategyControl=(input:Row)=>Promise<Row>;
 const names:Record<string,string>={alert:'盯盘提醒',order:'单笔买卖',trailing:'移动止损',protect:'止盈止损',twap:'分批买卖',recurring:'定投',grid:'网格',dca:'补仓',rule:'自定义规则',
-kind:'类型',symbol:'标的',market:'市场',lower:'区间下限',upper:'区间上限',lowerStop:'下方止损',upperStop:'上方止损',spacing:'间距',grids:'格数',direction:'方向',amount:'金额',amountType:'金额单位',firstAmount:'首单金额',addAmount:'每次金额',leverage:'杠杆',stopLossPrice:'止损价',stopLossPct:'止损 %',takeProfitPct:'止盈 %',takeProfitAmount:'目标收益',action:'动作',compare:'比较方向',metric:'条件',value:'阈值',window:'周期',expiresAt:'到期',repeat:'重复',reason:'依据',orderType:'委托',limitPrice:'限价',durationMinutes:'时长（分钟）',trailPct:'回撤 %',trailDiff:'回撤价差',maxAdds:'加仓上限',stepPct:'间距 %',times:'次数',every:'周期',time:'时间',until:'截止',rounds:'轮次',conditions:'条件',join:'组合',weekday:'星期',monthDay:'每月几号',hours:'间隔小时',maxPrice:'价格上限',closePct:'平仓 %',reducePct:'减仓 %',activationPrice:'开始跟踪价',neutral:'中性',long:'做多',short:'做空',open_long:'开多',open_short:'开空',buy:'买入',sell:'卖出',close:'平仓',price:'标记价',above:'高于',below:'低于',arithmetic:'等差',geometric:'等比',limit:'限价',single:'单笔',week:'每周',day:'每天',month:'每月',spot:'现货',perp:'永续'};
+source:'来源',regularHoursOnly:'只在开盘时提醒',binance:'币安',hyperliquid:'Hyperliquid',kind:'类型',symbol:'标的',market:'市场',lower:'区间下限',upper:'区间上限',lowerStop:'下方止损',upperStop:'上方止损',spacing:'间距',grids:'格数',direction:'方向',amount:'金额',amountType:'金额单位',firstAmount:'首单金额',addAmount:'每次金额',leverage:'杠杆',stopLossPrice:'止损价',stopLossPct:'止损 %',takeProfitPct:'止盈 %',takeProfitAmount:'目标收益',action:'动作',compare:'比较方向',metric:'条件',value:'阈值',window:'周期',expiresAt:'到期',repeat:'重复',reason:'依据',orderType:'委托',limitPrice:'限价',durationMinutes:'时长（分钟）',trailPct:'回撤 %',trailDiff:'回撤价差',maxAdds:'加仓上限',stepPct:'间距 %',times:'次数',every:'周期',time:'时间',until:'截止',rounds:'轮次',conditions:'条件',join:'组合',weekday:'星期',monthDay:'每月几号',hours:'间隔小时',maxPrice:'价格上限',closePct:'平仓 %',reducePct:'减仓 %',activationPrice:'开始跟踪价',neutral:'中性',long:'做多',short:'做空',open_long:'开多',open_short:'开空',buy:'买入',sell:'卖出',close:'平仓',price:'标记价',above:'高于',below:'低于',arithmetic:'等差',geometric:'等比',limit:'限价',single:'单笔',week:'每周',day:'每天',month:'每月',spot:'现货',perp:'永续'};
 function show(value:any):string{
   if(value==null)return '—';
   if(Array.isArray(value))return value.map(show).join(' · ');
@@ -56,6 +56,13 @@ export function Drafts({call}:{call:StrategyControl}){
    <div className="ma-title"><strong>{f.symbol} {show(f.kind&&f.kind!=='single'?f.kind:row.kind)}</strong>
    {waiting&&['spot','perp'].includes(f.market)&&<button disabled={busy} onClick={()=>doAction('switch')}>改为{f.market==='perp'?'现货':'永续'}</button>}</div>
    <small>模拟盘 · {show(f.market)} · 第 {row.rev} 版 · {row.state}</small>
+   {f.source==='binance'&&<div className="ma-param">
+    <strong>币安 · {f.market==='spot'?(p?.kind==='stock'?'股票代币':'现货'):p?.kind==='stock'?({us:'美股',hk:'港股',cn:'A 股',tw:'台股',kr:'韩股'} as Row)[p.region]+'合约':p?.kind==='fx'?'外汇合约':p?.kind==='commodity'?'商品合约':'永续合约'}</strong>
+    {['stock','fx','commodity'].includes(p?.kind)&&<>
+      <small>{p.session==='regular'?'正常开盘':p.session?'当前非正常交易时段':'无法确认开盘时间'}</small>
+      <label><input type="checkbox" disabled={!waiting||busy} checked={!!f.regularHoursOnly} onChange={()=>void doAction('toggleHours')}/>只在开盘时提醒</label>
+    </>}
+   </div>}
    <Sketch row={row}/>
    {p?.capital!=null&&<dl className="ma-grid">{[['本金上限',p.capital],['杠杆',String(f.leverage??1)+' 倍'],['最大仓位',p.notional],['最坏亏损',p.worst],['每格净收益',p.netPct?.join(' – ')+(p.netPct?'%':'')],['在线时止损',p.onlineLoss],['预估强平价',p.liquidation],['止损参考价',p.stopPrice],['止损基准',p.stopBasis],['预计单数',p.slices],['每单 USDC',p.sliceAmount],['间隔（秒）',p.intervalSeconds],['月资金费 USDC',p.monthlyFunding],['每小时资金费',p.ratePct!=null?p.ratePct+'%':null]].map(([label,value])=>value!=null&&value!=='undefined'&&<div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>}
    {p?.capital!=null&&<small>金额单位 USDC · 含手续费，滑点按 0.5% 估算</small>}
@@ -105,7 +112,10 @@ export function WatchPanel({page,call,go}:{page:string,call:StrategyControl,go:(
  const act=async(op:string,d?:Row)=>{
   try{await call(d?{op,id:d.id,rev:d.rev}:{op});report('');confirm('')}catch{report('无法完成，请检查当前状态后重试')}
  };
- const rows=items.filter((v:Row)=>filter==='全部'||v.state===filter),d=rows.find((v:Row)=>v.id===id)??rows[0];
+ const rows=items.filter((v:Row)=>{
+   const sec=v.fields.market.endsWith('_stock')||v.fields.source==='binance'&&v.preview?.kind!=='crypto';
+   return filter==='全部'||v.state===filter||filter===(sec?'证券':'加密')
+ }),d=rows.find((v:Row)=>v.id===id)??rows[0];
  const date=(at:number)=>new Date(at).toLocaleString('zh-CN',{hour12:false});
  if(offline)return <p role="alert">服务暂时不可用，正在尝试重新连接。</p>;
  return <section className="ma-watch">
@@ -115,7 +125,7 @@ export function WatchPanel({page,call,go}:{page:string,call:StrategyControl,go:(
    {!events.length&&<div className="tc-empty"><strong>还没有事件</strong><p>盯盘触发和数据中断时，记录会出现在这里。</p><button onClick={go}>去聊天设置提醒</button></div>}
    {events.map((e:Row)=><article key={e.n}><time>{date(e.stamp)}</time><p>{!e.seen&&'● '}{e.msg}{e.count>1&&' · '+e.count+' 次'}</p></article>)}
   </>:<>
-   <header><div className="tc-segments">{['全部','运行中','已暂停','已结束'].map(x=><button key={x} aria-pressed={x===filter} onClick={()=>{set(x);confirm('');expand('')}}>{x}</button>)}</div>
+   <header><div className="tc-segments">{['全部','加密','证券','运行中','已暂停','已结束'].map(x=><button key={x} aria-pressed={x===filter} onClick={()=>{set(x);confirm('');expand('')}}>{x}</button>)}</div>
    <button className="tc-primary" onClick={go}>新建提醒</button></header>
    {!d?<div className="tc-empty"><strong>没有符合条件的策略</strong><p>在聊天里说出想盯的标的和触发条件，再到卡片上确认。</p><button onClick={go}>前往 Agent</button></div>:
    <div className={details===d.id?'ma-list ma-expanded':'ma-list'}><div>{rows.map((r:Row)=><button key={r.id} aria-pressed={r.id===d.id} onClick={()=>{pick(r.id);confirm('')}}><strong>{r.fields.symbol}</strong><span>{r.state}</span><small>{show(r.fields.metric??r.fields.conditions??r.fields.kind??r.kind)} {show(r.fields.compare??'')} {r.fields.value}</small></button>)}</div>

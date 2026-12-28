@@ -1,3 +1,4 @@
+import {PublicCatalog} from './catalog-client.js';
 import {fstatSync} from 'node:fs';
 import {Socket} from 'node:net';
 import {Markets} from '../packages/core/src/market/index.js';
@@ -10,6 +11,7 @@ import {Book} from '../packages/core/src/strategy/book.js';
 import {Strategy} from '../packages/core/src/strategy/engine.js';
 import {active as draftKinds} from '../packages/core/src/strategy/validate.js';
 import type {Fields} from '../packages/core/src/strategy/evidence.js';
+const catalog=new PublicCatalog(process.argv[2]);
 const market=new Markets(),active=new Queue(),instance=randomUUID();
 const max=16384;
 process.umask(0o077);
@@ -58,6 +60,7 @@ async function domestic(code:string){
 import {Feed} from '../packages/core/src/strategy/feed.js';
 const live=process.env.MONEYAGENT_STREAM==='public'?new Feed():undefined;
 async function quote(f:Fields){
+  if(f.source==='binance')return catalog.frame(f);
   if(f.market.endsWith('_stock'))return domestic(f.symbol);
   const key=f.market+'/'+f.symbol;
   const current=live?.cached(key);
@@ -71,7 +74,7 @@ async function quote(f:Fields){
 }
 let engine:Strategy|undefined;
 if(process.argv[2]){
-  try{engine=new Strategy(new Book(process.argv[2]),quote,(f,t,m)=>market.history(t.coin??f.symbol,m?'1m':f.window??'1h'),(f,t)=>market.depth(t.coin??f.symbol));
+  try{engine=new Strategy(new Book(process.argv[2]),quote,(f,t,m)=>f.source==='binance'?catalog.frame(f,m):market.history(t.coin??f.symbol,m?'1m':f.window??'1h'),(f,t)=>market.depth(t.coin??f.symbol));
     setInterval(()=>engine?.journal.check().catch(()=>{}),30000).unref();
     setInterval(()=>engine?.paper.cycle().catch(()=>{}),2500).unref();
     if(live)setInterval(()=>live.housekeep(),2000).unref();
@@ -87,7 +90,7 @@ if(process.argv[2]){
       seq=message.seq;
       ensure(Number.isSafeInteger(seq)&&seq>0);
       ensure(engine,'策略数据库不可用，请先核对备份');
-      const result=await engine.control(message.input);
+      const result=message.input.op==='publicStatus'?await catalog.call('status',{}):await engine.control(message.input);
       process.stdout.write(JSON.stringify({seq,result})+'\n');
     }catch(e){
       const reason=String((e as Error).message);
@@ -125,8 +128,23 @@ async function handle(row:Buffer){
       shape(item.args,['session','lines','args']);
       return active.add(id,async signal=>{signal.throwIfAborted();return service.request(item.method,item.args)},r=>send(id,r));
     }
-    parse(item.method,item.args);
-    active.add(id,signal=>market.query(item.method,item.args,signal),res=>send(id,res));
+    const named=['market.search','market.session','market.positioning','market.options','market.rank'].includes(item.method);
+    // Preserve exactly the previous ten pairs on the original GET whitelist.
+    const before=Array.isArray(item.args?.coins)?item.args.coins:[item.args?.coin];
+    const legacy=['perp','spot'].includes(item.args?.market??'perp')&&before.length>0&&before.every((x:unknown)=>typeof x==='string'&&/^(BTC|ETH|SOL|BNB|XRP|DOGE|ADA|AVAX|LINK|LTC)$/i.test(x));
+    if(named||!legacy&&item.args?.source==='binance'&&['market.overview','market.funding','market.candles','market.orderbook'].includes(item.method)){
+      return active.add(id,s=>catalog.call(item.method,item.args,s),r=>send(id,r))
+    }
+    const [,a]=parse(item.method,item.args);
+    active.add(id,async signal=>{
+     try{return await market.query(item.method,item.args,signal)}
+     catch(e){
+       if(/未知币种|暂不支持这个 Hyperliquid/.test((e as Error).message)&&a.coins.length===1){
+         try{return await catalog.call('hint',{query:a.coins[0],market:a.market},signal)}catch{}
+       }
+       throw e
+     }
+    },res=>send(id,res));
   }catch(error){send(id,{error:/^[\u4e00-\u9fff]/.test((error as Error).message)?(error as Error).message:'拒绝无效行情请求'})}
 }
 let pending:Buffer=Buffer.alloc(0),discard=false;

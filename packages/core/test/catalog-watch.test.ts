@@ -1,0 +1,81 @@
+import {it,expect,afterEach,beforeEach,vi} from 'vitest';
+import {Book} from '../src/strategy/book.js';
+import {Strategy} from '../src/strategy/engine.js';
+import {prepare} from '../src/strategy/paper.js';
+import {Monitor} from '../src/market/catalog/monitor.js';
+import {Wire} from '../src/market/catalog/wire.js';
+import {fixture} from './frozen.js';
+const f={source:'binance',symbol:'TSLAUSDT',market:'perp',metric:'price',compare:'above',value:100};
+const packet=(args:any)=>({lines:['记下测试'],args,session:'unit'});
+let b:Book,st:Strategy,tick:any;
+beforeEach(()=>{
+ vi.useFakeTimers();vi.setSystemTime(Date.UTC(2026,11,28,15));
+ tick={source:'binance',symbol:'TSLAUSDT',identity:'a',session:'regular',kind:'stock',mark:'90',size:0,sampleAt:1};
+ b=new Book(':memory:');st=new Strategy(b,async()=>({...tick,at:Date.now()}))
+});
+afterEach(()=>{b.close();vi.useRealTimers()});
+async function start(more={}){
+ const row:any=await st.request('draft_alert',packet({...f,...more}));expect(row.state).toBe('待确认');
+ await st.control({op:'confirm',id:row.id,rev:row.rev});return row.id
+}
+async function sample(props:any){
+ vi.setSystemTime(Date.now()+2500);Object.assign(tick,props);await st.watch.cycle();
+}
+it.each(['grid','recurring','dca','order','rule'])('禁止交易草稿、禁止绕过起草直接交给引擎 %s',async kind=>{
+ for(const fields of [{source:'binance',symbol:'BTC'},{symbol:'TSLAUSDT'},{kind:'stock',symbol:'TSLA'}]){
+   const v:any=await st.request('draft_'+kind,packet(fields));
+   expect(v.next).toContain('策略目前只支持 Hyperliquid 的加密货币');
+   expect(()=>prepare({kind,fields},tick,Date.now())).toThrow('策略目前只支持 Hyperliquid 的加密货币')
+ }
+});
+it('股票代币需两次不同采样，首次后 10 秒内再满足',async()=>{
+ await start({market:'spot',symbol:'TSLABUSDT'});
+ await sample({mark:'102',sampleAt:2});expect(st.watch.inbox()).toHaveLength(0);
+ await sample({});expect(st.watch.inbox()).toHaveLength(0);
+ await sample({sampleAt:3});expect(st.watch.inbox()).toHaveLength(1)
+});
+it('交易时间缺失暂停，复市后再触发，收盘时不发',async()=>{
+ const id=await start({regularHoursOnly:true});
+ await sample({session:'closed',mark:'111'});expect(st.watch.inbox()).toHaveLength(0);
+ await sample({session:null});expect(b.get(id,'strategies').state).toBe('已暂停');
+ await sample({session:'regular'});expect(b.get(id,'strategies').state).toBe('运行中');
+ await sample({});expect(b.get(id,'strategies').state).toBe('已结束')
+});
+it('复牌只恢复一次，下线或品种变更结束',async()=>{
+ const id=await start();
+ await sample({status:'已暂停'});expect(b.get(id,'strategies').state).toBe('已暂停');
+ await sample({status:undefined});const rev=b.get(id,'strategies').rev;
+ await sample({});expect(b.get(id,'strategies').rev).toBe(rev);
+ await sample({identity:'b'});expect(b.get(id,'strategies').state).toBe('已结束')
+});
+it('拒绝无效指标，币种忽略开盘限制并给出说明',async()=>{
+ for(const metric of ['funding_hourly','open_interest_1h','position_pnl','liquidation_distance']){
+  const row:any=await st.request('draft_alert',packet({...f,metric,market:'spot'}));expect(row.ok).toBe(false)
+ }
+ tick.kind='crypto';
+ const r:any=await st.request('draft_alert',packet({...f,regularHoursOnly:true}));
+ expect(r.fields.regularHoursOnly).toBe(false);expect(r.warnings.join('')).toContain('忽略')
+});
+it('30 条合约提醒共用一次全量快照和一份时间表',async()=>{
+ const paths:string[]=[];
+ const m=new Monitor(new Wire(async u=>{
+   const url=new URL(String(u));paths.push(url.pathname);
+   const v=fixture(u);
+   if(url.pathname.endsWith('premiumIndex')){expect(url.search).toBe('');v.forEach((r:any)=>r.time=Date.now())}
+   return Response.json(v)
+ }));
+ const table=await m.catalog.get('usdm',new AbortController().signal,true);
+ const targets=table.rows.filter(p=>p.kind==='stock'&&p.status==='TRADING').slice(0,30);
+ const got=await Promise.all(targets.map(r=>m.sample({symbol:r.symbol,market:'perp'})));
+ expect(got).toHaveLength(30);expect(paths.filter(p=>p.endsWith('premiumIndex'))).toHaveLength(1);
+ expect(paths.filter(p=>p.endsWith('tradingSchedule'))).toHaveLength(1);
+ expect(m.wire.usage()[0].used).toBeLessThan(480)
+});
+it('判断到期遇拆股无法核对',async()=>{
+ const v:any=await st.request('journal_add',packet({source:'binance',market:'perp',symbol:'TSLAUSDT',direction:'long',basis:'合成测试'}));
+ expect(v.ok).toBe(true);
+ tick.exRight=true;vi.setSystemTime(Date.now()+86400000);
+ await st.journal.check();
+ const report=st.journal.report(st.journal.rows());
+ expect(report.judged).toBe(0);expect(report.items[0].next).toBe('无法核对')
+})

@@ -188,3 +188,36 @@ export function Privacy({call,browser}:{call:Sources,browser:boolean}){
    {error&&<p role="alert">{error}</p>}</>}
  </section>;
 }
+
+const venues=[['现货','spot','spot'],['bStocks','spot','bstocks'],['U 本位合约','usdm','perp'],['TradFi 合约','usdm','tradfi'],['交割和币本位','coin','coin_m'],['期权','options','options'],['Alpha','alpha','alpha']];
+export function BinanceMarkets({call}:{call:Sources}){
+ const [data,set]=useState<Row[]|null>(null);
+ const [issue,report]=useState('');
+ useEffect(()=>{
+   let active=true;
+   const load=async()=>{
+     try{const result=await call({op:'publicStatus'});
+       if(!Array.isArray(result))throw Error('未取得品种表');
+       if(active){set(result);report('')}
+     }catch(e){if(active)report(e instanceof Error&&e.message.includes('隔离')?'网络隔离尚未通过验收':'行情服务未响应')}
+   };
+   void load();const timer=setInterval(load,60000);return ()=>{active=false;clearInterval(timer)}
+ },[call]);
+ const rows=venues.map(([name,venue,key])=>{
+   const info=data?.find(v=>v.venue===venue);
+   const other=venue==='coin'?data?.find(v=>v.venue==='usdm'):undefined;
+   const count=(info?.markets?.[key]??0)+(venue==='coin'?(info?.markets?.delivery??0)+(other?.markets?.delivery??0):0);
+   const bad=!!issue||!count||info?.stale||venue==='coin'&&(!other||other.stale);
+   return {name,info,bad,count,details:issue||info?.warning||(bad?'行情取不到':'正常')}
+ });
+ const failed=rows.filter(v=>v.bad).length;
+ const waiting=!data&&!issue;
+ return <section className="tc-ths ma-public-source"><div>
+  <h3>币安行情</h3>
+  <p role="status">{waiting?'正在读取品种表':failed===0?'全部正常':failed===rows.length?'全部取不到':'部分取不到'}</p>
+  {rows.map(({name,info,bad,count,details})=><div className="ma-public-line" key={name}>
+    <strong>{name}</strong><span>{waiting?'加载中':details}{!bad&&count>0?' · '+count+' 个':''}</span>
+    <small>{waiting?'正在检查':info?.asOf?(bad?'上次成功 ':'更新于 ')+labelTime(info.asOf):'尚未成功'}</small>
+  </div>)}
+ </div></section>
+}

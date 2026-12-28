@@ -1,7 +1,7 @@
 import D from 'decimal.js';
 import {ensure} from '../market/metrics.js';
 import type {Fields} from './evidence.js';
-export type Tick={mark:string;at:number;source:string;size:number;max?:number;asset?:string;coin?:string;oi?:string;hourlyPct?:string;change24hPct?:string};
+export type Tick={kind?:string,region?:string,session?:string|null,identity?:string,symbol?:string,mark:string;at:number;source:string;size:number;max?:number;asset?:string;coin?:string;oi?:string;hourlyPct?:string;change24hPct?:string};
 const down=(x:D,n:number)=>x.toDecimalPlaces(n,D.ROUND_DOWN);
 const sum=(xs:D[])=>xs.reduce((v,n)=>v.plus(n),new D(0));
 const cash=(v:D)=>v.toFixed(2);
@@ -15,7 +15,7 @@ export function preview(kind:string,f:Fields,t:Tick):Fields{
   const alert=kind==='alert'||kind==='rule'&&f.action==='alert';
   const fee=new D(spot?'0.0004':'0.00015'),taker=new D(spot?'0.0007':'0.00045');
   const result:Fields={mark:price.toString(),time:new Date(t.at).toISOString(),source:t.source,asset:t.asset,ratePct:t.hourlyPct};
-  if(alert)return result;
+  if(alert)return t.source==='binance'?{...result,kind:t.kind,region:t.region,session:t.session,identity:t.identity,symbol:t.symbol}:result;
   ensure(t.source==='hyperliquid','模拟交易只能使用 Hyperliquid 的行情');
   ensure(lev.gte(1)&&lev.isInteger()&&lev.lte(spot?1:t.max??1),'杠杆超限或缺少交易对上限');
   const total=kind==='rule'?new D(f.amount??0).mul(f.times??1):kind==='recurring'?new D(f.amount).times(f.times??(Math.ceil((Date.parse(f.until)-t.at)/3600000/(f.every==='hours'?f.hours:24))+1)):kind==='dca'?new D(f.firstAmount).plus(new D(f.addAmount??f.firstAmount).times(f.maxAdds)):new D(f.amount??0);
