@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
-import {scenes} from './cases.mjs';
+import {scenes,newScene} from './cases.mjs';
 const wait=ms=>new Promise(done=>setTimeout(done,ms));
 export async function reviewNative(browser,status,resize,dir){
  const folder=path.resolve('test-artifacts/strategy');
@@ -37,7 +37,17 @@ export async function reviewNative(browser,status,resize,dir){
    }
    if([7,8,9].includes(id)){await click('记录');if(id===8)await click('模拟成交');if(id===9)await click('判断')}
    if(id===14)await click('设置');
-   if(id>=22){
+   if(id>=27){
+      if(id===27)await click('设置');
+      if(id===29){await click('策略');await click('证券')}
+      await browser.waitUntil(()=>browser.execute(({selector,text})=>{
+       const n=document.querySelector(selector);
+       if(!n?.innerText.includes(text))return false;
+       if(selector!=='.ma-cards')n.scrollIntoView({block:'center'});
+       return true
+      },newScene(id,state)),{timeout:3500,interval:100,timeoutMsg:key})
+    }
+    if(id>=22&&id<=26){
     await click('交易所');await click('实盘');
     if(id===23||id===24){await click('连接账户');await click(id===23?'富途':'同花顺基金',true)}
     if((id===23||id===24)&&state)await click('下一步');
@@ -58,7 +68,8 @@ export async function reviewNative(browser,status,resize,dir){
    fs.renameSync(file,path.join(folder,key+'.png'));
   }
  }
- assert.equal(Object.keys(metrics).length,62);
+ assert.equal(Object.keys(metrics).filter(x=>Number(x.slice(0,2))<27).length,62);
+ assert.equal(Object.keys(metrics).length,80);
  fs.writeFileSync(path.join(folder,'screens.json'),JSON.stringify(metrics));
  console.log('isolated native review',Object.keys(metrics).length)
 }

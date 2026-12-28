@@ -49,3 +49,11 @@ node scripts/acceptance/ui.mjs 使用阻断外部请求的隔离浏览器。需�
 - `node scripts/acceptance/live.mjs` 仅在本轮未触发数据源停用时运行一次。HTTP 403、451 会写入本地停止标记，后续不再向该来源发送请求。只测试公开接口。
 - `node scripts/acceptance/ui.mjs` 使用与客户端共用的场景，设置网页版桥接，生成 56 张拼图。涉及原生凭据输入的步骤只验证交接行为。
 - 测试 App 在单独的调试目录构建。开启 DSH_UI_REVIEW=1 的 M1 隔离验收用 WDIO 读取实际 WKWebView 尺寸，并保存 62 张页面截图。安全扫描通过后才能导出。用 `node scripts/acceptance/ui.mjs native ui-review-run-<本次编号>` 与同一套设计稿拼合。测试页面只接合成桥，不参与发行构建。
+
+### 0.11.0 隔离验收
+
+旧的 62 张原生图保留，另加 18 张同页比较图，网页端相应为 56 + 18。新增的 27、28、29 是验收场景编号。27 比较设置里已有的数据源卡和新行情卡，28 比较提醒卡，29 只看证券。新图没有独立设计稿，不当成设计稿像素对比。
+
+- 在共享仓库运行 `node_modules/.bin/esbuild scripts/binance/long-watch.ts --bundle --platform=node --format=esm --packages=external --outfile=.build/long-watch.mjs` 后，执行 `node .build/long-watch.mjs --fixture`。只用冻结的品种表和合成时钟。以独立的阈值判断核对上穿，统计漏报、误报和无法判断的样本。
+- 真实长测有独立门槛。待 0.10.0 最终连续 24 小时结果经复核，且没有待修的引擎错误，才将这一轮的计数摘要复制成 `.build/final-0100-summary.json`，再使用 `--live-after-0100`。该测试程序只对公开 U 本位行情进行观测，不控制正式 App。要求 30 条持续提醒、至少 24 小时且跨一轮正常开收盘，不能用它代替应用内网络隔离的验收。七天仍无有效开收盘就按失败记。每次新建独立目录，绝不拼接两轮。
+- 从 `watch.jsonl` 检查每次触发与标记价的对应关系，再查 `review.jsonl` 的 1 分钟成交价高低。成交价和标记价可能不同，有疑点必须另列。缺时段、缺样本或发生断线后需人工复核。不能用普通成交价 K 线推断标记价的每次穿线。脚本不会启动任何定时任务，也不会读取其他工作树的记录。

@@ -2,7 +2,7 @@ import React,{useEffect,useRef,useState} from 'react';
 type Row=Record<string,any>;
 export type StrategyControl=(input:Row)=>Promise<Row>;
 const names:Record<string,string>={alert:'盯盘提醒',order:'单笔买卖',trailing:'移动止损',protect:'止盈止损',twap:'分批买卖',recurring:'定投',grid:'网格',dca:'补仓',rule:'自定义规则',
-source:'来源',regularHoursOnly:'只在开盘时提醒',binance:'币安',hyperliquid:'Hyperliquid',kind:'类型',symbol:'标的',market:'市场',lower:'区间下限',upper:'区间上限',lowerStop:'下方止损',upperStop:'上方止损',spacing:'间距',grids:'格数',direction:'方向',amount:'金额',amountType:'金额单位',firstAmount:'首单金额',addAmount:'每次金额',leverage:'杠杆',stopLossPrice:'止损价',stopLossPct:'止损 %',takeProfitPct:'止盈 %',takeProfitAmount:'目标收益',action:'动作',compare:'比较方向',metric:'条件',value:'阈值',window:'周期',expiresAt:'到期',repeat:'重复',reason:'依据',orderType:'委托',limitPrice:'限价',durationMinutes:'时长（分钟）',trailPct:'回撤 %',trailDiff:'回撤价差',maxAdds:'加仓上限',stepPct:'间距 %',times:'次数',every:'周期',time:'时间',until:'截止',rounds:'轮次',conditions:'条件',join:'组合',weekday:'星期',monthDay:'每月几号',hours:'间隔小时',maxPrice:'价格上限',closePct:'平仓 %',reducePct:'减仓 %',activationPrice:'开始跟踪价',neutral:'中性',long:'做多',short:'做空',open_long:'开多',open_short:'开空',buy:'买入',sell:'卖出',close:'平仓',price:'标记价',above:'高于',below:'低于',arithmetic:'等差',geometric:'等比',limit:'限价',single:'单笔',week:'每周',day:'每天',month:'每月',spot:'现货',perp:'永续'};
+source:'来源',regularHoursOnly:'仅开盘时提醒',binance:'币安',hyperliquid:'Hyperliquid',kind:'类型',symbol:'标的',market:'市场',lower:'区间下限',upper:'区间上限',lowerStop:'下方止损',upperStop:'上方止损',spacing:'间距',grids:'格数',direction:'方向',amount:'金额',amountType:'金额单位',firstAmount:'首单金额',addAmount:'每次金额',leverage:'杠杆',stopLossPrice:'止损价',stopLossPct:'止损 %',takeProfitPct:'止盈 %',takeProfitAmount:'目标收益',action:'动作',compare:'比较方向',metric:'条件',value:'阈值',window:'周期',expiresAt:'到期',repeat:'重复',reason:'依据',orderType:'委托',limitPrice:'限价',durationMinutes:'时长（分钟）',trailPct:'回撤 %',trailDiff:'回撤价差',maxAdds:'加仓上限',stepPct:'间距 %',times:'次数',every:'周期',time:'时间',until:'截止',rounds:'轮次',conditions:'条件',join:'组合',weekday:'星期',monthDay:'每月几号',hours:'间隔小时',maxPrice:'价格上限',closePct:'平仓 %',reducePct:'减仓 %',activationPrice:'开始跟踪价',neutral:'中性',long:'做多',short:'做空',open_long:'开多',open_short:'开空',buy:'买入',sell:'卖出',close:'平仓',price:'标记价',above:'高于',below:'低于',arithmetic:'等差',geometric:'等比',limit:'限价',single:'单笔',week:'每周',day:'每天',month:'每月',spot:'现货',perp:'永续'};
 function show(value:any):string{
   if(value==null)return '—';
   if(Array.isArray(value))return value.map(show).join(' · ');
@@ -56,11 +56,11 @@ export function Drafts({call}:{call:StrategyControl}){
    <div className="ma-title"><strong>{f.symbol} {show(f.kind&&f.kind!=='single'?f.kind:row.kind)}</strong>
    {waiting&&['spot','perp'].includes(f.market)&&<button disabled={busy} onClick={()=>doAction('switch')}>改为{f.market==='perp'?'现货':'永续'}</button>}</div>
    <small>模拟盘 · {show(f.market)} · 第 {row.rev} 版 · {row.state}</small>
-   {f.source==='binance'&&<div className="ma-param">
-    <strong>币安 · {f.market==='spot'?(p?.kind==='stock'?'股票代币':'现货'):p?.kind==='stock'?({us:'美股',hk:'港股',cn:'A 股',tw:'台股',kr:'韩股'} as Row)[p.region]+'合约':p?.kind==='fx'?'外汇合约':p?.kind==='commodity'?'商品合约':'永续合约'}</strong>
+   {f.source==='binance'&&<div className="ma-param ma-market-alert">
+    <strong>{'币安 · '+(!p?.kind?'品种待核对':f.market==='spot'?(p?.kind==='stock'?'股票代币':'现货'):p?.kind==='stock'?({us:'美股',hk:'港股',cn:'A 股',tw:'台股',kr:'韩股'} as Row)[p.region]?.concat('合约')??'股票合约':p?.kind==='fx'?'外汇合约':p?.kind==='commodity'?'商品合约':'永续合约')}</strong>
     {['stock','fx','commodity'].includes(p?.kind)&&<>
       <small>{p.session==='regular'?'正常开盘':p.session?'当前非正常交易时段':'无法确认开盘时间'}</small>
-      <label><input type="checkbox" disabled={!waiting||busy} checked={!!f.regularHoursOnly} onChange={()=>void doAction('toggleHours')}/>只在开盘时提醒</label>
+      <label><input type="checkbox" disabled={!waiting||busy} checked={!!f.regularHoursOnly} onChange={()=>void doAction('toggleHours')}/><span>只在开盘时提醒</span></label>
     </>}
    </div>}
    <Sketch row={row}/>

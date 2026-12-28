@@ -306,3 +306,8 @@ body,h1,h2,h3,p,ol{margin:0}
 .tc-shell .ma-public-source>div {width:100%;min-width:0}
 .tc-shell .ma-public-line {display:grid;grid-template-columns:minmax(116px,1fr) minmax(112px,1.3fr) minmax(136px,1.4fr);gap:8px;align-items:center;padding:8px 0;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 @media(max-width:1050px){.tc-shell .ma-public-line{grid-template-columns:1fr 1fr}.tc-shell .ma-public-line small{grid-column:1/-1}}
+
+.tc-shell .ma-market-alert{grid-template-columns:minmax(0,1fr) auto;row-gap:8px;padding:10px 0}
+.tc-shell .ma-market-alert label{display:flex;grid-column:1/-1;align-items:center;gap:8px;line-height:20px;cursor:pointer}
+.tc-shell .ma-market-alert input[type=checkbox]{width:16px;height:16px;margin:0;padding:0;accent-color:var(--tc-accent)}
+.tc-shell .ma-public-line small{color:var(--tc-muted)}

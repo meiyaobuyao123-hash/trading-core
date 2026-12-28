@@ -3,7 +3,7 @@ import {chromium} from '@playwright/test';
 import {build} from 'esbuild';
 import {mkdir,readFile,readdir,writeFile} from 'node:fs/promises';
 import assert from 'node:assert/strict';
-import {scenes} from './cases.mjs';
+import {scenes,newScene} from './cases.mjs';
 const native=process.argv[2]==='native';
 const out=native?'.build/comparison-native':'.build/comparison-web';
 const nativeDir=process.argv[3];
@@ -49,7 +49,14 @@ try{
     }
     if([7,8,9].includes(id)){await click('记录');if(id===8)await click('模拟成交');if(id===9)await click('判断');assert.equal(await page.getByRole('button',{name:id===9?'判断':id===8?'模拟成交':'事件',exact:true}).first().getAttribute('aria-pressed'),'true')}
     if(id===14)await click('设置');
-    if(id>=22){
+    if(id>=27){
+      if(id===27)await click('设置');
+      if(id===29){await click('策略');await click('证券')}
+      const {selector,text}=newScene(id,state);
+      await page.waitForFunction(({selector,text})=>document.querySelector(selector)?.innerText.includes(text),{selector,text});
+      if(id!==28)await page.locator(selector).evaluate(n=>n.scrollIntoView({block:'center'}))
+    }
+    if(id>=22&&id<=26){
      await click('交易所');await click('实盘');
      if(id===23||id===24){await click('连接账户');assert.equal(await page.evaluate(()=>window.handoffCount),1);assert.equal(await page.getByRole('dialog').count(),0)}
      if(id===25){await click('资产');await click('证券和基金');const lines=await page.locator('.ma-totals').innerText();for(const n of [40500,3210,5000])assert.ok(lines.replaceAll(',','').includes(String(n)))}
@@ -62,10 +69,11 @@ try{
     }
     assert.equal(metrics.width,width);assert.equal(metrics.height,height);assert(!metrics.invalid&&metrics.overflow<=1);
     const dir='../docs/specs/design/'+(id>=22?'MoneyAgent开发包_V2.0_20261225':'界面设计稿_V1.0_20261225')+'/图片/';
-    const design=(await readdir(dir)).find(x=>x.startsWith(key.slice(0,2)+'_')&&x.endsWith('.png'));
-    const left=await readFile(dir+design);
+    const reference=id===27?'27-existing':id===28?'28-base':'03';
+    const design=id>=27?reference+'-'+width+'.png':(await readdir(dir)).find(x=>x.startsWith(key.slice(0,2)+'_')&&x.endsWith('.png'));
+    const left=await readFile(id<27?dir+design:native?'../deepseek-agent/desktop/.build/'+nativeDir+'/strategy/'+design:out+'/actual-'+design);
     await review.setViewportSize({width:2*width+2,height:height+30});
-    await review.setContent('<style>body{margin:0;display:flex;gap:2px;background:#adb7c8;font:14px/30px system-ui}section{background:#eef1f5;color:#1c2a3d;text-align:center}img{display:block;object-fit:contain;background:#fff;width:'+width+'px;height:'+height+'px}</style><section>原稿 · '+design+'<img src="data:image/png;base64,'+left.toString('base64')+'"></section><section>MoneyAgent · '+(native?'客户端':'网页')+' · 合成数据 · '+width+' × '+height+'<img src="data:image/png;base64,'+actual.toString('base64')+'"></section>');
+    await review.setContent('<style>body{margin:0;display:flex;gap:2px;background:#adb7c8;font:14px/30px system-ui}section{background:#eef1f5;color:#1c2a3d;text-align:center}img{display:block;object-fit:contain;background:#fff;width:'+width+'px;height:'+height+'px}</style><section>'+(id>=27?'同页已有卡片':'原稿')+' · '+design+'<img src="data:image/png;base64,'+left.toString('base64')+'"></section><section>MoneyAgent · '+(native?'客户端':'网页')+' · 合成数据 · '+width+' × '+height+'<img src="data:image/png;base64,'+actual.toString('base64')+'"></section>');
     await review.evaluate(()=>Promise.all([...document.images].map(i=>i.decode())));
     await review.screenshot({path:out+'/'+key+'.png'});
     results.push({key,metrics,design})

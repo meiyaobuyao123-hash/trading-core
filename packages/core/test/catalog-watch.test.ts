@@ -79,3 +79,25 @@ it('判断到期遇拆股无法核对',async()=>{
  const report=st.journal.report(st.journal.rows());
  expect(report.judged).toBe(0);expect(report.items[0].next).toBe('无法核对')
 })
+
+it.each(['perp','spot'])('币安 %s 草稿穷举九种行情与两种账户指标',async market=>{
+ for(const metric of ['price','change_24h','change_window','funding_hourly','open_interest_1h','rsi14','ema20_cross','ema50_cross','volume_ratio','position_pnl','liquidation_distance']){
+  const fields:any={...f,market,metric,symbol:market==='perp'?'TSLAUSDT':'TSLABUSDT'};
+  if(metric==='change_window')fields.window='1h';
+  if(metric.startsWith('ema'))delete fields.value;
+  const row:any=await st.request('draft_alert',packet(fields));
+  const allowed=!['position_pnl','liquidation_distance'].includes(metric)&&!(market==='spot'&&['open_interest_1h','funding_hourly'].includes(metric));
+  if(allowed)expect(row.state,metric).toBe('待确认');
+  else {expect(row.ok).toBe(false);expect(row.next).toMatch(/现货没有|不提供账户/)}
+ }
+});
+it.each(['品种下线或更名','无价格'])('判断到期遇到%s也不能按错误方向结算',async status=>{
+ const r:any=await st.request('journal_add',packet({source:'binance',market:'perp',symbol:'TSLAUSDT',direction:'long',basis:'合成测试'}));
+ expect(r.ok).toBe(true);
+ if(status==='无价格')delete tick.mark;
+ else tick.status=status;
+ vi.setSystemTime(Date.now()+86400000);
+ await st.journal.check();
+ const report=st.journal.report(st.journal.rows());
+ expect(report.judged).toBe(0);expect(report.items[0].next).toBe('无法核对')
+});

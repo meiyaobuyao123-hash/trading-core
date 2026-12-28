@@ -14,11 +14,17 @@ import {blank} from './packages/core/test/fixtures.ts';
 const view=blank(),p={state:'运行中',kind:'alert',id:'A1',rev:1,created:Date.now(),until:Date.now()+86400000,fields:{symbol:'ETH',market:'perp',metric:'price',compare:'above',value:3400},next:'等待价格突破 3,400 USDC'};
 let seen=false,access={enabled:false,securities:false};
 window.actions=[];
+window.mode='normal';
+const alert={...p,id:'B1',state:'待确认',fields:{...p.fields,symbol:'TSLAUSDT',source:'binance',regularHoursOnly:true,value:120},sources:{},warnings:[],preview:{kind:'stock',region:'us',session:'regular',mark:100},next:'请核对价格提醒'};
 window.mount=web=>{
  const portal={ths:async()=>({state:'empty'}),open:async()=>{},status:async()=>'ready',
    strategy:async v=>{
     window.actions.push(v.op);
-    if(v.op==='events')return {items:[p],events:[{n:1,msg:'ETH 行情已恢复',seen,stamp:Date.now(),count:1}]};
+    if(v.op==='list')return {items:[alert]};
+    if(v.op==='toggleHours'){alert.fields.regularHoursOnly=!alert.fields.regularHoursOnly;return {next:'已更新'}}
+    if(v.op==='publicStatus'&&window.mode==='loading')return new Promise(()=>{});
+    if(v.op==='publicStatus')return ['spot','usdm','coin','options','alpha'].map((venue,i)=>({venue,asOf:'2026-12-28T00:00:00Z',markets:{spot:200,bstocks:15,perp:110,tradfi:30,coin_m:20,options:90,alpha:500},...((window.mode==='partial'&&i===0)||window.mode==='failed'?{warning:'行情暂不可用',stale:true}:{stale:false})}));
+    if(v.op==='events')return {items:[p,{...alert,state:'运行中'}],events:[{n:1,msg:'ETH 行情已恢复',seen,stamp:Date.now(),count:1}]};
     if(v.op==='seen')seen=true;
     if(v.op==='pause')p.state='已暂停';
     if(v.op==='resume')p.state='运行中';
@@ -29,7 +35,7 @@ window.mount=web=>{
   window.actions.push(v.op);
   if(v.op==='share')access=v;
   if(v.op==='privacy'||v.op==='share')return access;
-  return {opend:{configured:false,items:[]},fund:{items:[],state:'未连接'},ht:false}
+  return {opend:{configured:false,items:[]},fund:{items:[],state:'未连接'},ht:'未连接',equity:'未连接'}
  };
  if(web)portal.handoff=async()=>window.actions.push('handoff');
  window.end=mountTradingShell(document.getElementById('app'),{view:async()=>view,cancel:async()=>{},refresh:async()=>view},{
@@ -78,9 +84,31 @@ try{
      clipErrors.push(...faults.map(f=>[mode,width,name,...f]));
      await page.screenshot({path:out+'/'+mode+'-'+width+'-'+name+'.png'});
    };
+   if(count===44){
+    await button('Agent');
+    await show('币安 · 美股合约');await show('正常开盘');await cap('bn-alert');
+    const hours=page.getByRole('checkbox',{name:'只在开盘时提醒'});
+    assert.ok(await hours.isChecked());
+    const layout=await hours.evaluate(el=>{
+      const parent=el.closest('label');
+      const a=el.getBoundingClientRect();
+      const text=document.createRange();text.selectNodeContents(parent.lastChild);
+      const b=text.getBoundingClientRect();
+      const title=document.createRange();title.selectNodeContents(parent.parentElement.querySelector('strong'));
+      return {titleLines:title.getClientRects().length,delta:Math.abs(a.y+a.height/2-b.y-b.height/2)}
+    });
+    assert.ok(layout.titleLines===1&&layout.delta<=2,JSON.stringify(layout));
+    await hours.uncheck();await hours.check();assert.ok(await hours.isChecked());
+   }
    await button('策略');await show('等待价格突破');
    if(count>=38)await show('账户余额');
    await cap('strategies');
+   if(count===44){
+    await button('证券');await show('TSLAUSDT');await cap('bn-securities');
+    await button('加密');await show('等待价格突破');
+    assert.equal(await page.getByText('TSLAUSDT',{exact:false}).count(),0);
+    await button('全部')
+   }
    await button('暂停');await button('恢复');await button('暂停').then(()=>button('恢复'));
    await button('记录');await show('ETH 行情已恢复');await button('全部标为已读');
    if(count>=38){await button('模拟成交');await show('还没有模拟成交');await button('判断')}
@@ -108,7 +136,33 @@ try{
        assert.equal(await page.locator('.tc-dialog').count(),0);await cap('handoff');
     }
     await button('设置');await show('HyperTracker');await cap('settings');
-    if(count===39){
+    if(count===44){
+      const stock=page.locator('.ma-equity-source');
+      await stock.scrollIntoViewIfNeeded();
+      assert.equal(await stock.getByRole('status').innerText(),'未连接');
+      assert.match(await stock.innerText(),/请在币安建只读 Key，不要打开交易和提现/);
+      assert.equal(await stock.getByRole('button').count(),mode==='desktop'?1:0);
+      await cap('equity');
+      const status=page.locator('.ma-public-source');
+      await status.getByText('全部正常').waitFor();
+      assert.equal(await status.locator('.ma-public-line').count(),7);
+      await status.scrollIntoViewIfNeeded();
+      await cap('catalog');
+    }
+    if(count===44){
+      for(const [stub,text] of [['loading','正在读取品种表'],['partial','部分取不到'],['failed','全部取不到'],['normal','全部正常']]){
+       await button('记录');
+       await page.evaluate(value=>window.mode=value,stub);
+       await button('设置');
+       const section=page.locator('.ma-public-source');
+       await section.getByText(text).waitFor();await section.scrollIntoViewIfNeeded();
+       if(['partial','failed'].includes(stub)){
+        assert.match(await section.innerText(),/上次成功/);assert.match(await section.innerText(),/行情暂不可用/);
+       }
+       if(stub!=='normal')await cap('catalog-'+stub)
+      }
+    }
+    if(count===39||count===44){
       await show('账户隐私');
       if(mode==='desktop'){
         const box=page.getByRole('checkbox',{name:'让 AI 看到我的余额和持仓'});
