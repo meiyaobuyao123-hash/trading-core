@@ -16,7 +16,7 @@ func finish(_ state:String,_ value:String = "") -> Never {
 }
 guard CommandLine.arguments.count == 3 else { exit(2) }
 let operation = CommandLine.arguments[1], name = CommandLine.arguments[2]
-guard name=="hypertracker" || name=="fund" else { exit(2) }
+guard name=="binance-equity" || name=="hypertracker" || name=="fund" else { exit(2) }
 @_silgen_name("proc_pidpath")
 func executablePath(_ pid: Int32, _ buf: UnsafeMutableRawPointer, _ length: UInt32) -> Int32
 var exe = [CChar](repeating: 0, count: 4096)
@@ -84,12 +84,12 @@ func runPanel()->Never {
         window.contentView?.addSubview(f)
         return f
     }
-    label("录入HyperTracker Key",204,16).font=NSFont.boldSystemFont(ofSize:16)
+    label(name=="binance-equity" ? "币安股票报价" : "录入HyperTracker Key",204,16).font=NSFont.boldSystemFont(ofSize:16)
     _=label("API Key",173)
     let field=NSSecureTextField(frame:NSRect(x:22,y:137,width:396,height:34))
     field.cell?.usesSingleLineMode=true
     window.contentView?.addSubview(field)
-    label("只保存在这台 Mac 的钥匙串里，不交给 AI。",98,12).textColor = .secondaryLabelColor
+    label(name=="binance-equity" ? "请在币安建只读 Key，不要打开交易和提现" : "只保存在这台 Mac 的钥匙串里，不交给 AI。",98,12).textColor = .secondaryLabelColor
     let error=label("",65,12)
     error.textColor = .systemRed
     final class Controller:NSObject,NSWindowDelegate {

@@ -1,3 +1,4 @@
+import {Equity} from '../packages/core/src/data/equity.js';
 import {Tracker,htTools} from '../packages/core/src/data/tracker.js';
 import {OpenD} from '../packages/core/src/data/opend.js';
 import {Securities,secTools} from '../packages/core/src/data/securities.js';
@@ -28,6 +29,8 @@ export class Providers{
  private busy=false;
  private state='未连接';
  private epoch=0;
+ private quotes=new Equity(()=>this.synthetic?Promise.resolve(undefined):credential('binance-equity','read'));
+ private revision=0;
  constructor(root:string,private synthetic:boolean){
   this.prefs=stateFile(root,'sources');
   if(this.prefs.get('ht'))this.state='已保存';
@@ -50,6 +53,11 @@ export class Providers{
  }
  async query(tool:string,args:Row){
   try{
+   if(tool==='sec_quote'&&args.source==='binance'){
+    if(this.synthetic||!this.prefs.get('bnEquity'))return {source:'binance',error:'请在客户端连接币安股票报价'};
+    try{return await this.quotes.quote(args)}catch{return {source:'binance',error:'未取得买卖价，请检查币安股票报价授权和代码'}}
+   }
+   if(tool==='sec_quote'&&args.source!==undefined&&args.source!=='futu')return {error:'不支持的证券行情来源'};
    if(secTools.includes(tool))return await this.sec.query(tool,args);
    const result=await this.tracker.query(tool,args);
    this.state='已连接';return result
@@ -66,7 +74,19 @@ export class Providers{
      ensure(Number.isInteger(a.port)&&a.port>=1024&&a.port<=65535,'请检查端口');
      this.opend.close();this.prefs.put('port',a.port);await this.reconnect();this.sessions.clear();
    }else if(a.op==='quotesOff'){this.prefs.put('port',null);this.opend.close()}
-   else if(a.op==='htPrompt'){
+   else if(a.op==='equityPrompt'){
+     const revision=++this.revision;
+     await native('binance-equity','prompt',undefined,async candidate=>{
+       if(!await this.quotes.verify(candidate)||revision!==this.revision)return false;
+       if(await credential('binance-equity','save',candidate)!=='ok')return false;
+       this.quotes.clear();this.prefs.put('bnEquity',true);return true
+     })
+   }else if(a.op==='equityRemove'){
+     if(await native('binance-equity','confirm')==='confirmed'){
+       ++this.revision;ensure(await credential('binance-equity','remove')==='ok','断开失败');
+       this.quotes.clear();this.prefs.put('bnEquity',false)
+     }
+   }else if(a.op==='htPrompt'){
     const epoch=++this.epoch;
     await native('hypertracker','prompt',undefined,async token=>{
       {
@@ -84,6 +104,6 @@ export class Providers{
      ++this.epoch;ensure(await credential('hypertracker','remove')==='ok','断开失败');this.tracker.clear();this.state='未连接';this.prefs.put('ht',false)
     }
    }else ensure(a.op==='status','操作不支持');
-   return {ht:this.state,usage:this.tracker.usage(),quote:this.opend.connected?'已连接，延迟未核实':this.prefs.get('port')?'正在重连':'未连接'}
+   return {equity:this.prefs.get('bnEquity')?'已保存':'未连接',ht:this.state,usage:this.tracker.usage(),quote:this.opend.connected?'已连接，延迟未核实':this.prefs.get('port')?'正在重连':'未连接'}
  }
 }

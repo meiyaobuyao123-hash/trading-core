@@ -5,7 +5,7 @@ import {ensure} from '../packages/core/src/market/metrics.js';
 const exe=fileURLToPath(new URL('./provider-helper',import.meta.url));
 const sessions=new Set<ReturnType<typeof spawn>>();
 export function terminatePanels(){for(const c of sessions)c.stdin?.end()}
-export async function native(provider:'fund'|'hypertracker',op:string,input?:string,verify?:(candidate:string)=>Promise<boolean>,closed?:()=>void){
+export async function native(provider:'fund'|'hypertracker'|'binance-equity',op:string,input?:string,verify?:(candidate:string)=>Promise<boolean>,closed?:()=>void){
  ensure(process.argv[3]!=='isolated'&&exe==='/Applications/MoneyAgent.app/Contents/Resources/runtime/trading/pinned/provider-helper','只能在安装的客户端操作');
  const child=spawn(exe,[op,provider],{env:{PATH:'/usr/bin:/bin'},stdio:['pipe','pipe','ignore']});
  sessions.add(child);
@@ -27,7 +27,7 @@ export async function native(provider:'fund'|'hypertracker',op:string,input?:str
  }
  throw Error('安全窗口已退出');
 }
-export async function credential(name:'fund'|'hypertracker',op:'read'|'save'|'remove',input?:string){
+export async function credential(name:'fund'|'hypertracker'|'binance-equity',op:'read'|'save'|'remove',input?:string){
  const result=await native(name,op,input);
  ensure(typeof result!=='function','原生响应异常');return result
 }

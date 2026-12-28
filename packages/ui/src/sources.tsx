@@ -28,12 +28,17 @@ export function TrackerSection({call,browser}:{call:Sources,browser:boolean}){
   try{set(await call({op}))}catch{set({ht:'未完成，请在客户端检查网络和授权'})}finally{setBusy(false)}
  };
  useEffect(()=>{void run('status')},[call]);
- return <section className="tc-ths ma-ht"><div><h3>HyperTracker</h3>
+ return <><section className="tc-ths ma-ht"><div><h3>HyperTracker</h3>
  <p>查看 Hyperliquid 分群与持仓变化。数据约每 15 至 20 分钟更新。</p>
  <small role="status">{info.ht??'正在检查'}{info.usage&&' · 本分钟 '+info.usage.minute+' / 40 · 本月 '+info.usage.month+' / 60,000'}</small></div>
  {browser?<p>请在客户端管理连接。</p>:<div className="ma-actions"><button disabled={busy} onClick={()=>void run('htPrompt')}>{info.ht==='未连接'?'连接':'更换'}</button>
  {info.ht!=='未连接'&&<button disabled={busy} onClick={()=>void run('htRemove')}>断开</button>}</div>}
  <p>富途行情 · {info.quote??'正在检查'}</p></section>
+ <section className="tc-ths ma-equity-source"><div><h3>币安股票报价</h3>
+ <p>请在币安建只读 Key，不要打开交易和提现</p><small role="status">{info.equity??(info.ht?.includes('未完成')?'未完成，请检查授权':'正在检查')}</small></div>
+ {browser?<p>请在客户端管理连接。</p>:<div className="ma-actions">
+ <button disabled={busy} onClick={()=>void run('equityPrompt')}>{info.equity==='已保存'?'更换':'连接'}</button>
+ {info.equity==='已保存'&&<button disabled={busy} onClick={()=>void run('equityRemove')}>断开</button>}</div>}</section></>
 }
 export function SourceDialog({which,call,env,close,guide}:{which:'FT'|'TF',call:Sources,env:string,close:()=>void,guide?:(url:string)=>void}){
  const ft=which==='FT';
