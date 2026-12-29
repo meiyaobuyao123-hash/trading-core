@@ -101,3 +101,26 @@ it.each(['品种下线或更名','无价格'])('判断到期遇到%s也不能按
  const report=st.journal.report(st.journal.rows());
  expect(report.judged).toBe(0);expect(report.items[0].next).toBe('无法核对')
 });
+
+it.each(['perp','spot'])('币安 %s 断线期间的成交价极值不能冒充标记价或两次连续采样',async market=>{
+ const startAt=Date.now();
+ const alert={market,symbol:market==='perp'?'TSLAUSDT':'TSLABUSDT'};
+ let reads=0;
+ st=new Strategy(b,async()=>({...tick,at:Date.now()}),async()=>{
+   reads++;
+   return {bars:[{start:startAt+60000,end:startAt+119999,high:'110',low:'89',close:'90',volume:'2'}]}
+ });
+ const id=await start(alert);
+ vi.setSystemTime(startAt+180000);
+ await sample({mark:'90',sampleAt:2});
+ expect(reads).toBeGreaterThan(0);
+ expect(b.get(id,'strategies').state).toBe('运行中');
+ expect(st.watch.inbox()[0]?.msg).toContain('无法确认');
+ expect(b.get(id,'strategies').lastTrigger).toBeUndefined();
+ await sample({mark:'105',sampleAt:3});
+ if(market==='spot'){
+   expect(b.get(id,'strategies').state).toBe('运行中');
+   await sample({mark:'106',sampleAt:4})
+ }
+ expect(b.get(id,'strategies').state).toBe('已结束')
+});

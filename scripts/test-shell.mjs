@@ -74,7 +74,7 @@ window.mount=(mode)=>{
 window.mount('desktop');`},bundle:true,platform:'browser',write:false,outfile:'component.js',sourcemap:'external',
   define:{'process.env.NODE_ENV':'"production"'}});
 const [map,js]=['.map','.js'].map(ext=>bundle.outputFiles.find(f=>f.path.endsWith(ext)));
-const browser=await chromium.launch({channel:'chrome',headless:true,chromiumSandbox:true,args:[
+const browser=await chromium.launch({channel:'chromium',headless:true,chromiumSandbox:true,args:[
   '--use-mock-keychain','--no-proxy-server','--disable-background-networking','--disable-sync','--disable-component-update']});
 try{
   const ctx=await browser.newContext({serviceWorkers:'block'});
@@ -164,6 +164,9 @@ try{
   const rect=await nextButton.boundingBox();assert.ok(rect);
   await page.mouse.move(10,10);
   await page.mouse.move(rect.x+rect.width/2,rect.y+rect.height/2,{steps:10});
+  // A trusted pointermove can arrive before Chromium has recalculated :hover.
+  // Wait for the real hover state before switching, never emulate it.
+  await page.waitForFunction(()=>window.hoverHit&&document.querySelector('.tc-dialog .tc-primary')?.matches(':hover'),null,{timeout:2000});
   const landed=await nextButton.evaluate(b=>({hit:window.hoverHit,hover:b.matches(':hover'),active:document.hasFocus(),enabled:!b.disabled}));
   console.log('Chromium pointer',landed);
   assert.ok(landed.hit&&landed.hover&&landed.enabled);

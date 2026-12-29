@@ -22,11 +22,15 @@ export class Quotes {
  readonly catalog:Catalog;
  private periods=new Cache();
  constructor(readonly wire=new Wire(),store?:Store){this.catalog=new Catalog(wire,store)}
- async pick(name:string,m:Market,s:AbortSignal,watch=false){
+ async pick(name:string,m:Market,s:AbortSignal,watch=false,single=true){
+   if(m==='spot'&&single){
+    const selected=await this.catalog.spot(name,s,watch);
+    if(selected){check(selected.status==='TRADING','该品种暂停或已结束交易');return selected}
+   }
    check(Object.hasOwn(marketVenues,m),'市场无效');
    const entries=await Promise.allSettled(marketVenues[m].map(v=>this.catalog.get(v,s,watch)));
    const rows=entries.flatMap(r=>r.status==='fulfilled'&&!r.value.stale?r.value.rows:[]);
-   if(!rows.length)throw entries.find(x=>x.status==='rejected')?.reason??Error('品种表过期');
+   if(!rows.length)throw entries.find(x=>x.status==='rejected')?.reason??Error(entries.flatMap(x=>x.status==='fulfilled'&&x.value.warning?[x.value.warning]:[])[0]??'品种表过期');
    return choose(rows,name,m)
  }
  async schedule(s:AbortSignal){
@@ -129,7 +133,7 @@ export class Quotes {
     if(op==='overview'){
       check(Array.isArray(a.coins)&&a.coins.length>=1&&a.coins.length<=10,'品种应为 1 到 10 个');
       const names=[...new Set<string>(a.coins.map(label))];
-      const rows=await Promise.allSettled(names.map(async name=>this.overview(await this.pick(name,m,s),s)));
+      const rows=await Promise.allSettled(names.map(async name=>this.overview(await this.pick(name,m,s,false,names.length===1),s)));
       const items=rows.flatMap(x=>x.status==='fulfilled'?[x.value]:[]),missing=rows.flatMap((r,i)=>r.status==='rejected'?[{coin:names[i],reason:failure(r.reason,m)}]:[]);
       check(items.length,missing[0]?.reason);
       const quotes=[...new Set(items.map(x=>x.quote))],symbols=items.map(x=>x.symbol);

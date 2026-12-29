@@ -23,7 +23,9 @@ export function request(venue:Venue,path:string,p:Params,known:ReadonlySet<strin
   Object.keys(options).length===0&&Object.getPrototypeOf(options)===Object.prototype);
  const stat=Object.hasOwn(stats[venue]??{},path),table=stat?stats[venue]!:routes[venue];
  check(Object.hasOwn(table,path));
- const fields=table[path].split(' ').filter(Boolean);
+ // 仅元数据的单品种查询。与原有全量参数互斥，仍须通过现有登记表和字符校验。
+ const one=venue==='spot'&&path==='exchangeInfo'&&Object.hasOwn(p,'symbol');
+ const fields=one?['symbol']:table[path].split(' ').filter(Boolean);
  check(fields.every(k=>k.endsWith('?')||Object.hasOwn(p,k)));
  for(const [key,value] of Object.entries(p)){
   check(fields.includes(key)||fields.includes(key+'?'));

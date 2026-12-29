@@ -43,7 +43,7 @@ export class Explore extends Quotes {
     Number.isFinite(minTurnover)&&minTurnover>=0,'榜单条件无效');
    const v=market==='spot'?'spot':'usdm';
    const [sheet,all]=await Promise.all([this.catalog.get(v,s),this.wire.get(v,'ticker/24hr',{},empty,s)]);
-   check(!sheet.stale,'品种表过期');
+   check(!sheet.stale,sheet.warning||'品种表过期');
    const tickers=new Map(list(all).map(t=>[t.symbol,t]));
    let skipped=0;
    const data=sheet.rows.flatMap(p=>{

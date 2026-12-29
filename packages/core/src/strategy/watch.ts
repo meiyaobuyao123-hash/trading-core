@@ -212,8 +212,13 @@ export class Watch{
        this.book.tx(()=>{
          if(this.book.get(d.id,'strategies').rev!==d.rev)return;
          if(s.lost)this.notify(d,now,f.symbol+' 盯盘已恢复，请核对中断期间的行情');
-         const hit=missed&&d.kind==='alert'&&s.met===false?recoverHit(f,minute.bars,s.last,now):undefined;
-         if(missed&&!hit&&(f.metric!=='price'||!minute.bars.length||now-s.last>300*60000))this.notify(d,now,f.symbol+' 中断期间无法完整补查，请手动核对');
+         const crossing=missed&&d.kind==='alert'&&s.met===false?recoverHit(f,minute.bars,s.last,now):undefined;
+         // A trade bar cannot prove a mark-price crossing or two consecutive observations.
+         const hit=bn?undefined:crossing;
+         if(bn&&crossing){
+           const basis=dual?'连续两次采样':'标记价穿线';
+           this.notify(d,now,f.symbol+' 中断期间成交价曾触线，无法确认'+basis+'，请核对行情');
+         }else if(missed&&!hit&&(f.metric!=='price'||!minute.bars.length||now-s.last>300*60000))this.notify(d,now,f.symbol+' 中断期间无法完整补查，请手动核对');
          if(dual){
            if(missed||!met)s.first=null;
            if(met===true&&s.met!==true){

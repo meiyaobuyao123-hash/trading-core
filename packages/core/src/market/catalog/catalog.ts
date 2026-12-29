@@ -1,5 +1,6 @@
 import {check,type Venue} from './policy.js';
 import {codes,regions,type Region} from './session.js';
+import seed from './spot-index.json' with {type:'json'};
 import stocksJSON from './stocks.json' with {type:'json'};
 import type {Wire} from './wire.js';
 export type Market='perp'|'spot'|'delivery'|'coin_m'|'alpha'|'options';
@@ -93,22 +94,58 @@ export function choose(rows:Pair[],query:string,market:Market){
 }
 export const marketVenues:Record<Market,Venue[]>={perp:['usdm'],spot:['spot'],alpha:['alpha'],coin_m:['coin'],options:['options'],delivery:['usdm','coin']};
 const HOUR=3600000;
+const boot=Object.entries(seed).map(([symbol,[base,quote,member]])=>({symbol,base:String(base),quote:String(quote),member:Boolean(member)}));
+function fallback(old:Sheet){
+ return {...old,stale:true,warning:'本机品种表过期，上次成功时间 '+new Date(old.asOf).toISOString()}
+}
 export class Catalog {
  private state=new Map<Venue,Sheet>();
  private pending=new Map<Venue,Promise<Sheet>>();
  private failed=new Map<Venue,number>();
  constructor(private readonly wire:Wire,private readonly store?:Store){}
  cached(v:Venue){return this.state.get(v)??this.store?.read(v)}
+ // 只将内置清单和当前进程从交易所核准的代码用于请求。硬盘表仅用于过期提示和搜索。
+ async spot(input:string,s:AbortSignal,watch=false):Promise<Pair|undefined>{
+  const name=label(input).toUpperCase();
+  const current=this.state.get('spot');
+  const choices=current?current.rows.map(p=>({symbol:p.symbol,base:p.base,quote:p.quote,member:p.kind==='stock'})):boot;
+  const found=choices.find(x=>x.symbol===name)??choices.find(x=>x.base===name&&x.quote==='USDT')??
+   choices.find(x=>x.base===name)??choices.find(x=>x.member&&stocks.get(x.base)?.underlying===name);
+  if(!found)return;
+  const {symbol,base,quote}=found;
+  const data=await this.wire.get('spot','exchangeInfo',{symbol},new Set(choices.map(x=>x.symbol)),s,watch);
+  check(Array.isArray(data?.symbols)&&data.symbols.length===1,'单品种返回不完整');
+  const item=data.symbols[0];
+  check(item.symbol===symbol&&item.baseAsset===base&&item.quoteAsset===quote,'单品种与登记表不一致');
+  const confirmed=Array.isArray(item.permissionSets)&&item.permissionSets.some((a:unknown)=>Array.isArray(a)&&a.includes('TRD_GRP_261'));
+  const tags=confirmed?[base]:[];
+  const row=build('spot',data,tags).rows[0];
+  if(found.member&&row.kind!=='stock'){
+   row.kind='stock';row.underlying=null;row.multiplier=null;row.underlyingConfirmed=false
+  }
+  // 后台更新不继承单次工具的短超时，失败时保留原表。
+  void this.get('spot',AbortSignal.timeout(60000),watch).catch(()=>{});
+  return row
+ }
  async get(v:Venue,signal:AbortSignal,watch=false){
+  signal.throwIfAborted();
   const old=this.cached(v);
   if(old&&old.asOf<=Date.now()&&Date.now()-old.asOf<HOUR&&this.state.has(v))return {...old,stale:false};
-  if(old&&(this.failed.get(v)??0)>Date.now())return {...old,stale:true,warning:'离线品种表'};
+  if(old&&(this.failed.get(v)??0)>Date.now())return fallback(old);
   let pending=this.pending.get(v);
   if(!pending){
-   pending=this.refresh(v,signal,watch).finally(()=>this.pending.delete(v));this.pending.set(v,pending)
+   pending=this.refresh(v,v==='spot'?AbortSignal.timeout(60000):signal,watch)
+    .then(x=>{this.failed.delete(v);return x},e=>{this.failed.set(v,Date.now()+15000);throw e})
+    .finally(()=>this.pending.delete(v));this.pending.set(v,pending)
   }
-  try{return {...await pending,stale:false}}
-  catch(e){this.failed.set(v,Date.now()+15000);if(old)return {...old,stale:true,warning:'离线品种表'};throw e}
+  if(old&&v==='spot'){void pending.catch(()=>{});return fallback(old)}
+  let abort!:()=>void;
+  const canceled=new Promise<never>((_,reject)=>{
+   abort=()=>reject(Error('品种表仍在后台更新'));signal.addEventListener('abort',abort,{once:true})
+  });
+  try{return {...await Promise.race([pending,canceled]),stale:false}}
+  catch(e){if(old)return fallback(old);throw e}
+  finally{signal.removeEventListener('abort',abort)}
  }
  private async refresh(v:Venue,signal:AbortSignal,watch:boolean){
   const get=(name:string,p:Record<string,string>={})=>this.wire.get(v,name,p,new Set(),signal,watch);

@@ -7,6 +7,9 @@ export const fixture=(url:URL|RequestInfo)=>{
  const leaf=u.pathname.split('/').at(-1);
  const tag=p.has('permissions')?'group':leaf==='list'?'tokens':leaf==='24hr'||leaf==='price'?'ticker-'+leaf:leaf;
  const data=frozen(venue+'-'+tag);
+ if(venue==='spot'&&leaf==='exchangeInfo'&&p.has('symbol')){
+  data.symbols=data.symbols.filter((x:any)=>x.symbol===p.get('symbol'))
+ }
  if(venue==='alpha')return {success:true,code:'000000',data};
  return data;
 }
