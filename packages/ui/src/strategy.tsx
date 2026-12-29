@@ -20,6 +20,20 @@ function Sketch({row}:{row:Row}){
     <figcaption>{row.fields.lower??row.fields.value} {p.buyCount!=null&&p.buyCount+' 买单 · '+p.sellCount+' 卖单'} {row.fields.upper}</figcaption>
   </figure>;
 }
+function MarketNotice({row,busy,error}:{row:Row,busy:boolean,error:string}){
+ const p=row.preview;
+ const quoteTime=p?.time;
+ const last=useRef('');
+ const valid=typeof quoteTime==='string'&&Number.isFinite(Date.parse(quoteTime))&&Number(p.mark)>0;
+ useEffect(()=>{if(valid)last.current=quoteTime},[valid,quoteTime]);
+ const partial=['stock','fx','commodity'].includes(p?.kind)&&!p.session;
+ const reason=error?'全部取不到，无法同步提醒':row.state==='行情中断'?'全部取不到，行情中断':
+   partial?'部分取不到，无法确认开盘时间':'';
+ if(busy)return <p role="status">正在刷新提醒…</p>;
+ if(!reason)return null;
+ const time=valid?quoteTime:last.current;
+ return <p role="status">{reason}。{time?'上次成功取得报价 '+new Date(time).toLocaleString('zh-CN',{hour12:false}):'本页尚未成功取得报价'}</p>
+}
 export function Drafts({call}:{call:StrategyControl}){
  const [rows,set]=useState<Row[]>([]),[id,choose]=useState(''),[error,report]=useState(''),[note,hint]=useState(''),[busy,lock]=useState(false),[delayed,delay]=useState(false);
  const active=useRef(false);
@@ -29,7 +43,7 @@ export function Drafts({call}:{call:StrategyControl}){
      if(closed||running||active.current)return;
      running=true;
      try{const r=await call({op:'list'});if(!closed&&!active.current){set(r.items);report('')}}
-     catch{if(!closed&&rows.length)report('无法同步，请稍后再试')}
+     catch{if(!closed&&!active.current)report('无法同步，请稍后再试')}
      finally{running=false}
    };
    void refresh();const timer=setInterval(refresh,1800);return ()=>{closed=true;clearInterval(timer)};
@@ -59,10 +73,11 @@ export function Drafts({call}:{call:StrategyControl}){
    {f.source==='binance'&&<div className="ma-param ma-market-alert">
     <strong>{'币安 · '+(!p?.kind?'品种待核对':f.market==='spot'?(p?.kind==='stock'?'股票代币':'现货'):p?.kind==='stock'?({us:'美股',hk:'港股',cn:'A 股',tw:'台股',kr:'韩股'} as Row)[p.region]?.concat('合约')??'股票合约':p?.kind==='fx'?'外汇合约':p?.kind==='commodity'?'商品合约':'永续合约')}</strong>
     {['stock','fx','commodity'].includes(p?.kind)&&<>
-      <small>{p.session==='regular'?'正常开盘':p.session?'当前非正常交易时段':'无法确认开盘时间'}</small>
+      {p.session&&!error&&<small>{p.session==='regular'?'正常开盘':'当前非正常交易时段'}</small>}
       <label><input type="checkbox" disabled={!waiting||busy} checked={!!f.regularHoursOnly} onChange={()=>void doAction('toggleHours')}/><span>只在开盘时提醒</span></label>
     </>}
    </div>}
+   {f.source==='binance'&&<MarketNotice key={JSON.stringify([row.id,f.symbol,f.market])} row={row} busy={busy} error={error}/>}
    <Sketch row={row}/>
    {p?.capital!=null&&<dl className="ma-grid">{[['本金上限',p.capital],['杠杆',String(f.leverage??1)+' 倍'],['最大仓位',p.notional],['最坏亏损',p.worst],['每格净收益',p.netPct?.join(' – ')+(p.netPct?'%':'')],['在线时止损',p.onlineLoss],['预估强平价',p.liquidation],['止损参考价',p.stopPrice],['止损基准',p.stopBasis],['预计单数',p.slices],['每单 USDC',p.sliceAmount],['间隔（秒）',p.intervalSeconds],['月资金费 USDC',p.monthlyFunding],['每小时资金费',p.ratePct!=null?p.ratePct+'%':null]].map(([label,value])=>value!=null&&value!=='undefined'&&<div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>}
    {p?.capital!=null&&<small>金额单位 USDC · 含手续费，滑点按 0.5% 估算</small>}

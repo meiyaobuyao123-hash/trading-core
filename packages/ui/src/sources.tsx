@@ -23,11 +23,25 @@ export function useAccounts(call?:Sources,visible=false){
 function changed(){window.dispatchEvent(new Event('moneyagent:account'))}
 export function TrackerSection({call,browser}:{call:Sources,browser:boolean}){
  const [info,set]=useState<Row>({}),[busy,setBusy]=useState(false);
+ const [checking,check]=useState(true);
+ const [lastStatus,stamp]=useState('');
  const run=async(op:string)=>{
   setBusy(true);
-  try{set(await call({op}))}catch{set({ht:'未完成，请在客户端检查网络和授权'})}finally{setBusy(false)}
+  if(op==='status')check(true);
+  try{
+   const data=await call({op});
+   if(data?.equity==='已保存'||data?.equity==='未连接')stamp(new Date().toISOString());
+   set(data??{});
+  }catch{set({ht:'未完成，请在客户端检查网络和授权',failed:true})}
+  finally{setBusy(false);check(false)}
  };
  useEffect(()=>{void run('status')},[call]);
+ // 这里只报告本机授权状态读取时间，不以此证明已取得股票报价。
+ const known=info.equity==='已保存'||info.equity==='未连接';
+ const noStatus=info.failed||(!info.ht&&!info.quote);
+ const equityNote=checking?'正在检查':known?info.equity:
+   (noStatus?'全部取不到，无法同步授权状态':'部分取不到，缺少授权状态')+
+   (lastStatus?'。上次成功检查 '+labelTime(lastStatus):'。本页尚未成功检查');
  return <><section className="tc-ths ma-ht"><div><h3>HyperTracker</h3>
  <p>查看 Hyperliquid 分群与持仓变化。数据约每 15 至 20 分钟更新。</p>
  <small role="status">{info.ht??'正在检查'}{info.usage&&' · 本分钟 '+info.usage.minute+' / 40 · 本月 '+info.usage.month+' / 60,000'}</small></div>
@@ -35,8 +49,8 @@ export function TrackerSection({call,browser}:{call:Sources,browser:boolean}){
  {info.ht!=='未连接'&&<button disabled={busy} onClick={()=>void run('htRemove')}>断开</button>}</div>}
  <p>富途行情 · {info.quote??'正在检查'}</p></section>
  <section className="tc-ths ma-equity-source"><div><h3>币安股票报价</h3>
- <p>请在币安建只读 Key，不要打开交易和提现</p><small role="status">{info.equity??(info.ht?.includes('未完成')?'未完成，请检查授权':'正在检查')}</small></div>
- {browser?<p>请在客户端管理连接。</p>:<div className="ma-actions">
+ <p>请在币安建只读 Key，不要打开交易和提现</p><small role="status">{equityNote}</small></div>
+ {!known?<button disabled={busy||checking} onClick={()=>void run('status')}>刷新状态</button>:browser?<p>请在客户端管理连接。</p>:<div className="ma-actions">
  <button disabled={busy} onClick={()=>void run('equityPrompt')}>{info.equity==='已保存'?'更换':'连接'}</button>
  {info.equity==='已保存'&&<button disabled={busy} onClick={()=>void run('equityRemove')}>断开</button>}</div>}</section></>
 }

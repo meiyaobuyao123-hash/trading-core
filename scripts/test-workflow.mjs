@@ -15,12 +15,18 @@ const view=blank(),p={state:'运行中',kind:'alert',id:'A1',rev:1,created:Date.
 let seen=false,access={enabled:false,securities:false};
 window.actions=[];
 window.mode='normal';
-const alert={...p,id:'B1',state:'待确认',fields:{...p.fields,symbol:'TSLAUSDT',source:'binance',regularHoursOnly:true,value:120},sources:{},warnings:[],preview:{kind:'stock',region:'us',session:'regular',mark:100},next:'请核对价格提醒'};
+const alert={...p,id:'B1',state:'待确认',fields:{...p.fields,symbol:'TSLAUSDT',source:'binance',regularHoursOnly:true,value:120},sources:{},warnings:[],preview:{kind:'stock',region:'us',session:'regular',mark:100,time:'2026-12-28T01:23:00Z'},next:'请核对价格提醒'};
 window.mount=web=>{
  const portal={ths:async()=>({state:'empty'}),open:async()=>{},status:async()=>'ready',
    strategy:async v=>{
     window.actions.push(v.op);
-    if(v.op==='list')return {items:[alert]};
+    if(v.op==='list'){
+      if(window.alertMode==='partial')return {items:[{...alert,preview:{...alert.preview,session:null}}]};
+      if(window.alertMode==='failed')return {items:[{...alert,preview:null,state:'行情中断'}]};
+      if(window.alertMode==='transport')throw Error('synthetic offline');
+      return {items:[alert]};
+    }
+    if(v.op==='toggleHours'&&window.alertMode==='loading')await new Promise(resolve=>window.readyAlert=resolve);
     if(v.op==='toggleHours'){alert.fields.regularHoursOnly=!alert.fields.regularHoursOnly;return {next:'已更新'}}
     if(v.op==='publicStatus'&&window.mode==='loading')return new Promise(()=>{});
     if(v.op==='publicStatus')return ['spot','usdm','coin','options','alpha'].map((venue,i)=>({venue,asOf:'2026-12-28T00:00:00Z',markets:{spot:200,bstocks:15,perp:110,tradfi:30,coin_m:20,options:90,alpha:500},...((window.mode==='partial'&&i===0)||window.mode==='failed'?{warning:'行情暂不可用',stale:true}:{stale:false})}));
@@ -33,6 +39,11 @@ window.mount=web=>{
    }};
  if(${count}>=35)portal.sources=async v=>{
   window.actions.push(v.op);
+  if(v.op==='status'){
+    if(window.mode==='loading')return new Promise(()=>{});
+    if(window.mode==='partial')return {ht:'未连接',quote:'未连接'};
+    if(window.mode==='failed')throw Error('synthetic offline');
+  }
   if(v.op==='share')access=v;
   if(v.op==='privacy'||v.op==='share')return access;
   return {opend:{configured:false,items:[]},fund:{items:[],state:'未连接'},ht:'未连接',equity:'未连接'}
@@ -42,7 +53,7 @@ window.mount=web=>{
   portal,productName:'MoneyAgent',onPage:()=>{},agentPane:document.createElement('div'),onAgentLayout:()=>{},openAgentSettings:()=>{},openGuide:()=>{}
  });
 };`},write:false,bundle:true,platform:'browser',define:{'process.env.NODE_ENV':'"production"'}});
-const browser=await chromium.launch({channel:'chrome',headless:true,chromiumSandbox:true,args:['--use-mock-keychain','--no-proxy-server','--disable-background-networking','--disable-sync','--disable-component-update']});
+const browser=await chromium.launch({channel:'chromium',headless:true,chromiumSandbox:true,args:['--use-mock-keychain','--no-proxy-server','--disable-background-networking','--disable-sync','--disable-component-update']});
 try{
  const ctx=await browser.newContext({serviceWorkers:'block'});
  await ctx.route('**/*',r=>r.abort());
@@ -99,6 +110,30 @@ try{
     });
     assert.ok(layout.titleLines===1&&layout.delta<=2,JSON.stringify(layout));
     await hours.uncheck();await hours.check();assert.ok(await hours.isChecked());
+    await page.evaluate(()=>window.alertMode='loading');
+    await hours.click();
+    await page.waitForFunction(()=>typeof window.readyAlert==='function');
+    assert.ok(await hours.isDisabled());
+    await show('正在刷新提醒');
+    await cap('bn-alert-loading');
+    await page.evaluate(()=>{window.alertMode='partial';window.readyAlert()});
+    await show('部分取不到');
+    assert.equal(await hours.isChecked(),false);
+    const info=page.locator('.ma-cards');
+    assert.match(await info.innerText(),/无法确认开盘时间/);
+    assert.match(await info.innerText(),/上次成功.*2026/);
+    await cap('bn-alert-partial');
+    await page.evaluate(()=>window.alertMode='failed');
+    await show('全部取不到');
+    assert.match(await info.innerText(),/行情中断/);
+    assert.match(await info.innerText(),/上次成功.*2026/);
+    await cap('bn-alert-failed');
+    await page.evaluate(()=>window.alertMode='transport');
+    await show('无法同步');
+    await page.evaluate(()=>window.alertMode='normal');
+    await show('正常开盘');
+    assert.doesNotMatch(await info.innerText(),/取不到|无法同步/);
+    await hours.check();assert.ok(await hours.isChecked());
    }
    await button('策略');await show('等待价格突破');
    if(count>=38)await show('账户余额');
@@ -160,6 +195,21 @@ try{
         assert.match(await section.innerText(),/上次成功/);assert.match(await section.innerText(),/行情暂不可用/);
        }
        if(stub!=='normal')await cap('catalog-'+stub)
+       const equity=page.locator('.ma-equity-source');
+       await equity.scrollIntoViewIfNeeded();
+       const e=equity.getByRole('status');
+       await equity.getByText(({loading:'正在检查',normal:'未连接',partial:'部分取不到',failed:'全部取不到'})[stub],{exact:false}).waitFor();
+       if(stub==='failed'||stub==='partial'){
+        assert.match(await e.innerText(),/尚未成功/);
+        assert.match(await e.innerText(),stub==='failed'?/无法同步/:/缺少授权状态/);
+        assert.equal(await equity.getByRole('button',{name:'连接',exact:true}).count(),0);
+       }
+       if(stub!=='normal')await cap('equity-'+stub)
+       if(stub==='failed'){
+         await page.evaluate(()=>window.mode='normal');
+         await equity.getByRole('button',{name:'刷新状态'}).click();
+         await equity.getByText('未连接',{exact:true}).waitFor();
+       }
       }
     }
     if(count===39||count===44){
