@@ -27,4 +27,6 @@ if (process.platform === 'darwin') {
   execFileSync('/usr/bin/xcrun', ['swiftc', '-O', '-module-cache-path', path.join(root, '.build/clang'),
     path.join(root, 'native/exchange-helper.swift'), '-o', path.join(root, 'dist/exchange-helper')], { stdio: 'inherit' });
 }
-await copyFile(path.join(root, 'packages/ui/src/style.css'), path.join(root, 'dist/style.css'));
+const fs = await import('node:fs/promises');
+const styles = await Promise.all(['material','style'].map(name=>fs.readFile(path.join(root,'packages/ui/src',name+'.css'),'utf8')));
+await fs.writeFile(path.join(root,'dist/style.css'),styles.join('\n'));
