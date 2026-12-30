@@ -12,7 +12,7 @@ const readConfig = suffix => JSON.parse(fs.readFileSync(path.join(desktop,'src-t
 const production=readConfig(''), test=readConfig('.test');
 if(!['DeepSeek Trading Agent','MoneyAgent'].includes(production.productName) ||
    test.productName!==production.productName+' Test' || test.identifier!==testID ||
-   production.identifier+'.test'!==testID)throw Error('测试包名称或标识不匹配');
+   production.identifier!==testID.slice(0,-5)+'.licensetest')throw Error('测试包名称或标识不匹配');
 export const testBinary = path.join(desktop,testTarget,'aarch64-apple-darwin/debug/bundle/macos',test.productName+'.app','Contents/MacOS/deepseek-harness-desktop');
 export const releaseRuntime = path.join(desktop,'target/aarch64-apple-darwin/release/bundle/macos',production.productName+'.app','Contents/Resources/runtime');
 export const fixtureBroker = path.join(desktop,'.build/m1-fixture/test-broker.mjs');

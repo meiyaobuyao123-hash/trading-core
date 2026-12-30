@@ -1,3 +1,4 @@
+import {LicensePanel,type LicenseClient} from './license.js';
 import {PaperPanel} from './paper.js';
 import {BinanceMarkets,Privacy,SourceDialog,AccountRows,TrackerSection,EquityView,useAccounts,type Sources} from './sources.js';
 import {Drafts,WatchPanel,Notify,type StrategyControl} from './strategy.js';
@@ -15,6 +16,7 @@ type Bridge = Omit<TradingBridge, 'appearance'|'refresh'> & {
 };
 export interface AgentRect { x:number; y:number; width:number; height:number }
 export interface ShellOptions {
+  authorization?:LicenseClient;
   onAgentLayout?: (rect:AgentRect, visible:boolean) => void;
   agentPane?: HTMLElement;
   portal?: { sources?:Sources; strategy?:StrategyControl; ths?:(action:ThsAction)=>Promise<ThsState>; status:()=>Promise<string>; open:()=>Promise<void>; handoff?:(entry:EntryRequest)=>Promise<void> };
@@ -347,6 +349,7 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
     </nav>
     <div className="tc-screen" inert={modal}>
       <header className="tc-heading"><h1>{nav[page][0]}</h1>
+        {options.authorization&&<LicensePanel call={options.authorization} header/>}
         {options.portal?.strategy&&<Notify call={options.portal.strategy} go={()=>setPage('events')}/>}
         {showEnv && <><span data-testid="environment-bar" className={'tc-tag '+environment}>{envName(environment)}</span>
           <span className="tc-muted">{environment==='test'?'测试币，没有真实资金':'真实账户，这里只能看，不能下单'}</span></>}
@@ -418,8 +421,9 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
           {useOther&&<EquityView data={portfolio} env={environment}/>}
           {!loading && !useOther && page==='assets' && !!visible.length && <Assets active={active} snapshots={snapshots} now={now}/>}
           {page==='settings' && <div className="tc-preferences"><aside>
-            {(options.portal?.ths?['数据源','网页版','刷新','模型']:options.portal?['网页版','刷新','模型']:['刷新','模型']).map(v=><button key={v} aria-pressed={section===v} onClick={()=>{setSection(v);document.getElementById('pref-'+v)?.focus();}}>{v}</button>)}
+            {[...(options.portal?.ths?['数据源','网页版','刷新','模型']:options.portal?['网页版','刷新','模型']:['刷新','模型']),...(options.authorization?['授权']:[])].map(v=><button key={v} aria-pressed={section===v} onClick={()=>{setSection(v);document.getElementById('pref-'+v)?.focus();}}>{v}</button>)}
           </aside><div>
+            {options.authorization&&<LicensePanel call={options.authorization} web={!!options.portal?.handoff}/>}
             {options.portal?.ths && <ThsSection call={options.portal.ths}/>}
             {options.portal?.strategy&&<PaperPanel view="settings" call={options.portal.strategy}/>}
             {extra&&<Privacy call={extra} browser={!!options.portal?.handoff}/>}

@@ -311,3 +311,6 @@ body,h1,h2,h3,p,ol{margin:0}
 .tc-shell .ma-market-alert label{display:flex;grid-column:1/-1;align-items:center;gap:8px;line-height:20px;cursor:pointer}
 .tc-shell .ma-market-alert input[type=checkbox]{width:16px;height:16px;margin:0;padding:0;accent-color:var(--tc-accent)}
 .tc-shell .ma-public-line small{color:var(--tc-muted)}
+
+.tc-shell .tc-license-note{font-size:13px;color:#803b0c;background:#fff6df;border-radius:8px;padding:6px 10px;overflow:auto;line-height:1.4}
+.tc-shell #pref-授权 button{margin:6px 10px 0 0}
