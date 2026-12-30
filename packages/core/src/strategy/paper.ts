@@ -1,3 +1,4 @@
+import type {Entitlement} from './entitlement.js';
 import {rejectExternal} from './validate.js';
 import {localId,Receipts} from './replay.js';
 import D from 'decimal.js';
@@ -40,6 +41,7 @@ export function prepare(d:R,t:Frame,now:number){
  return p
 }
 export class Paper{
+ access?:Entitlement;
  private busy=false;
  private receipts:Receipts;
  constructor(readonly book:Book,private watch:Watch,private feed:(v:R)=>Promise<Frame>,
@@ -191,6 +193,7 @@ export class Paper{
      if(limit)ensure(allowed.gte(h.size),'模拟单会超出确认本金');
      if(allowed.isZero())break;
      h.size=allowed;
+     ensure(!this.access||this.access.permits(position().toNumber(),dir,h.size.toNumber()),'授权到期，仅可减少原有模拟仓位');
      const fill=allocate(p,dir,h.size,h.price,fee);
      filledValue=filledValue.add(h.price.mul(h.size));
      this.events(d,reason,fill,now);count=count.plus(h.size);
@@ -252,7 +255,7 @@ export class Paper{
      }else end(liquidation?'已触发模拟强平':stop?'已按止损退出':'达到目标已模拟止盈');
      return true
    };
-   if(protect()||d.state!=='运行中')return;
+   if(protect()||this.access&&!this.access.continuing()||d.state!=='运行中')return;
    if(d.until&&d.until<=now){end('到期，未完成部分取消，已有持仓保留');return}
    if(f.kind==='trailing'||f.kind==='protect')return;
    const touched=(price:D,dir:Sign)=>onceThrough(prev,mark,price,dir===1);

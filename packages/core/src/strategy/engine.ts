@@ -1,3 +1,4 @@
+import type {Entitlement} from './entitlement.js';
 import {Paper} from './paper.js';
 import {Journal} from './journal.js';
 import {current,Watch,watching} from './watch.js';
@@ -16,6 +17,11 @@ const now=()=>new Date().toISOString();
 const rowView=({quotes,session,raw,paper,preview,...r}:Fields)=>({...r,preview:preview?{...preview,points:undefined}:preview,paper:paper?{...paper,points:undefined,orders:undefined,orderCount:paper.orders.length}:undefined});
 
 export class Strategy{
+  access?:Entitlement;
+  attach(value:Entitlement){
+    this.access=this.paper.access=value;
+    value.reconcile(this.book);
+  }
   readonly watch:Watch;
   readonly paper:Paper;
   readonly journal:Journal;
@@ -27,6 +33,7 @@ export class Strategy{
   }
   rows(){return this.book.list('strategies').filter(r=>!r.archived)}
   async make(kind:string,input:Fields,session:string,lines:string[],old?:Fields){
+    this.access?.require("create");
     const raw={...input,symbol:String(input.symbol??'').toUpperCase()};
     const parameters=validate(kind,raw,lines);
     let tick:Tick|undefined;
@@ -51,6 +58,7 @@ export class Strategy{
   }
   async request(name:string,packet:Fields){
     try{
+      if(!name.startsWith('journal_') || !this.access?.continuing())this.access?.require(name);
       const {session,lines,args:a}=packet;
       ensure(/^[\w-]{1,128}$/.test(session)&&session&&Array.isArray(lines)&&lines.every(x=>typeof x==='string')&&a&&typeof a==='object','会话无效');
       if(['journal_add','journal_close','journal_list'].includes(name))return this.response(await this.journal.request(name,a,session,lines.at(-1)??''));
@@ -90,6 +98,7 @@ export class Strategy{
     this.book.tx(()=>this.book.save(d));return this.response(d)
   }
   async control(input:Fields){
+    this.access?.require(input.op);
     this.book.daily();
     let {op,id,rev}=input;
     const immediate=op==='notifyNow';
@@ -104,6 +113,10 @@ export class Strategy{
     if(op==='seen'){this.watch.acknowledge();return {ok:true}}
     if(['pause','resume','stop','flatten','cancelPending'].includes(op)){
       const row=this.book.get(id,'strategies');
+      if(op==='resume'&&row.deviceReview){
+        ensure(row.paper&&!row.paper.orders.length&&!row.pending,'原设备委托尚未核对，请勿重复运行');
+        delete row.deviceReview;
+      }
       ensure(rev===row.rev,'请核对最新状态');
       this.book.tx(()=>row.paper?this.paper.command(row,op):this.watch.command(row,op));
       return {state:row.state,next:row.next};
@@ -141,6 +154,7 @@ export class Strategy{
       return {...update,recheck:true};
     }
     return this.book.tx(()=>{
+      this.access?.require('confirm');
       const prior=this.book.db.prepare('SELECT result FROM confirmations WHERE id=?').get(confirm);
       if(prior)return {...JSON.parse(String(prior.result)),duplicate:true};
       ensure(this.book.get(id).rev===rev,'卡片已更新，请重新核对');

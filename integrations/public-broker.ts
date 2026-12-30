@@ -1,3 +1,4 @@
+import {Entitlement} from '../packages/core/src/strategy/entitlement.js';
 import {PublicCatalog} from './catalog-client.js';
 import {fstatSync} from 'node:fs';
 import {Socket} from 'node:net';
@@ -11,6 +12,9 @@ import {Book} from '../packages/core/src/strategy/book.js';
 import {Strategy} from '../packages/core/src/strategy/engine.js';
 import {active as draftKinds} from '../packages/core/src/strategy/validate.js';
 import type {Fields} from '../packages/core/src/strategy/evidence.js';
+const access=process.env.MONEYAGENT_TICKET?new Entitlement():undefined;
+if(access)access.update(JSON.parse(process.env.MONEYAGENT_TICKET!));
+delete process.env.MONEYAGENT_TICKET;
 const catalog=new PublicCatalog(process.argv[2]);
 const market=new Markets(),active=new Queue(),instance=randomUUID();
 const max=16384;
@@ -75,6 +79,14 @@ async function quote(f:Fields){
 let engine:Strategy|undefined;
 if(process.argv[2]){
   try{engine=new Strategy(new Book(process.argv[2]),quote,(f,t,m)=>f.source==='binance'?catalog.frame(f,m):market.history(t.coin??f.symbol,m?'1m':f.window??'1h'),(f,t)=>market.depth(t.coin??f.symbol));
+    if(access){
+      engine.attach(access);
+      let previous=access.state();
+      setInterval(()=>{
+        const next=access.state();
+        if(previous!==next&&engine){access.reconcile(engine.book);previous=next}
+      },1000).unref()
+    }
     setInterval(()=>engine?.journal.check().catch(()=>{}),30000).unref();
     setInterval(()=>engine?.paper.cycle().catch(()=>{}),2500).unref();
     if(live)setInterval(()=>live.housekeep(),2000).unref();
@@ -86,6 +98,7 @@ if(process.argv[2]){
     try{
       ensure(Buffer.byteLength(line)<4096);
       const message=JSON.parse(line);
+      if(message.host==='ticket'&&access){access.update(message.value);if(engine)access.reconcile(engine.book);return}
       if(message.host==='wake'){live?.stop();void engine?.watch.cycle().catch(()=>{});return}
       seq=message.seq;
       ensure(Number.isSafeInteger(seq)&&seq>0);
@@ -116,6 +129,8 @@ async function handle(row:Buffer){
     if(item.method==='cancel'){
       ensure(!('args' in item));active.cancel(id);return;
     }
+    ensure(!access||access.continuing()||['strategy_stop','strategy_pause','strategy_status'].includes(item.method),'授权受限，请核对或续费');
+    if(access&&item.method.startsWith('market.')&&(item.args?.source==='binance'||['market.search','market.session','market.positioning','market.options','market.rank'].includes(item.method)))ensure(access.module('binance'),'未开通该行情模块');
     if(item.method==='account_overview'){
       shape(item.args,['section']);
       const section=item.args.section??'all';
