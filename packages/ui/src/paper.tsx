@@ -1,3 +1,4 @@
+import {Meter,percent,Curve,Hours} from './charts.js';
 import React,{useEffect,useState} from 'react';
 import type {StrategyControl} from './strategy.js';
 type R=Record<string,any>;
@@ -16,6 +17,17 @@ export function PaperPanel({call,view,inbox}:{call:StrategyControl,view:string,i
  },[call]);
  if(!info||!info.balance)return <p className="tc-muted">{msg||'正在读取模拟盘…'}</p>;
  const {balance:b,journal:j,fills,events}=info;
+ const changeLimit=async(k:string,x:string)=>{
+  const next={...prefs,[k]:x}
+  edit(next)
+  const value=Number(x)
+  if(!info.limits||!Number.isFinite(value)||value<=0||value>=info.limits[k]||(['count','leverage'].includes(k)&&!Number.isInteger(value)))return
+  try{
+   // Apply a single lowered value, never another unconfirmed pending increase.
+   await call({op:'limits',value:{...info.limits,[k]:value},approved:false})
+   set(await call({op:'paper'}));report('限额已调低')
+  }catch{report('未能调低，请核对当前限额')}
+ }
  const apply=async(op:string)=>{
   try{
    const values=op==='limits'?{value:Object.fromEntries(Object.keys(labels).map(k=>[k,Number(prefs?.[k])]))}:{};
@@ -23,26 +35,33 @@ export function PaperPanel({call,view,inbox}:{call:StrategyControl,view:string,i
   }catch{report('操作未完成，请检查参数和当前状态')}
   confirm('')
  };
- return <section className="ma-paper">
+ return <section className="ma-paper c7" id={view==='settings'?'pref-限额':undefined} tabIndex={-1}>
  <header><h3>模拟盘</h3><span>仅使用 Hyperliquid 行情 · 实际成交可能更差</span></header>
  {msg&&<p role="status">{msg}</p>}
  {view==='settings'?<>
  <h3>参考限额</h3><p>超出时模拟盘仍可运行，卡片会提示。本页不会开启实盘。金额单位为 USDC。</p>
- <div className="ma-settings">{Object.entries(labels).map(([k,label])=><label key={k}>{label}<input type="number" min="0" value={prefs?.[k]??''} onChange={e=>edit({...prefs,[k]:e.target.value})}/></label>)}</div>
+ <div className="ma-settings">{Object.entries(labels).map(([k,label])=>{
+ const ceiling=({leverage:100,count:100} as R)[k]??Math.max(10000,Number(info.limits?.[k]??0))
+ return <div key={k}><label htmlFor={'num-'+k}>{label}</label><input type="range" min={1} max={ceiling} aria-label={label+'滑块'} value={prefs?.[k]||1} onChange={e=>edit({...prefs,[k]:e.target.value})} onPointerUp={e=>void changeLimit(k,e.currentTarget.value)} onKeyUp={e=>{if(e.key.startsWith('Arrow'))void changeLimit(k,e.currentTarget.value)}}/>
+ <input type="number" min="0" id={'num-'+k} value={prefs?.[k]??''} onBlur={e=>void changeLimit(k,e.target.value)} onChange={e=>edit({...prefs,[k]:e.target.value})}/></div>
+ })}</div>
  <button className="tc-primary" onClick={()=>confirm('limits')}>保存限额</button> <button className="tc-danger" onClick={()=>confirm('resetPaper')}>重置模拟盘</button>
  </>:view==='events'?<>
  <div className="tc-segments">{['事件','模拟成交','判断','策略过程'].map(n=><button key={n} aria-pressed={tab===n} onClick={()=>pick(n)}>{n}</button>)}</div>
  {tab==='事件'?inbox:tab==='判断'?<>
- <div className="ma-numbers"><div>判断记录<strong>{j.total} 条</strong></div><div>已判定<strong>{j.judged} 条</strong></div><div>正确率<strong>{j.correctPct==null?'—':j.correctPct+'%'}</strong></div></div><p>{j.next}</p>
+ <div className="ma-numbers"><div>判断记录<strong>{j.total} 条</strong></div><div>已判定<strong>{j.judged} 条</strong></div><div>正确率<strong>{j.judged<20||j.correctPct==null?'—':j.correctPct+'%'}</strong></div></div><Meter value={percent(j.judged,20)} label="距统计胜率所需样本"/><p>{j.next}</p>
  {j.items.map((v:R)=><article key={v.id}><h4>{v.symbol} · {v.direction==='short'?'看空':v.direction==='long'?'看多':'震荡'} · {v.state}</h4>
  <p>{v.basis}</p><p>{date(v.created)} 至 {date(v.due)} · 当时 {v.start.price} · 结算 {v.last?.price??'—'} · {v.next}</p></article>)}
  </>:tab==='模拟成交'?<>
+ {Array.from(new Set<string>(fills.map((r:R)=>String(r.strategy)))).map(id=><div key={id}>{id.slice(0,8)} · 近 28 小时<Hours length={28} data={fills.filter((r:R)=>r.strategy===id)}/></div>)}
  {!fills.length&&<p>还没有模拟成交。</p>}
  {!!fills.length&&<div className="tc-table-wrap"><table aria-label="模拟成交明细"><thead><tr>{['时间','标的','方向','数量','价格','手续费','策略','原因'].map(v=><th key={v}>{v}</th>)}</tr></thead>
  <tbody>{fills.map((r:R)=><tr key={r.id}><td>{date(r.stamp)}</td><td>{r.detail.coin}</td><td>{r.detail.side}</td><td>{r.detail.qty}</td><td>{r.detail.price}</td><td>{r.detail.fee}</td><td>{r.strategy.slice(0,8)}</td><td>{r.detail.reason}</td></tr>)}</tbody></table></div>}
  <a download="模拟成交.csv" href={'data:text/csv;charset=utf-8,'+encodeURIComponent('\uFEFF时间,策略,币种,数量,价格,费用,原因\n'+fills.map((v:R)=>[date(v.stamp),v.strategy,v.detail.coin,v.detail.qty,v.detail.price,v.detail.fee,v.detail.reason].map(x=>'"'+String(x).replace(/^([=+@-])/,"'$1").replaceAll('"','""')+'"').join(',')).join('\n'))}>导出当前成交</a>
  </>:events.map((v:R)=><p key={v.seq}>{date(v.stamp)} · {v.kind} · {v.detail}</p>)}
  </>:<>
+ <div className="k7 v7-performance"><div>运行中总盈亏 · USDC<strong>{info.curve?.at(-1)?.total??'—'}</strong></div>
+ <Curve points={info.curve}/><div>已用本金 · USDC<strong>{money(b.locked)}</strong><Meter label="已用本金" value={percent(b.locked,10000)}/></div></div>
  <div className="ma-numbers"><div>账户余额<strong>{money(b.cash)}</strong></div><div>占用<strong>{money(b.locked)}</strong></div><div>浮动盈亏<strong>{money(b.floating)}</strong></div><div>可用 USDC<strong>{money(b.available)}</strong></div>
  <button className="tc-danger" onClick={()=>confirm('pauseAll')}>全部暂停</button></div>
  </>}

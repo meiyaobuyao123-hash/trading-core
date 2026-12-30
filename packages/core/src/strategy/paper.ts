@@ -53,11 +53,34 @@ export class Paper{
     CREATE TABLE IF NOT EXISTS orders(id TEXT PRIMARY KEY,strategy TEXT,stamp INTEGER,detail TEXT);
     CREATE TABLE IF NOT EXISTS fills(id TEXT PRIMARY KEY,strategy TEXT,stamp INTEGER,detail TEXT);
     CREATE TABLE IF NOT EXISTS cursors(id TEXT PRIMARY KEY,value TEXT);
+    CREATE TABLE IF NOT EXISTS paper_curve(stamp INTEGER PRIMARY KEY,total TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS paper_settings(id INTEGER PRIMARY KEY,value TEXT);`)
  }
  rows(){return this.book.list('strategies').filter(d=>!!d.paper&&!d.archived)}
  private setting(n:number){return JSON.parse(String(this.book.db.prepare('SELECT value FROM paper_settings WHERE id=?').get(n)?.value??'null'))}
  private set(n:number,v:R){this.book.db.prepare('INSERT OR REPLACE INTO paper_settings VALUES(?,?)').run(n,JSON.stringify(v))}
+ // Only the aggregate simulated USDC balance is sampled. No trades or market
+ // prices are reconstructed for a sleeping machine.
+ private nextSample=0;
+ sample(now:number){
+  if(now<this.nextSample)return;
+  const db=this.book.db;
+  const interval=1200000;
+  const last=Number(db.prepare('SELECT max(stamp) AS stamp FROM paper_curve').get()?.stamp??0);
+  if(last&&now<last+interval){this.nextSample=last+interval;return}
+  const rows=this.rows().filter(d=>d.state==='运行中');
+  this.book.tx(()=>{
+   db.prepare('DELETE FROM paper_curve WHERE stamp<?').run(now-90*86400000);
+   if(rows.length&&rows.every(d=>!d.paper.lost&&d.paper.mark!=null)){
+    const sum=rows.reduce((s,d)=>s.add(pnl(d.paper)).add(unreal(d.paper)),num(0));
+    db.prepare('INSERT OR IGNORE INTO paper_curve(stamp,total) VALUES(?,?)').run(now,sum.toString())
+   }
+  })
+  this.nextSample=now+(rows.length?interval:60000)
+ }
+ curve(){
+  return this.book.db.prepare('SELECT stamp,total FROM paper_curve WHERE stamp>=? ORDER BY stamp').all(Date.now()-90*86400000)
+ }
  preferences(){return this.setting(1) as Limits|undefined}
  balance(){
   const rows=this.rows();
@@ -436,6 +459,7 @@ export class Paper{
      })
     }
    }
+   this.sample(now)
   }finally{this.busy=false}
  }
 }

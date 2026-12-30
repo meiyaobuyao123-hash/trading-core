@@ -1,3 +1,4 @@
+import {daysLeft,Meter} from './charts.js';
 import React,{useState,useEffect} from 'react';
 export type AccessSummary={state:string;activatedAt?:number;deadline:number|null;offlineUntil:number;notice?:string;online?:boolean;versions?:string[]};
 export type LicenseClient=(action:'status'|'check'|'updates'|'renew'|'purchase'|'licenses')=>Promise<AccessSummary>;
@@ -31,7 +32,8 @@ export function LicensePanel({call,header=false,web=false}:{call:LicenseClient;h
  }
  if(header){const line=s&&noticeFor(s,Date.now());return line?<span role="status" className="tc-license-note">{line}</span>:null}
  return <section tabIndex={-1} id="pref-授权"><h2>授权</h2><div><h3>{s?status[s.state]:'正在核对'}</h3>
- <p>MoneyAgent 体验版 · 当前 Mac</p>{s&&<p>{s.deadline?beijing(s.deadline)+' 北京时间到期':'永久授权'}</p>}
+ <div className="k7 v7-lease"><p>MoneyAgent 体验版 · 当前 Mac</p>
+ {s?.activatedAt&&s.deadline?<><Meter label="剩余有效期" value={daysLeft(s.activatedAt,s.deadline,Date.now())}/><p>剩余 {Math.max(0,Math.ceil((s.deadline-Date.now())/86400000))} 天</p></>:null}</div>{s&&<p>{s.deadline?beijing(s.deadline)+' 北京时间到期':'永久授权'}</p>}
  {web?<p>请在客户端完成激活、续费核对和软件更新。</p>:<div>
  <button disabled={busy} onClick={()=>run('check')}>立即核对</button>
  <button disabled={busy} onClick={()=>run('renew')}>续费</button>

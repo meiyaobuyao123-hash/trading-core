@@ -1,3 +1,4 @@
+import {Lines} from './charts.js';
 import {LicensePanel,type LicenseClient} from './license.js';
 import {PaperPanel} from './paper.js';
 import {BinanceMarkets,Privacy,SourceDialog,AccountRows,TrackerSection,EquityView,useAccounts,type Sources} from './sources.js';
@@ -101,7 +102,7 @@ export function Assets({active,now,snapshots}:{active:Connection[];now:number;sn
   return <>
     {(old || unhealthy.length>0 || snapshots.some(s => s.partial) || snapshots.length<active.length) &&
       <p className="tc-warning">当前连接异常、数据部分缺失或可能过期，估算总值不完整。请刷新后核对。</p>}
-    <div className="tc-summary">
+    <div className="tc-summary k7">
       <section><p>估算总值</p><strong data-testid="estimate" title={total??undefined}>{money(total)} <small>USDT</small></strong>
         <p>{active.length} 个账户里有 {priced.length} 个能换算，不等于可提金额</p></section>
       {!!omitted.size && <section><p>没有换算的</p>
@@ -111,7 +112,9 @@ export function Assets({active,now,snapshots}:{active:Connection[];now:number;sn
     </div>
     <AssetsTable title="余额" widths={[11,21,14,14,14,14,12]} columns={['币种','账户','总量','净额','可用','占用','负债']} received={!!snapshots.length}
       numeric={[2,3,4,5,6]} rows={snapshots.flatMap(s=>s.balances.map(r=>[r.asset,alias(s),r.total,r.net,r.free,r.used,r.debt]))}/>
-    <AssetsTable title="持仓" widths={[10,15,6,8,6,10,10,10,8,6,11]} columns={['标的','账户','方向','数量','张数','入场价','标记价','强平价','保证金','杠杆','未实现盈亏']}
+    {snapshots.flatMap(s=>s.positions.map((r,i)=><section className="v7-level-card c7" key={s.connectionId+'-'+i}><h3>{r.market} · {alias(s)}</h3>
+     <Lines data={[['强平',r.liquidationPrice],['入场',r.entryPrice],['标记',r.markPrice],...s.orders.filter(o=>o.market===r.market).map(o=>['挂单',o.price] as [string,unknown])]}/></section>))}
+    <AssetsTable title="持仓"  widths={[10,15,6,8,6,10,10,10,8,6,11]} columns={['标的','账户','方向','数量','张数','入场价','标记价','强平价','保证金','杠杆','未实现盈亏']}
       numeric={[3,4,5,6,7,9,10]} pnl={10} received={!!snapshots.length}
       rows={snapshots.flatMap(s=>s.positions.map(r=>[r.market,alias(s),r.side==='long'?'多':'空',r.quantity,r.contracts,r.entryPrice,r.markPrice,r.liquidationPrice,marginMode(r.marginMode),leverage(r.leverage),r.unrealizedPnl]))}/>
     <AssetsTable title="普通挂单" widths={[11,17,8,8,11,10,10,10,15]} columns={['标的','账户','方向','类型','价格','数量','剩余','状态','下单时间']}
@@ -383,7 +386,7 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
             <p>{page==='exchanges'?'添加只读连接后，即可在本机查看资产。':'请先连接一个交易所，或切换查看环境。'}</p>{connect}</div>}
           {!loading && page==='exchanges' && <>
             <div className="tc-table-wrap"><table className="tc-links">
-              <thead><tr><th>账户</th><th>只读连接</th><th>最近检查</th><th>操作</th></tr></thead>
+              <thead><tr><th>账户</th><th>只读连接 · 提现权限</th><th>最近检查</th><th>操作</th></tr></thead>
               <tbody>{extra&&hasOther&&!!visible.length&&<tr className="ma-group"><th colSpan={4}>加密交易所</th></tr>}{visible.map(c=>{
                 const unknown=c.state==='connected' && c.permission.source==='binance_test_unverified';
                 const line=c.error?.message ?? (c.venue==='hyperliquid'?'地址观察，只能看':
@@ -391,7 +394,7 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
                 return <tr key={c.id}>
                   <td><div className="tc-identity"><b>{codes[c.venue]}</b><div><strong title={c.alias}>{short(c.alias)}</strong><p>{names[c.venue]} · {kindNames[c.kind]}</p></div></div></td>
                   <td><i className={'tc-dot '+(unknown?'degraded':c.state)}/>{unknown?'权限未校验':states[c.state]}
-                    <p title={line} className={c.error?'tc-wrong':undefined} role={c.error?'alert':undefined}>{line}</p></td>
+                    <p title={line} className={c.error?'tc-wrong':undefined} role={c.error?'alert':undefined}>{line}</p><p>提现权限 · {c.permission.withdraw===false?'未开通':c.permission.withdraw==='not_applicable'?'不适用':'未知'} · 到期日未知</p></td>
                   <td><time>{localTime(c.checkedAt,now)}</time></td>
                   <td><button aria-expanded={manage===c.id} onClick={()=>setManage(manage===c.id?'':c.id)}>管理</button></td>
                 </tr>;
@@ -421,8 +424,9 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
           {useOther&&<EquityView data={portfolio} env={environment}/>}
           {!loading && !useOther && page==='assets' && !!visible.length && <Assets active={active} snapshots={snapshots} now={now}/>}
           {page==='settings' && <div className="tc-preferences"><aside>
-            {[...(options.portal?.ths?['数据源','网页版','刷新','模型']:options.portal?['网页版','刷新','模型']:['刷新','模型']),...(options.authorization?['授权']:[])].map(v=><button key={v} aria-pressed={section===v} onClick={()=>{setSection(v);document.getElementById('pref-'+v)?.focus();}}>{v}</button>)}
+            {[...(options.portal?.strategy?['限额','通用']:[]),...(options.portal?.ths?['数据源','网页版','刷新','模型']:options.portal?['网页版','刷新','模型']:['刷新','模型']),...(options.authorization?['授权','关于']:[])].map(v=><button key={v} aria-pressed={section===v} onClick={()=>{setSection(v);document.getElementById('pref-'+v)?.focus();}}>{v}</button>)}
           </aside><div>
+            <section tabIndex={-1} id="pref-通用"><h2>通用</h2><p>跟随系统时区显示行情。交易所连接与模型设置独立管理。</p></section>
             {options.authorization&&<LicensePanel call={options.authorization} web={!!options.portal?.handoff}/>}
             {options.portal?.ths && <ThsSection call={options.portal.ths}/>}
             {options.portal?.strategy&&<PaperPanel view="settings" call={options.portal.strategy}/>}
@@ -437,6 +441,7 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
             <div><h3>账户数据</h3><p>前台30秒、后台120秒；可随时手动刷新。断网暂停，恢复后重新校验。</p></div></section>
             <section tabIndex={-1} id="pref-模型"><h2>模型</h2><div><button aria-label="打开原有模型设置" onClick={()=>options.openAgentSettings?.()}>去设置</button>
               <h3>模型与 Agent</h3><p>模型凭据与交易所凭据相互独立，交易所凭据不会发送给模型。</p></div></section>
+            {options.authorization&&<section id="pref-关于" tabIndex={-1}><img width="64" height="64" src={appLogo} alt="MoneyAgent"/><h2>关于 MoneyAgent</h2><p>版本 0.13.0 · 体验版</p><p>策略演练只用模拟盘，不会操作真实账户。</p></section>}
           </div></div>}
         </main>}
       </div>

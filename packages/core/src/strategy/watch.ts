@@ -71,6 +71,10 @@ export class Watch{
    const h=await this.history(c.window==='1d'&&c.metric==='change_window'?{...c,window:'5m'}:c,t,minute);
    return meets(c,t,h.bars,[],h.indicators)
  }
+ display(id:string){
+   const {price,last,lost,waiting}=this.state(id)
+   return !lost&&!waiting&&price!=null&&last&&Date.now()-last<120000?{price,last}:null
+ }
  private state(id:string){
    const raw=this.book.db.prepare('SELECT value FROM alerts WHERE id=?').get(id);
    return raw?JSON.parse(String(raw.value)):{oi:[]};

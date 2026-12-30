@@ -14,7 +14,7 @@ type Feed=(f:Fields)=>Promise<Tick>;
 const liveDraft=(r:Fields)=>['待确认','缺少信息','行情中断'].includes(r.state);
 const safeMessage=(e:unknown)=>e instanceof Error&&/^[\u4e00-\u9fff]/.test(e.message)?e.message:'请检查参数后重试';
 const now=()=>new Date().toISOString();
-const rowView=({quotes,session,raw,paper,preview,...r}:Fields)=>({...r,preview:preview?{...preview,points:undefined}:preview,paper:paper?{...paper,points:undefined,orders:undefined,orderCount:paper.orders.length}:undefined});
+const rowView=({quotes,session,raw,paper,preview,...r}:Fields)=>({...r,preview:preview?{...preview,points:undefined}:preview,paper:paper?{...paper,points:undefined,orders:undefined,levels:paper.orders.map(({side,price}:Fields)=>({side,price})),orderCount:paper.orders.length}:undefined});
 
 export class Strategy{
   access?:Entitlement;
@@ -109,10 +109,10 @@ export class Strategy{
     if(op==='pauseAll'&&input.approved===true){
       this.book.tx(()=>{for(const d of this.paper.rows().filter(r=>r.state==='运行中'))this.paper.command(d,'pause')});return {ok:true}
     }
-    if(op==='paper')return {balance:this.paper.balance(),limits:this.paper.preferences(),journal:this.journal.report(this.journal.rows(),{limit:20}),fills:this.paper.recent(this.paper.rows(),'fills'),events:this.paper.recent(this.paper.rows(),'events')};
+    if(op==='paper')return {curve:this.paper.curve(),balance:this.paper.balance(),limits:this.paper.preferences(),journal:this.journal.report(this.journal.rows(),{limit:20}),fills:this.paper.recent(this.paper.rows(),'fills'),events:this.paper.recent(this.paper.rows(),'events')};
     if(op==='limits')return this.paper.settings(input.value,input.approved===true);
     if(op==='resetPaper')return this.paper.reset(input.approved===true);
-    if(op==='events')return {items:this.rows().filter((r,i)=>i<100||Number(r.paper?.qty??0)!==0).map(rowView),events:this.watch.inbox()};
+    if(op==='events')return {items:this.rows().filter((r,i)=>i<100||Number(r.paper?.qty??0)!==0).map(r=>({...rowView(r),observation:watching(r)?this.watch.display(r.id):undefined})),events:this.watch.inbox()};
     if(op==='seen'){this.watch.acknowledge();return {ok:true}}
     if(['pause','resume','stop','flatten','cancelPending'].includes(op)){
       const row=this.book.get(id,'strategies');
