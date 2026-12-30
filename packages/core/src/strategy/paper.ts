@@ -165,6 +165,7 @@ export class Paper{
    if(d.kind==='dca'&&s.first&&s.index>0&&!s.orders.length)s.rebuildDca=true
   }else{
    ensure(['pause','stop','flatten'].includes(op),'操作无效');
+   if(op==='pause')ensure(d.state==='运行中','仅运行中的策略可以暂停');
    d.state=op==='pause'?'已暂停':op==='flatten'?'正在停止':'已结束';
    if(op==='flatten')ensure(!num(s.qty).isZero(),'模拟仓位为空');
    if(op!=='pause'){s.orders=[];if(s.spot&&op==='stop')delete s.stop;}else s.pausedAt=Date.now();
@@ -367,6 +368,7 @@ export class Paper{
      if(f.action==='pause_strategy'){
        const target=this.book.get(f.strategyId,'strategies');
        ensure(target.session===d.session&&target.kind!=='rule'&&target.paper,'目标不存在或不能联动');
+       if(target.state!=='运行中'){end('联动目标已不在运行，未改变状态');return}
        this.command(target,'pause');end('已暂停指定模拟策略');return
      }
    }

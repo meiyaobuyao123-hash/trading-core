@@ -399,3 +399,12 @@ it('定投重试间隔不阻挡平仓',async()=>{
  expect(+row().paper.qty).toBeLessThan(.0001)
 })
 
+
+it('联动不能把已结束或正在退出的策略变成可恢复',async()=>{
+ const row=await open('order',{amount:100,orderType:'market',action:'open_long',kind:'single'})
+ await tick(100);expect(row().state).toBe('已结束')
+ expect(()=>s.paper.command(row(),'pause')).toThrow()
+ s.paper.command(row(),'flatten');expect(()=>s.paper.command(row(),'pause')).toThrow()
+ expect(row().state).toBe('正在停止')
+})
+
