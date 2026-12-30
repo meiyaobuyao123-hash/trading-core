@@ -198,7 +198,14 @@ export class Paper{
    const p=d.paper,f=d.fields,spot=p.spot;
    const mark=num(t.mark),prev=num(p.mark),n=t.size;
    const side:Sign=f.direction==='short'||f.action==='open_short'?-1:1;
-   const end=(text:string)=>{p.orders=[];d.state='已结束';d.next=text;this.alert(d,text)};
+   const end=(text:string)=>{
+     // A spot fee can leave a fraction below the market lot. Keep it on the book.
+     if(spot&&!num(p.qty).isZero()&&num(p.qty).abs().toDP(n,D.ROUND_DOWN).isZero()){
+       delete p.stop;
+       text+='，保留不足一个交易单位的现货零头 '+p.qty+' '+f.symbol
+     }
+     p.orders=[];d.state='已结束';d.next=text;this.alert(d,text)
+   };
    let depth=t.depth&&{bids:t.depth.bids.map(x=>[...x]),asks:t.depth.asks.map(x=>[...x])};
    const position=()=>num(p.qty);
    // Keep the VWAP of this order separate from prior spot dust in the account.

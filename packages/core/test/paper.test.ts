@@ -408,3 +408,17 @@ it('联动不能把已结束或正在退出的策略变成可恢复',async()=>{
  expect(row().state).toBe('正在停止')
 })
 
+
+it('现货-10 止损后不可卖零头保留并明确提示，不能再次触发保护',async()=>{
+ const row=await open('dca',{market:'spot',firstAmount:50,addAmount:40,direction:'long',stepPct:4,maxAdds:2,takeProfitPct:3,stopLossPct:15,rounds:1})
+ await tick(100);await tick(80)
+ const r=row()
+ expect(r.state).toBe('已结束')
+ expect(+r.paper.qty).toBeGreaterThan(0)
+ expect(r.next).toContain('零头')
+ expect(r.paper.stop).toBeFalsy()
+ await tick(79)
+ expect(row().state).toBe('已结束')
+ expect(row().paper.qty).toEqual(r.paper.qty)
+})
+
