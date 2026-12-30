@@ -1,13 +1,17 @@
 import {spawn} from 'node:child_process'
-import {mkdtempSync} from 'node:fs'
+import {mkdtempSync,readFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {once} from 'node:events'
 import {createInterface} from 'node:readline'
 import {randomUUID} from 'node:crypto'
 import assert from 'node:assert/strict'
+// Exercise the exact application ID in the supplied build, never a production ID.
+const {identifier}=JSON.parse(readFileSync(process.argv[2],'utf8'))
+assert.match(identifier,/^[a-zA-Z0-9.]+[.]licensetest$/)
+assert.equal(identifier.split('.').at(-1),'licensetest')
 const root=mkdtempSync(join(tmpdir(),'ma-mock-broker-'))
-const proc=spawn(process.execPath,['dist/broker.mjs',root,'com.wenruiwei.tradingagent.deepseek.licensetest',join(root,'nonexistent')],{env:{},timeout:5000})
+const proc=spawn(process.execPath,['dist/broker.mjs',root,identifier,join(root,'nonexistent')],{env:{},timeout:5000})
 const end=once(proc,'exit')
 const stream=createInterface({input:proc.stdout})[Symbol.asyncIterator]()
 try{
