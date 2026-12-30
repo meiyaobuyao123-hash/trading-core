@@ -352,3 +352,50 @@ it('V7 盈亏曲线在现有模拟库增表，20 分钟一次，重启不补造�
  expect(b.db.prepare('SELECT count(*) n FROM paper_curve').get()?.n).toBe(1)
  expect(b.list('strategies')).toHaveLength(1)
 })
+
+it('换保护策略采用本次确认的止损价',async()=>{
+ const prev=await open('order',{amount:100,orderType:'market',action:'open_long',kind:'single',stopLossPrice:90})
+ await tick(100);s.paper.command(prev(),'stop')
+ const row=await open('order',{action:'close',kind:'protect',stopLossPrice:97},'p2')
+ await tick(96);expect(+row().paper.qty).toBe(0);expect(row().next).toContain('止损')
+})
+it('限价减仓不能穿过用户限价，后续只补剩余量',async()=>{
+ let bids=[['100','80']]
+ s=new Strategy(b,feed,undefined,async()=>({bids,asks:bid()}))
+ await open('order',{amount:500,orderType:'market',action:'open_long',kind:'single'})
+ await tick(100)
+ const row=await open('order',{action:'close',kind:'single',orderType:'limit',limitPrice:120,closePct:60},'p2')
+ bids=[['119.8','10']];await tick(120.1);expect(+row().paper.qty).toBe(5)
+ bids=[['120.1','1'],['119.8','10']];await tick(120.1);expect(+row().paper.qty).toBe(4)
+ bids=[['121','10']];await tick(121);expect(+row().paper.qty).toBe(2)
+})
+it('无法平掉的现货零头不报平仓成功',async()=>{
+ const row=await open('order',{market:'spot',amount:20,orderType:'market',action:'buy',kind:'single'})
+ await tick(100);s.paper.command(row(),'flatten');await tick(30)
+ expect(+row().paper.qty).toBeGreaterThan(0);expect(row().next).toContain('零头')
+})
+it('授权恢复后补仓档位重建，不补已成交档',async()=>{
+ const row=await open('dca',{firstAmount:100,addAmount:100,direction:'long',stepPct:5,maxAdds:2,takeProfitPct:2,stopLossPct:20,rounds:2})
+ await tick(100)
+ const expire=()=>{const d=row();d.paper.orders=[];d.state='已暂停';d.rev++;b.save(d,'strategies');s.paper.command(row(),'resume')}
+ expire();await tick(94);expect(row().paper.index).toBe(2)
+ expire();await tick(96);await tick(94);expect(row().paper.index).toBe(2)
+ await tick(89);expect(row().paper.index).toBe(3)
+})
+
+
+it.each(['flatten','stop'])('规则条件取不到也必须执行保护 %s',async op=>{
+ const row=await open('rule',{amount:100,direction:'long',action:'open',conditions:[{metric:'price',compare:'below',value:98}],join:'all',times:2,stopLossPrice:90})
+ await tick(100);await tick(95);expect(+row().paper.qty).toBeGreaterThan(0)
+ vi.spyOn(s.watch,'evaluate').mockRejectedValue(Error('合成历史行情不可用'))
+ if(op==='flatten')s.paper.command(row(),'flatten')
+ await tick(op==='flatten'?93:85)
+ expect(+row().paper.qty).toBe(0)
+})
+it('定投重试间隔不阻挡平仓',async()=>{
+ const row=await open('recurring',{market:'spot',amount:100,every:'hours',hours:1,times:2})
+ size='0.5';await tick(100,row().paper.due-time);expect(+row().paper.qty).toBeGreaterThan(.4)
+ s.paper.command(row(),'flatten');await tick(100)
+ expect(+row().paper.qty).toBeLessThan(.0001)
+})
+

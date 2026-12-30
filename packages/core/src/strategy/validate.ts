@@ -8,8 +8,8 @@ const groups:Record<string,string>={
   grid:'lower upper amount grids direction leverage spacing lowerStop upperStop takeProfitAmount expiresAt reason',
   recurring:'amount every hours weekday monthDay time times until maxPrice',
   dca:'direction firstAmount stepPct maxAdds addAmount takeProfitPct stopLossPrice stopLossPct leverage rounds reason',
-  order:'kind action amount amountType closePct leverage orderType limitPrice stopLossPrice stopLossPct trailPct trailDiff activationPrice durationMinutes expiresAt reason',
-  rule:'conditions join action direction amount amountType leverage reducePct strategyId stopLossPrice stopLossPct times expiresAt reason'
+  order:'kind action amount amountType closePct leverage orderType limitPrice stopLossPrice takeProfitPrice takeProfitPct stopLossPct trailPct trailDiff activationPrice durationMinutes expiresAt reason',
+  rule:'conditions join action direction amount amountType leverage reducePct strategyId stopLossPrice takeProfitPrice takeProfitPct stopLossPct times expiresAt reason'
 };
 export const active=Object.keys(groups);
 const labels:Record<string,string>={symbol:'标的',amount:'金额',firstAmount:'首单金额',direction:'方向',action:'买卖方向',amountType:'本金还是仓位价值',lower:'下限',upper:'上限',stepPct:'每档百分比',maxAdds:'补仓次数',takeProfitPct:'止盈百分比',stop:'止损价格或百分比',orderType:'市价或限价',limitPrice:'限价',value:'比较值',every:'周期',time:'时间',weekday:'星期',monthDay:'日期',hours:'间隔小时',durationMinutes:'分批时长',closePct:'平仓比例',trail:'回撤百分比或价差',reducePct:'减仓比例',strategyId:'策略编号',metric:'指标',compare:'比较方式'};
@@ -104,8 +104,9 @@ export function validate(kind:string,raw:Fields,lines:string[],tick?:Tick){
   if(f.conditions)ensure(f.conditions.every((x:Fields)=>!x.symbol||x.symbol===f.symbol),'请将不同的标的拆开设置');
   if(!alert)fallback('leverage',1);
   if(spot&&/做空|卖空|开空|[2-9]\s*倍/.test(lines.at(-1)??''))throw Error('现货与做空或杠杆不兼容，请重新确认');
-  if(f.symbol==='BTC'&&tick&&['lower','upper','limitPrice','stopLossPrice','activationPrice','lowerStop','upperStop',...(f.metric==='price'?['value']:[])].some(k=>f[k]&&Number(tick.mark)>100*f[k]))
+  if(f.symbol==='BTC'&&tick&&['lower','upper','limitPrice','stopLossPrice','takeProfitPrice','activationPrice','lowerStop','upperStop',...(f.metric==='price'?['value']:[])].some(k=>f[k]&&Number(tick.mark)>100*f[k]))
     throw Error('价格与标记价相差过大，请给出完整价格');
+  ensure(!(f.takeProfitPrice&&f.takeProfitPct),'止盈价和止盈百分比只填一项');
   ensure(!(f.stopLossPrice&&f.stopLossPct),'止损价和止损百分比只填一项');
   ensure(!(f.trailDiff&&f.trailPct),'回撤价差和百分比只填一项');
   ensure(!spot||(!['short'].includes(f.direction)&&!['open_short','open_long','close'].includes(f.action)&&!(f.leverage>1)),'现货不支持做空或杠杆，请重新确认市场和方向');

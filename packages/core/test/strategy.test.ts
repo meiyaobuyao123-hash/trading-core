@@ -135,3 +135,12 @@ it('卡片放弃、恢复报价、过期确认与同币冲突',async()=>{
  await expect(s.control({op:'confirm',id:alert.id,rev:1})).rejects.toThrow('更新');
  expect((await s.control({op:'discard',id:alert.id,rev:2})).state).toBe('已放弃');
 });
+
+it('止盈字段与单笔和规则工具一致，同一笔不同时收两种止盈',()=>{
+ const base={symbol:'BTC',market:'perp',amount:100,leverage:1,stopLossPrice:90000}
+ const open={...base,action:'open_long',orderType:'market',takeProfitPrice:100000}
+ expect(()=>validate('order',open,['BTC 多单 100，止损 90000 止盈 100000'],tick())).not.toThrow()
+ expect(()=>validate('rule',{...base,action:'open',direction:'long',conditions:[{metric:'price',compare:'above',value:96000}],takeProfitPct:5},['96000 止盈 5%'],tick())).not.toThrow()
+ expect(()=>validate('order',{...open,takeProfitPct:5},[],tick())).toThrow(/止盈/)
+})
+
