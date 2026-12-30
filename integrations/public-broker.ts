@@ -64,6 +64,7 @@ async function domestic(code:string){
 import {Feed} from '../packages/core/src/strategy/feed.js';
 const live=process.env.MONEYAGENT_STREAM==='public'?new Feed():undefined;
 async function quote(f:Fields){
+  ensure(!access||access.permitsSource(f),'该行情模块未开通');
   if(f.source==='binance')return catalog.frame(f);
   if(f.market.endsWith('_stock'))return domestic(f.symbol);
   const key=f.market+'/'+f.symbol;

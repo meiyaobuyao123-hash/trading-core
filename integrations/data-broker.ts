@@ -13,6 +13,9 @@ import {validate} from '../packages/core/src/data/tools.js';
 const helper=fileURLToPath(new URL(import.meta.url.endsWith('/pinned/data-broker.mjs')?'../node_modules/@trading-agent/trading-core/dist/data-helper':'./data-helper',import.meta.url));
 const root=process.argv[2];
 const synthetic=process.argv[3]==='isolated';
+let modules:string[]|undefined=process.env.MONEYAGENT_MODULES?JSON.parse(process.env.MONEYAGENT_MODULES):undefined
+delete process.env.MONEYAGENT_MODULES
+const permitted=(name:string)=>modules===undefined||modules.includes(name)
 const queue=new Queue();
 const children=new Set<ChildProcess>();
 for(const fd of [0,1,3,4])guard(fstatSync(fd).isFIFO());
@@ -79,18 +82,22 @@ function lines(input:NodeJS.ReadableStream,output:NodeJS.WritableStream,admin=fa
     let id='';
     try{
       const a=JSON.parse(line.toString());
+      if(admin&&a.host==='modules'&&modules&&Array.isArray(a.value)){modules=a.value;queue.clear();return}
       guard(typeof a.id==='string'&&/^[a-zA-Z0-9-]{1,64}$/.test(a.id));
       id=a.id;
       if(admin&&a.method==='sources'&&a.args&&Number.isSafeInteger(a.seq)){
+        if((/^quotes/.test(a.args.op)&&!permitted('futu'))||(/^equity/.test(a.args.op)&&!permitted('binance'))){send(id,{seq:a.seq,error:'该行情模块未开通'});return}
         void providers().action(a.args).then(result=>send(id,{seq:a.seq,result}),()=>send(id,{seq:a.seq,error:'请核对数据源状态和授权'}));return
       }
       if(admin){
         guard(Object.keys(a).length===2&&['thsStatus','thsPrompt','thsRemove','thsCheck'].includes(a.method));
+        if(!permitted('cn_stock')){send(id,{error:'该行情模块未开通'});return}
         void control(a.method).then(result=>send(id,{result}),()=>send(id,{error:'同花顺操作未完成'}));
         return;
       }
       if(a.method==='cancel'&&Object.keys(a).length===2){queue.cancel(id);return}
       guard(Object.keys(a).length===3);
+      if((/^cn_/.test(a.method)&&!permitted('cn_stock'))||(/^sec_/.test(a.method)&&!permitted('futu'))){send(id,{error:'该行情模块未开通'});return}
       if(moreTools.includes(a.method)){
         queue.add(id,()=>providers().query(a.method,a.args),reply=>send(id,reply),24000);return
       }
@@ -122,6 +129,7 @@ if(process.env.MONEYAGENT_QUOTES==='1'){
     try{
       guard(line.length<180);
       const candidate=JSON.parse(line);
+      guard(permitted(/^(HK|US)\./.test(candidate.code)?'futu':'cn_stock'));
       if(/^[a-f0-9-]{36}$/.test(candidate.id)&&/^(HK|US)\./.test(candidate.code)){
         id=candidate.id;
         const market=candidate.code.startsWith('HK.')?'hk':'us';

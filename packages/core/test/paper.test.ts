@@ -270,3 +270,31 @@ it('补仓-3/6 最后一档外的止损和启动时的全额占用',async()=>{
  expect(row().paper.cap).toBe('340');
  expect(+s.paper.balance().available).toBe(9660)
 });
+it('授权复核 · 首笔成交立刻保护，部分重启只补未成交份额',async()=>{
+ const row=await open('grid',{lower:80,upper:120,amount:1000,grids:4,lowerStop:70,spacing:'arithmetic',direction:'long'});
+ const expected=Number(row().paper.startLots);size='0.1';await tick(100);
+ expect(Number(row().paper.stop)).toBe(70);
+ expect(row().state).toBe('需要你处理');
+ size='100';s.paper.command(row(),'resume');await tick(100);
+ expect(Number(row().paper.qty)).toBeCloseTo(expected,6);
+});
+it('授权复核 · 中断后持仓和成交不符时拒绝恢复',async()=>{
+ const row=await open('grid',{lower:80,upper:120,amount:1000,grids:4,lowerStop:70,spacing:'arithmetic',direction:'long'});
+ await tick(100);failed=true;await tick(100);const d=row();d.paper.qty='8';d.rev++;b.save(d,'strategies');failed=false;
+ await tick(100);expect(row().state).toBe('需要你处理');
+});
+it('授权复核 · 定投高于约定最高价跳过',async()=>{
+ const row=await open('recurring',{market:'spot',amount:100,every:'hours',hours:1,times:2,maxPrice:90});
+ await tick(100,row().paper.due-time);expect(+row().paper.qty).toBe(0);
+});
+it('复核 · 分批减仓首期保留余额',async()=>{
+ const a=await open('order',{amount:500,orderType:'market',action:'open_long',kind:'single'});
+ await tick(100);const initial=+a().paper.qty;
+ const row=await open('order',{amount:500,action:'close',kind:'twap',durationMinutes:5},'two');
+ await tick(100);expect(+row().paper.qty).toBeGreaterThan(0);expect(+row().paper.qty).toBeLessThan(initial)
+});
+it('复核 · 限价卖出不抢跑',async()=>{
+ await open('order',{amount:500,orderType:'market',action:'open_long',kind:'single'});
+ await tick(100);const row=await open('order',{amount:500,action:'close',kind:'single',orderType:'limit',limitPrice:120},'two');
+ await tick(100);expect(+row().paper.qty).toBe(5)
+});

@@ -36,6 +36,7 @@ export class Strategy{
     this.access?.require("create");
     const raw={...input,symbol:String(input.symbol??'').toUpperCase()};
     const parameters=validate(kind,raw,lines);
+    ensure(!this.access||this.access.permitsSource(parameters.fields),'该行情模块未开通');
     let tick:Tick|undefined;
     if(!parameters.missing.length){
       try{tick=await this.feed(parameters.fields)}catch{parameters.warnings.push('行情暂时中断，恢复后请刷新卡片')}
@@ -113,8 +114,9 @@ export class Strategy{
     if(op==='seen'){this.watch.acknowledge();return {ok:true}}
     if(['pause','resume','stop','flatten','cancelPending'].includes(op)){
       const row=this.book.get(id,'strategies');
+      if(op==='resume')ensure(!this.access||this.access.permitsSource(row.fields),'该行情模块未开通');
       if(op==='resume'&&row.deviceReview){
-        ensure(row.paper&&!row.paper.orders.length&&!row.pending,'原设备委托尚未核对，请勿重复运行');
+        ensure((!row.paper||!row.paper.orders.length)&&!row.pending,'原设备委托尚未核对，请勿重复运行');
         delete row.deviceReview;
       }
       ensure(rev===row.rev,'请核对最新状态');
@@ -138,6 +140,7 @@ export class Strategy{
     const d=this.book.get(id);
     ensure(liveDraft(d)&&d.rev===rev&&Date.now()-d.changed<86400000,'草稿已更新或失效，请重新核对');
     if(op==='discard')return this.discard(d);
+    ensure(!this.access||this.access.permitsSource(d.fields),'该行情模块未开通');
     if(op==='toggleHours'){
       ensure(d.kind==='alert'&&d.fields.source==='binance'&&['stock','commodity','fx'].includes(d.preview?.kind),'该品种不适用');
       return this.make(d.kind,{...d.raw,regularHoursOnly:!d.fields.regularHoursOnly},d.session,Object.values(d.quotes),d)

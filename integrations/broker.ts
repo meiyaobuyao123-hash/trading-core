@@ -30,8 +30,11 @@ const [data, bundle, helper] = process.argv.slice(2);
 const localTrial=bundle==='com.wenruiwei.tradingagent.deepseek.licensetest';
 if (!data || !path.isAbsolute(data) || !helper || !path.isAbsolute(helper)
   || !localTrial&&!['com.wenruiwei.tradingagent.claude', 'com.wenruiwei.tradingagent.deepseek'].includes(bundle)) process.exit(2);
-const service = new TradingService(new FileRepository(path.join(data, 'trading')), new NativeCredentials(helper, bundle),
-  (input, id, secret) => new Adapter(input, id, secret));
+const service = new TradingService(new FileRepository(path.join(data, 'trading')), localTrial?{
+    async collect(){return null},async get(){return undefined},
+    async put(){throw Error('体验版不可用')},async remove(){throw Error('体验版不可用')},stop(){}
+  }:new NativeCredentials(helper, bundle),
+  (input, id, secret) => {if(localTrial)throw Error('体验版不可用');return new Adapter(input, id, secret)});
 let stopping = false;
 const stop = async () => { if (stopping) return; stopping = true;terminatePanels(); await service.stop(); process.exit(0); };
 process.on('SIGTERM', stop); process.on('SIGINT', stop);
@@ -42,7 +45,7 @@ const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
 lines.on('line', line => {
   if (line.length > 16_384 || stopping) return;
   let request: any; try { request = JSON.parse(line); } catch { return; }
-  if(localTrial&&!['view','status','getState','load','appearance','settings','setAppearance','refresh'].includes(request?.method)){
+  if(localTrial&&!['view','appearance'].includes(request?.method)){
     process.stdout.write(JSON.stringify({id:request?.id,error:{message:'授权体验版不接入真实交易所凭据'}})+'\n');return
   }
   if(request?.method==='externalHoldings'&&bundle==='com.wenruiwei.tradingagent.deepseek'&&/^[a-f0-9-]{36}$/.test(request.id)){

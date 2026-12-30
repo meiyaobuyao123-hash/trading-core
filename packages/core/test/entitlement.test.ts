@@ -30,7 +30,7 @@ describe('授权硬限制',()=>{
   for(const op of ['resume','confirm','draft_grid','strategy_change','limits'])if(state!=='ACTIVE')expect(()=>e.require(op)).toThrow('授权');else e.require(op);
   for(const op of ['pause','stop','flatten','cancelPending'])e.require(op);
   expect(e.permits(-2,1,2)).toBe(true);
-  expect(e.permits(-2,1,3)).toBe(['ACTIVE','CLOCK','STALE','UNSAFE'].includes(state));
+  expect(e.permits(-2,1,3)).toBe(state==='ACTIVE');expect(e.permits(2,1,1)).toBe(state==='ACTIVE');
  });
  for(const kind of ['grid','dca','invest','protect','trailing'])for(const open of [true,false])it('到期与续费 '+kind+' '+open,()=>{
   vi.useFakeTimers();vi.setSystemTime(initial.floor);
@@ -51,3 +51,23 @@ describe('授权硬限制',()=>{
   expect(b.get('one','strategies').deviceReview).toBe(true);b.close();
  });
 });
+it('换机时暂停的委托也需要核对',()=>{
+ vi.useFakeTimers();vi.setSystemTime(initial.floor);
+ const b=new Book(':memory:'),e=new Entitlement();e.update(initial);
+ b.save({id:'stopped',rev:1,state:'已暂停',paper:{orders:[]}},'strategies');e.reconcile(b)
+ e.update({...initial,device:'b'.repeat(32)});e.reconcile(b);
+ expect(b.get('stopped','strategies').deviceReview).toBe(true);b.close()
+})
+it('复核 · 组合遍历状态优先级以及纯减仓',()=>{
+ const combinations=['active','refunded','disabled']
+ let count=0
+ for(const status of combinations)for(const exposure of [false,true,null])for(let mask=0;mask<256;mask++){
+  const b=(i:number)=>!!(mask&(1<<i))
+  const actual=decide({damaged:b(0),valid:b(1),same:b(2),clock:b(3),unsafe:b(4),permanent:b(5),now:100,expiresAt:b(6)?100:null,offlineDays:b(7)?30:29,status,exposure})
+  const expected=([ [b(0),'DAMAGED'],[!b(1),'UNACTIVATED'],[!b(2),'OTHER_MAC'],
+   [status!=='active',exposure===false?'ENDED':'WINDDOWN'],[b(6),exposure===false?'EXPIRED':'EXPIRED_WINDDOWN'],
+   [b(3),'CLOCK'],[!b(5)&&b(7),'STALE'],[b(4),'UNSAFE'],[true,'ACTIVE']] as const).find(x=>x[0])![1]
+  expect(actual).toBe(expected);count++
+ }
+ expect(count).toBe(2304)
+})

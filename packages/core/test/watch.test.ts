@@ -99,3 +99,15 @@ test('通知-3 宿主不提供原生通知时，两端事件仍保留',async()=>
  const x:any=await s.control({op:'events'});expect(x.events.length).toBe(1);
  expect(x.events[0].seen).toBe(0)
 });
+test('关闭成交模块的既有观察不得自动启动或请求来源，重新授权后手动恢复',async()=>{
+ const {Entitlement}=await import('../src/strategy/entitlement.js')
+ const e=new Entitlement(),p={device:'a'.repeat(32),state:'ACTIVE',floor:t0,deadline:null,offlineUntil:t0+6000000,features:['binance']}
+ e.update(p);s.attach(e);const id=await start();const a=book.get(id,'strategies')
+ a.fields.source='binance';a.autoPause=true;a.rev++;book.save(a,'strategies')
+ e.update({...p,features:[]});e.reconcile(book);await price(101)
+ const r=book.get(id,'strategies')
+ expect(r.state).toBe('已暂停');expect(r.autoPause).toBeFalsy()
+ await expect(s.control({op:'resume',id,rev:r.rev})).rejects.toThrow('模块')
+ e.update(p);await s.control({op:'resume',id,rev:r.rev})
+ expect(book.get(id,'strategies').state).toBe('运行中')
+})

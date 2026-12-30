@@ -101,7 +101,7 @@ export class Paper{
   if(attach){
    ensure(same&&same.session===d.session&&same.state==='已结束'&&!num(same.paper.qty).isZero(),'没有本会话可管理的模拟持仓，请先停止原策略并保留持仓');
    const src=same.paper;
-   Object.assign(s,{qty:src.qty,avg:src.avg,leverage:src.leverage,cap:src.cap,attached:true,stop:src.stop});
+   Object.assign(s,{qty:src.qty,avg:src.avg,leverage:src.leverage,cap:src.cap,attached:true,initialQty:src.qty,stop:src.stop});
    Object.assign(src,{qty:'0',avg:'0',stop:null});same.next='持仓已交接给 '+d.id;this.save(same);
   }else{
    ensure(!same,'同币种同市场已有模拟策略或持仓');
@@ -135,7 +135,7 @@ export class Paper{
   ensure(s&&!d.archived,'请检查模拟策略状态');
   if(op==='cancelPending'){delete d.pending;this.save(d);return}
   if(op==='resume'){
-   ensure(['已暂停','需要你处理'].includes(d.state)&&(!d.until||d.until>Date.now()),'现在不能恢复');
+   ensure(!s.disputed,'请先核对成交记录');ensure(['已暂停','需要你处理'].includes(d.state)&&(!d.until||d.until>Date.now()),'现在不能恢复');
    d.state='运行中';s.zone=zone();s.threshold=Date.now();s.fails=0;d.next='已恢复模拟盘，请查看最近的事件';
    if(d.kind==='grid')s.orders=rebuild(s.points,s.blank,s.unit)
   }else{
@@ -235,7 +235,7 @@ export class Paper{
      const sign=D.sign(position()),entry=num(p.first??p.avg),avg=num(p.avg);
      const move=(pct:number)=>entry.mul(num(1).minus(num(pct).mul(sign).div(100)));
      if(!p.stop&&(!spot||d.state!=='已结束'))p.stop=f.stopLossPrice??(f.stopLossPct?move(f.stopLossPct).toString():sign>0?f.lowerStop:f.upperStop);
-     if(f.kind==='trailing'&&d.state==='运行中'){
+     if(f.kind==='trailing'&&(d.state==='运行中'||this.access&&!this.access.continuing())){
        if(!f.activationPrice||mark.sub(f.activationPrice).mul(sign).gte(0)||p.best){
         p.best=(sign>0?D.max(mark,p.best??mark):D.min(mark,p.best??mark)).toString();
         const trail=num(p.best).minus(num(f.trailDiff??num(p.best).mul(f.trailPct).div(100)).mul(sign));
@@ -264,7 +264,8 @@ export class Paper{
     if(!p.started){
       if(num(p.startLots).gt(0)){
        const got=trade(side,num(p.startLots),'网格起始仓位');
-       if(got.lt(p.startLots)){d.state='需要你处理';p.orders=[];d.next='初始成交不足，不继续铺网';return}
+       if(got.gt(0)&&protect())return;
+       if(got.lt(p.startLots)){p.startLots=num(p.startLots).minus(got).toString();d.state='需要你处理';p.orders=[];d.next='初始成交不足，不继续铺网';return}
       }
       p.started=true;return
     }
@@ -305,7 +306,8 @@ export class Paper{
      if(p.zone!==zone()){d.state='已暂停';d.next='时区已变，原计划 '+p.zone+'，请核对';this.alert(d,d.next);return}
      if(now<p.due)return;
      if(f.until&&date(now)!==date(Date.parse(f.until))&&now>Date.parse(f.until)){end('定投到期，持仓保留');return}
-     if(now-p.due<=1800000){
+     if(f.maxPrice&&mark.gt(f.maxPrice))this.alert(d,'超过定投最高价，本次跳过');
+     else if(now-p.due<=1800000){
        const remaining=num(p.remaining??f.amount);
        const spentBefore=hold(p);
        trade(1,remaining.mul(p.leverage).div(mark),'定投第 '+(p.index+1)+' 次');
@@ -331,8 +333,25 @@ export class Paper{
      }
    }
    if(['close','reduce','sell'].includes(f.action)){
+     if(f.orderType==='limit'&&(position().isPositive()?mark.lt(f.limitPrice):mark.gt(f.limitPrice)))return;
      const part=f.closePct??f.reducePct;
      const qty=part?position().abs().mul(part).div(100):f.amount?num(f.amount).div(mark):position().abs();
+     if(f.kind==='twap'){
+      const duration=f.durationMinutes*60000;
+      if(now>=p.initial+duration){end('分批到期，未完成部分取消');return}
+      p.reduceTarget??=D.min(qty,position().abs()).toString()
+      const count=Math.max(1,Math.min(Math.floor(f.durationMinutes*2),Math.floor(+p.reduceTarget*mark.toNumber()/11)))
+      const slot=Math.floor((now-p.initial)*count/duration)
+      if(slot<p.index)return
+      const remaining=num(p.reduceTarget).minus(p.reduced??0)
+      const due=D.min(remaining,num(p.reduceTarget).mul(slot+1).div(count).minus(p.reduced??0),num(p.reduceTarget).mul(3).div(count))
+      const before=position().abs()
+      const ok=reduce(due,'分批减仓')
+      p.reduced=num(p.reduced??0).add(before.sub(position().abs())).toString()
+      p.index=slot+1
+      if(ok&&(position().isZero()||p.index>=count))end('分批减仓结束')
+      return
+     }
      if(reduce(qty,'只减仓'))end('模拟减仓完成，剩余持仓保留');return
    }
    if(f.kind==='twap'){
@@ -386,8 +405,17 @@ export class Paper{
      this.book.tx(()=>{
        if(this.book.get(d.id,'strategies').rev!==d.rev)return;
        ensure(Date.now()-t.at<=15000,'行情已过期');
+       if(s.lost){
+        const fills=this.book.db.prepare('SELECT detail FROM fills WHERE strategy=? ORDER BY rowid').all(d.id);
+        let qty=num(s.initialQty??0),fees=num(0)
+        for(const x of fills){const f=JSON.parse(String(x.detail));qty=qty.add(num(f.qty).mul(f.side==='买入'?1:-1));fees=fees.add(f.fee)}
+        if(!qty.eq(s.qty)||!fees.eq(s.fees)){
+         d.state='需要你处理';d.next='持仓或手续费与成交不一致，禁止新增风险';s.orders=[];s.disputed=true;
+         this.alert(d,d.next)
+        }else this.alert(d,'行情恢复，已核对成交数量和手续费')
+        delete s.lost
+       }
        this.execute(d,t,now,rule);
-       if(s.lost){this.alert(d,'行情恢复，已核对模拟账本');delete s.lost}
        this.save(d)
      })
     }catch(e){

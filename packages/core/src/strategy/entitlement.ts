@@ -2,7 +2,7 @@ import type {Book} from './book.js';
 import {ensure} from '../market/metrics.js';
 
 export type Ticket = {
- state:string; device:string; deadline:number|null; offlineUntil:number; floor:number; features:string[];
+ state:string; device:string; verifiedWall?:number; online?:boolean; deadline:number|null; offlineUntil:number; floor:number; features:string[];
 };
 const view=['ACTIVE','UNSAFE','CLOCK','STALE'];
 const protective=['strategy_status','strategy_stop','strategy_pause','journal_list','journal_close','draft_discard'];
@@ -29,8 +29,9 @@ export class Entitlement{
   this.value=structuredClone(x);this.high=x.floor;
  }
  state(now=Date.now()){
-  this.high=Math.max(this.high,now);
   const v=this.value;
+  const delta=v?.online&&Number.isSafeInteger(v.verifiedWall)?v.verifiedWall!-v.floor:0;
+  this.high=Math.max(this.high,delta>300000?now-delta:now);
   if(!v)return 'UNACTIVATED';
   if(!view.includes(v.state))return v.state;
   if(v.deadline!==null&&this.high>=v.deadline)return 'EXPIRED_WINDDOWN';
@@ -39,13 +40,18 @@ export class Entitlement{
  }
  continuing(){return view.includes(this.state())}
  module(name:string){return this.value?.features.includes(name)===true}
+ permitsSource(f?:{source?:string;market?:string}){
+  if(!f)return true
+  const name=f.source==='binance'?'binance':f.market==='cn_stock'?'cn_stock':['us_stock','hk_stock'].includes(f.market??'')?'futu':''
+  return !name||this.module(name)
+ }
  require(op:string){
   if(safe.includes(op)||protective.includes(op))return;
   ensure(this.state()==='ACTIVE','授权受限，请在设置中核对或续费。仍可停止策略和模拟平仓。');
  }
- // 已有策略在时间异常、离线超期、必须更新时仍可运行。到期后只准减少原有仓位，禁止反向穿零。
+ // 已有策略继续监控，但任何非 ACTIVE 状态都不能增仓或反向穿零。
  permits(qty:number,side:number,amount:number){
-  return this.continuing()||qty*side<0&&amount>0&&amount<=Math.abs(qty);
+  return this.state()==='ACTIVE'||qty*side<0&&amount>0&&amount<=Math.abs(qty);
  }
  reconcile(book:Book){
   const device=this.value?.device;
@@ -54,11 +60,14 @@ export class Entitlement{
    book.db.exec('CREATE TABLE IF NOT EXISTS license_owner (slot INTEGER PRIMARY KEY CHECK(slot=1), device TEXT NOT NULL)');
    const old=book.db.prepare('SELECT device FROM license_owner WHERE slot=1').get()?.device;
    const moved=!!old&&old!==device;
-   if(moved||!this.continuing()){
+   {
     for(const r of book.list('strategies')){
+     const disabled=!this.permitsSource(r.fields)
+     if(!disabled&&!moved&&this.continuing())continue;
      if(r.archived||r.state==='正在停止')continue;
      const p=r.paper;
-     if(r.state!=='运行中'&&!p?.orders?.length)continue;
+     if(r.state!=='运行中'&&!p?.orders?.length&&!(moved&&r.state==='已暂停')&&!r.autoPause)continue;
+     delete r.autoPause;
      if(p){
       const protectedPosition=Number(p.qty)!==0&&!!p.stop;
       book.log(r.id,'核对保护',protectedPosition?'保留模拟止损':Number(p.qty)?'持仓没有保护，请立即核对':'无持仓');
@@ -66,7 +75,7 @@ export class Entitlement{
       p.orders=[];book.log(r.id,'取消模拟挂单','停止执行原网格');
      }
      r.state='已暂停';r.rev++;delete r.pending;
-     r.next=moved?'已换设备，请核对原设备挂单后手动恢复':'授权受限，已有持仓仍可平仓，请核对止损';
+     r.next=disabled?'该行情模块未开通，请先核对授权':moved?'已换设备，请核对原设备挂单后手动恢复':'授权受限，已有持仓仍可平仓，请核对止损';
      if(moved)r.deviceReview=true;
      book.save(r,'strategies');
     }
