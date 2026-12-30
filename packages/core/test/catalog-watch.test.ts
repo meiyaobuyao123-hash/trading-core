@@ -1,3 +1,4 @@
+import {Entitlement} from '../src/strategy/entitlement.js';
 import {it,expect,afterEach,beforeEach,vi} from 'vitest';
 import {Book} from '../src/strategy/book.js';
 import {Strategy} from '../src/strategy/engine.js';
@@ -123,4 +124,63 @@ it.each(['perp','spot'])('币安 %s 断线期间的成交价极值不能冒充�
    await sample({mark:'106',sampleAt:4})
  }
  expect(b.get(id,'strategies').state).toBe('已结束')
+});
+
+function licensing(){
+ const access=new Entitlement();
+ const install=(device:string,features=['binance'])=>{
+  access.update({state:'ACTIVE',floor:Date.now(),deadline:null,offlineUntil:Date.now()+86400000,device:device.repeat(32),features});
+  st.attach(access);
+ };
+ install('a');
+ return install;
+}
+it('跨设备有未决操作时拒绝恢复，核对后复用当前版本，旧卡不能恢复',async()=>{
+ const install=licensing(),id=await start();
+ const first=b.get(id,'strategies');
+ install('b');
+ const moved=b.get(id,'strategies');
+ expect(moved).toMatchObject({state:'已暂停',deviceReview:true});
+ const resume=(rev:number)=>st.control({op:'resume',id,rev});
+ await expect(resume(first.rev)).rejects.toThrow('最新状态');
+ expect(b.get(id,'strategies').deviceReview).toBe(true);
+ moved.rev++;
+ b.save({...moved,pending:'stop'},'strategies');
+ await expect(resume(moved.rev)).rejects.toThrow('原设备委托');
+ await st.control({op:'cancelPending',id,rev:moved.rev});
+ await expect(resume(b.get(id,'strategies').rev)).resolves.toMatchObject({state:'运行中'});
+ expect(b.get(id,'strategies').deviceReview).toBeUndefined();
+});
+it('跨设备仍有模拟委托时禁止恢复，不能改动本地副本',async()=>{
+ const install=licensing(),id=await start();
+ install('b');
+ const moved=b.get(id,'strategies');
+ moved.rev++;
+ b.save({...moved,paper:{orders:[{id:'pending-order'}]}},'strategies');
+ await expect(st.control({op:'resume',id,rev:moved.rev})).rejects.toThrow('原设备委托');
+ expect(b.get(id,'strategies')).toMatchObject({deviceReview:true,state:'已暂停',paper:{orders:[{id:'pending-order'}]}});
+});
+it('先有草稿和已确认提醒再撤模块，两个入口都拒绝，恢复后需要手动操作',async()=>{
+ const install=licensing(),id=await start();
+ const draft:any=await st.request('draft_alert',packet({...f,value:123}));
+ const confirm=()=>st.control({op:'confirm',id:draft.id,rev:draft.rev});
+ install('a',[]);
+ await expect(confirm()).rejects.toThrow('模块未开通');
+ await expect(st.control({op:'resume',id,rev:b.get(id,'strategies').rev})).rejects.toThrow('模块未开通');
+ expect((await st.request('draft_alert',packet(f))).ok).toBe(false);
+ install('a');
+ expect(b.get(id,'strategies').state).toBe('已暂停');
+ await expect(st.control({op:'resume',id,rev:b.get(id,'strategies').rev})).resolves.toMatchObject({state:'运行中'});
+});
+it('股票提醒切换正常开盘时段必须作废旧确认，普通币不能借用此选项',async()=>{
+ licensing();
+ const a:any=await st.request('draft_alert',packet({...f,regularHoursOnly:false}));
+ const toggle=(d:any)=>st.control({op:'toggleHours',id:d.id,rev:d.rev});
+ const v=await toggle(a);
+ expect(v.fields.regularHoursOnly).toBe(true);
+ await expect(toggle(a)).rejects.toThrow('更新');
+ expect((await toggle(v)).fields.regularHoursOnly).toBe(false);
+ tick.kind='crypto';tick.symbol='BTCUSDT';
+ const coin:any=await st.request('draft_alert',packet({...f,symbol:tick.symbol}));
+ await expect(toggle(coin)).rejects.toThrow('不适用');
 });
