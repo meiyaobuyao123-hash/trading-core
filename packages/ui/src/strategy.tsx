@@ -97,7 +97,7 @@ export function Drafts({call}:{call:StrategyControl}){
   </section>
   {waiting&&<footer><button disabled={busy} onClick={()=>doAction('discard')}>放弃</button><button onClick={()=>hint('在左边聊天中说出要修改的字段，再核对新版本。')}>去聊天里改</button>
     {row.warnings.some((w:string)=>w.includes('条件已经满足'))&&<button disabled={busy} onClick={()=>doAction('notifyNow')}>现在就提醒</button>}
-    <button className="tc-primary" disabled={busy||row.state==='缺少信息'} onClick={()=>doAction(row.state==='行情中断'?'reprice':'confirm')}>{busy?delayed?'正在核对结果':'核对中…':row.state==='行情中断'?'刷新预估':row.kind==='alert'||f.action==='alert'?'确认盯盘':'确认记录'}</button></footer>}
+    <button className="tc-primary" disabled={busy||row.state==='缺少信息'} onClick={()=>doAction(row.state==='行情中断'?'reprice':'confirm')}>{busy?delayed?'正在核对结果':'核对中…':row.state==='行情中断'?'刷新预估':row.kind==='alert'||f.action==='alert'?'确认盯盘':p?.capital!=null?'确认启动模拟盘':'确认记录'}</button></footer>}
  </aside>;
 }
 
@@ -129,7 +129,7 @@ function StopReview({title,cancel,children}:{title:string,cancel:()=>void,childr
   <h2>{title}</h2>{children}
  </dialog>
 }
-export function WatchPanel({page,call,go}:{page:string,call:StrategyControl,go:()=>void}){
+export function WatchPanel({page,call,go,summary}:{page:string,call:StrategyControl,go:()=>void,summary?:React.ReactNode}){
  const {items,events,offline}=useInbox(call);
  const [eventId,selectEvent]=useState<number>();
  const event=events.find((e:Row)=>e.n===eventId)??events[0]
@@ -145,6 +145,7 @@ export function WatchPanel({page,call,go}:{page:string,call:StrategyControl,go:(
  const date=(at:number)=>new Date(at).toLocaleString('zh-CN',{hour12:false});
  if(offline)return <p role="alert">服务暂时不可用，正在尝试重新连接。</p>;
  return <section className="ma-watch">
+  {page==='strategies'&&details!==d?.id&&summary}
   {error&&<p role="alert">{error}</p>}
   {page==='events'?<>
    <header><h2>事件</h2><button onClick={()=>act('seen')}>全部标为已读</button></header>
@@ -153,13 +154,15 @@ export function WatchPanel({page,call,go}:{page:string,call:StrategyControl,go:(
    {event&&<div className="ma-list"><div>{events.map((e:Row)=><button key={e.n} aria-pressed={event===e} onClick={()=>selectEvent(e.n)}><time>{date(e.stamp)}</time><span>{!e.seen&&'● '}{e.msg}{e.count>1&&' · '+e.count+' 次'}</span></button>)}</div>
    <section><h3>事件说明</h3><p>{event.msg}</p><p>{date(event.stamp)}</p><p>{items.find((v:Row)=>v.id===event.id)?.fields?.symbol??'本机记录'}</p></section></div>}
   </>:<>
-   <header><div className="tc-segments">{['交易策略','盯盘提醒','已结束','全部','加密','证券','运行中','已暂停'].map(x=><button key={x} aria-pressed={x===filter} onClick={()=>{set(x);confirm('');expand('')}}>{x}</button>)}</div>
+   <header><div className="tc-segments">{['交易策略','盯盘提醒','已结束','全部','加密','证券','运行中','已暂停'].map(x=><button key={x} aria-pressed={x===filter} onClick={()=>{set(x);confirm('');expand('');pick('')}}>{x}</button>)}</div>
    <button className="tc-primary" onClick={go}>新建提醒</button></header>
    {!d?<div className="tc-empty"><strong>没有符合条件的策略</strong><p>在聊天里说出想盯的标的和触发条件，再到卡片上确认。</p><button onClick={go}>前往 Agent</button></div>:
-   <div className={details===d.id?'ma-list ma-expanded':'ma-list'}><div>{rows.map((r:Row)=><button key={r.id} aria-pressed={r.id===d.id} onClick={()=>{pick(r.id);confirm('')}}><strong>{r.fields.symbol}</strong><span>{r.state}</span><small>{show(r.fields.metric??r.fields.conditions??r.fields.kind??r.kind)} {show(r.fields.compare??'')} {r.fields.value}</small></button>)}</div>
-    <section><header><h2>{d.fields.symbol} · {show(d.kind)}</h2>
+   <div className={details===d.id?'ma-list ma-expanded':'ma-list'}><div>{rows.map((r:Row)=><button key={r.id} aria-pressed={r.id===d.id} onClick={()=>{pick(r.id);confirm('')}}><span className="v7-name"><strong>{r.fields.symbol} · {show(r.kind)}</strong><small>{r.state} · {show(r.fields.market)}</small></span>
+       {r.paper?<><span className="v7-row-price"><span>标记价</span><strong>{r.paper.mark??'—'}</strong></span><span className="v7-row-price"><span>盈亏 · USDC</span><strong>{r.paper.net??'—'}</strong></span></>:<span>{show(r.fields.metric??r.fields.conditions??r.fields.kind??r.kind)} {show(r.fields.compare??'')} {r.fields.value}</span>}</button>)}</div>
+    <section className="v7-detail"><header><h2>{d.fields.symbol} · {show(d.kind)}</h2>
      <button onClick={()=>expand(details===d.id?'':d.id)}>{details===d.id?'返回策略':'查看详情'}</button></header>
      <p>{d.next}</p>
+     {details===d.id&&d.paper&&<div className="ma-numbers">{[['模拟总盈亏 · USDC',d.paper.net],['持仓',d.paper.qty],['均价',d.paper.avg],['标记价',d.paper.mark],['模拟挂单',d.paper.orderCount]].map(([label,value])=><div key={label}>{label}<strong>{value??'—'}</strong></div>)}</div>}
      {d.paper&&<><Sketch row={d}/><Breakdown paper={d.paper}/></>}
      {d.kind==='recurring'&&d.fields.times&&<><p>计划进度（含跳过） {d.paper?.index??0} / {d.fields.times}</p><Meter value={percent(d.paper?.index??0,d.fields.times)} label="定投计划进度"/></>}
      {!d.paper&&d.fields.metric==='price'&&(d.observation?<Lines data={[['现价',d.observation.price],['触发价',d.fields.value]]}/>:<p>当前无新鲜行情，暂不计算距离。</p>)}

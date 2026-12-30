@@ -110,11 +110,11 @@ export function Assets({active,now,snapshots}:{active:Connection[];now:number;sn
         <p>{[...new Set(snapshots.filter(s=>!priced.includes(s)).flatMap(s=>s.estimate.excluded.map(e=>reason[e.reason])))].join('、') || '不在当前可估值账户内'}</p>
       </section>}
     </div>
-    <AssetsTable title="余额" widths={[11,21,14,14,14,14,12]} columns={['币种','账户','总量','净额','可用','占用','负债']} received={!!snapshots.length}
+    <div className="v7-portfolio"><AssetsTable title="余额" widths={[11,21,14,14,14,14,12]} columns={['币种','账户','总量','净额','可用','占用','负债']} received={!!snapshots.length}
       numeric={[2,3,4,5,6]} rows={snapshots.flatMap(s=>s.balances.map(r=>[r.asset,alias(s),r.total,r.net,r.free,r.used,r.debt]))}/>
     {snapshots.flatMap(s=>s.positions.map((r,i)=><section className="v7-level-card c7" key={s.connectionId+'-'+i}><h3>{r.market} · {alias(s)}</h3>
      <Lines data={[['强平',r.liquidationPrice],['入场',r.entryPrice],['标记',r.markPrice],...s.orders.filter(o=>o.market===r.market).map(o=>['挂单',o.price] as [string,unknown])]}/></section>))}
-    <AssetsTable title="持仓"  widths={[10,15,6,8,6,10,10,10,8,6,11]} columns={['标的','账户','方向','数量','张数','入场价','标记价','强平价','保证金','杠杆','未实现盈亏']}
+    </div><AssetsTable title="持仓"  widths={[10,15,6,8,6,10,10,10,8,6,11]} columns={['标的','账户','方向','数量','张数','入场价','标记价','强平价','保证金','杠杆','未实现盈亏']}
       numeric={[3,4,5,6,7,9,10]} pnl={10} received={!!snapshots.length}
       rows={snapshots.flatMap(s=>s.positions.map(r=>[r.market,alias(s),r.side==='long'?'多':'空',r.quantity,r.contracts,r.entryPrice,r.markPrice,r.liquidationPrice,marginMode(r.marginMode),leverage(r.leverage),r.unrealizedPnl]))}/>
     <AssetsTable title="普通挂单" widths={[11,17,8,8,11,10,10,10,15]} columns={['标的','账户','方向','类型','价格','数量','剩余','状态','下单时间']}
@@ -362,8 +362,8 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
         {page==='agent'&&options.portal?.strategy&&<Drafts call={options.portal.strategy}/>}
         <div ref={pane} className="tc-agent" aria-hidden={page!=='agent' || modal}/>
         {page!=='agent' && <main className="tc-main" key={page}>
-          {(page==='strategies'||page==='events')&&options.portal?.strategy&&<PaperPanel view={page} call={options.portal.strategy} inbox={<WatchPanel page="events" call={options.portal.strategy} go={()=>setPage('agent')}/>}/>}
-          {page==='strategies'&&options.portal?.strategy&&<WatchPanel page={page} call={options.portal.strategy} go={()=>setPage('agent')}/>}
+          {page==='events'&&options.portal?.strategy&&<PaperPanel view={page} call={options.portal.strategy} inbox={<WatchPanel page="events" call={options.portal.strategy} go={()=>setPage('agent')}/>}/>}
+          {page==='strategies'&&options.portal?.strategy&&<WatchPanel page={page} call={options.portal.strategy} summary={<PaperPanel view={page} call={options.portal.strategy}/>} go={()=>setPage('agent')}/>}
           {page==='settings'&&<p className="tc-muted">未签名版本可能无法发送系统通知。请留意 Dock 未读角标、窗口内横幅和记录。退出后提醒暂停。</p>}
           {error && !modal && <p role="alert" className="tc-error">{error}</p>}
           {showEnv && <div className="tc-toolbar">
@@ -385,6 +385,7 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
             <h2>{page==='exchanges'?'连接你的第一个交易所':'还没有可查看的资产'}</h2>
             <p>{page==='exchanges'?'添加只读连接后，即可在本机查看资产。':'请先连接一个交易所，或切换查看环境。'}</p>{connect}</div>}
           {!loading && page==='exchanges' && <>
+            <div className="v7-link-info"><section className="c7"><h3>只读连接</h3><p>这里仅查询资产。无法确认提现权限的实盘凭据不会保存。</p></section><section className="k7"><p>交易 Key 剩余时间</p><strong>未知</strong><p>模拟盘无需交易权限</p></section></div>
             <div className="tc-table-wrap"><table className="tc-links">
               <thead><tr><th>账户</th><th>只读连接 · 提现权限</th><th>最近检查</th><th>操作</th></tr></thead>
               <tbody>{extra&&hasOther&&!!visible.length&&<tr className="ma-group"><th colSpan={4}>加密交易所</th></tr>}{visible.map(c=>{
@@ -423,10 +424,10 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
           {showEnv&&portfolio.error&&<p role="alert">{portfolio.error}</p>}
           {useOther&&<EquityView data={portfolio} env={environment}/>}
           {!loading && !useOther && page==='assets' && !!visible.length && <Assets active={active} snapshots={snapshots} now={now}/>}
-          {page==='settings' && <div className="tc-preferences"><aside>
-            {[...(options.portal?.strategy?['限额','通用']:[]),...(options.portal?.ths?['数据源','网页版','刷新','模型']:options.portal?['网页版','刷新','模型']:['刷新','模型']),...(options.authorization?['授权','关于']:[])].map(v=><button key={v} aria-pressed={section===v} onClick={()=>{setSection(v);document.getElementById('pref-'+v)?.focus();}}>{v}</button>)}
+          {page==='settings' && <div className="tc-preferences" data-view={section}><aside>
+            {[...(options.portal?.strategy?['限额','通用']:[]),...(options.portal?.ths?['数据源','网页版','刷新','模型']:options.portal?['网页版','刷新','模型']:['刷新','模型']),...(options.authorization?['授权','关于']:[])].map(v=><button key={v} aria-pressed={section===v} onClick={()=>{setSection(v);const target=document.getElementById('pref-'+v);target?.focus({preventScroll:true});target?.scrollIntoView({block:'start'});}}>{v}</button>)}
           </aside><div>
-            <section tabIndex={-1} id="pref-通用"><h2>通用</h2><p>跟随系统时区显示行情。交易所连接与模型设置独立管理。</p></section>
+            <section tabIndex={-1} id="pref-通用"><h2>通用</h2><div className="kv7"><span>时区</span><strong>{Intl.DateTimeFormat().resolvedOptions().timeZone}</strong></div><div className="kv7"><span>提醒方式</span><strong>窗口内横幅与记录</strong></div><div className="kv7"><span>策略运行方式</span><strong>仅模拟盘</strong></div><p>交易所连接与模型设置独立管理。</p></section>
             {options.authorization&&<LicensePanel call={options.authorization} web={!!options.portal?.handoff}/>}
             {options.portal?.ths && <ThsSection call={options.portal.ths}/>}
             {options.portal?.strategy&&<PaperPanel view="settings" call={options.portal.strategy}/>}

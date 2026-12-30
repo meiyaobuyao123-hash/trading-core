@@ -408,3 +408,63 @@ body,h1,h2,h3,p,ol{margin:0}
 }
 @media(prefers-reduced-motion:reduce){.tc-shell *,.tc-shell *::after,.tc-shell *::before{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
 
+
+/* 策略摘要、列表和详情使用同一个网格，详情展开时让出总览空间。 */
+.tc-shell .ma-watch:has(>.ma-paper){display:grid;gap:18px;grid-template-columns:minmax(0,1fr) minmax(310px,29%);grid-template-rows:auto auto 1fr;align-items:start}
+.tc-shell .ma-watch>.ma-paper{grid-area:1/1;margin:0;padding:0;background:transparent;box-shadow:none}
+.tc-shell .ma-watch>.ma-paper>header{margin:0 0 10px}
+.tc-shell .ma-watch:has(>.ma-paper)>header{grid-area:2/1;gap:8px}
+.tc-shell .ma-watch:has(>.ma-paper)>.ma-list{display:contents}
+.tc-shell .ma-watch:has(>.ma-paper)>.ma-list>div{grid-area:3/1;min-width:0;padding:8px 12px}
+.tc-shell .ma-watch:has(>.ma-paper)>.ma-list>.v7-detail{grid-area:1/2/4/3;min-width:0;overflow-wrap:anywhere}
+.tc-shell .ma-watch:has(>.ma-paper)>.tc-empty{grid-column:1/-1}
+.tc-shell .ma-watch:has(>.ma-paper)>[role=alert]{grid-column:1/-1;grid-row:4}
+.tc-shell .ma-watch .ma-list>div button:has(.v7-name){grid-template-columns:1.1fr 1fr 1fr;align-items:center;padding:14px 12px;border-bottom:1px solid var(--line)}
+.v7-name>*{display:block}.v7-row-price{text-align:right;font-variant-numeric:tabular-nums}
+.v7-row-price>*{display:block}.v7-row-price>span,.v7-name small{font-size:12px;color:var(--sub)}
+.tc-shell .v7-detail header{gap:12px;align-items:center}.tc-shell .v7-detail h2{font-size:20px}
+.tc-shell .v7-parts>div{display:grid;grid-template-columns:75px minmax(0,1fr) minmax(55px,auto);align-items:center;gap:12px;text-align:left}
+.v7-contribution{border-radius:4px;background:var(--line);height:5px}
+.v7-contribution i{display:block;height:100%;border-radius:inherit}
+.v7-parts>div>span:last-child{text-align:right}
+.tc-shell .v7-link-info{display:grid;gap:14px;grid-template-columns:minmax(0,2fr) minmax(0,1fr);margin-block:18px}
+.tc-shell .v7-link-info section{padding:20px}.v7-link-info .k7 p{color:#e0e7ff}
+.tc-shell .tc-preferences>div{padding-bottom:max(100px,65vh);min-width:0}
+.tc-shell .tc-preferences .v7-limit-summary{padding:22px;display:grid;gap:18px;grid-template-columns:repeat(3,minmax(0,1fr))}
+.tc-shell .tc-preferences .v7-limit-summary>div{padding:0;border:0;overflow-wrap:anywhere;color:#dfe8ff;font-size:13px}
+.tc-shell .tc-preferences .v7-limit-summary strong{display:block;color:white;font-size:22px}
+.tc-shell .tc-preferences .v7-lease>p{color:white}.tc-shell .tc-preferences .v7-lease{min-height:108px}
+@media(max-width:1239px){
+ .tc-shell .ma-watch:has(>.ma-paper){display:flex;flex-direction:column;align-items:stretch}
+ .tc-shell .ma-watch:has(>.ma-paper)>.ma-list{display:grid;grid-template-columns:minmax(0,1fr)}
+ .tc-shell .ma-watch:has(>.ma-paper)>.ma-list>div,.tc-shell .ma-watch:has(>.ma-paper)>.ma-list>.v7-detail{grid-area:auto}
+}
+@media(max-width:680px){
+ .tc-shell .v7-link-info,.tc-shell .tc-preferences .v7-limit-summary{grid-template-columns:minmax(0,1fr)}
+ .tc-shell .ma-watch .ma-list>div button:has(.v7-name){grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:6px}
+ .v7-name{grid-column:1/-1}
+}
+
+
+@media(min-width:1240px){
+ .v7-portfolio:has(.v7-level-card){display:grid;grid-template-columns:minmax(0,1.6fr) minmax(308px,1fr);gap:16px;margin-top:18px;align-items:start}
+ .v7-portfolio:has(.v7-level-card) .tc-ledger{min-width:0;grid-area:1/1;margin-top:0}
+ .v7-portfolio .v7-level-card{grid-column:2;margin:0;min-width:0;overflow-wrap:anywhere}
+ .v7-portfolio .tc-ledger[aria-label=余额] table{min-width:630px}
+}
+.tc-shell .ma-list .v7-detail dt,.tc-shell .ma-list .v7-detail dd{overflow-wrap:anywhere}
+.tc-shell .ma-list .v7-detail dl{min-width:0}
+
+
+.tc-shell .ma-paper .v7-stats{margin-block:18px;padding:24px;gap:16px}
+.tc-shell .ma-paper .v7-stats>div{color:#c6d5fb;background:none;border:0}
+.tc-shell .ma-paper .v7-stats strong{color:white}
+.tc-shell .v7-trades .tc-table-wrap{margin:0;overflow:auto;max-width:100%;min-width:0}
+.tc-shell .v7-trades .tc-table-wrap table{min-width:640px}
+.tc-shell .v7-trades .tc-table-wrap table button{display:block;padding:8px;font-size:12px}
+.tc-shell .ma-paper .v7-timeline{margin:18px 0 30px}
+.v7-timeline figcaption{display:flex;justify-content:space-between;color:var(--sub);font-size:12px}
+.tc-shell .v7-timeline .v7-hours i{max-width:8px;border-radius:5px}
+.tc-shell .v7-timeline .v7-hours{justify-content:space-between}
+@media(max-width:600px){.v7-timeline figcaption span:nth-child(even){display:none}}
+
