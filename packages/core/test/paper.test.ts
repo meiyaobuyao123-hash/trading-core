@@ -298,3 +298,41 @@ it('复核 · 限价卖出不抢跑',async()=>{
  await tick(100);const row=await open('order',{amount:500,action:'close',kind:'single',orderType:'limit',limitPrice:120},'two');
  await tick(100);expect(+row().paper.qty).toBe(5)
 });
+
+it.each(['flatten','stop'])('保护操作 %s 不受开单计数阻塞',async op=>{
+ const row=await open('order',{amount:100,orderType:'market',action:'open_long',kind:'single',stopLossPct:10});
+ await tick(100);const d=row();expect(+d.paper.qty).toBe(1);
+ d.paper.starts=Array.from({length:30},(_,i)=>time-i*100);
+ d.rev++;b.save(d,'strategies');
+ if(op==='flatten')b.tx(()=>s.paper.command(row(),'flatten'));
+ await tick(80);expect(+row().paper.qty).toBe(0);
+});
+it('等待模拟现货平仓时不能提前撤止损',async()=>{
+ const row=await open('order',{amount:95,market:'spot',kind:'single',orderType:'limit',action:'buy',limitPrice:95,stopLossPct:10});
+ await tick(94);const stop=row().paper.stop;expect(+stop).toBeGreaterThan(0);
+ b.tx(()=>s.paper.command(row(),'flatten'));failed=true;await tick(81);
+ expect(row().paper.stop).toBe(stop);
+});
+it('超过百条历史时也能取得最早未平仓的持仓摘要',async()=>{
+ const row=await open('order',{amount:100,orderType:'market',action:'open_long',kind:'single',stopLossPct:10});
+ await tick(100);expect(+row().paper.qty).toBe(1)
+ for(let i=0;i<101;i++)b.save({id:'past'+i,rev:1,state:'已结束'},'strategies');
+ const x:any=await s.control({op:'events'})
+ expect(x.items.find((v:any)=>v.id==='one')?.paper.qty).toBe('1')
+});
+it('中性网格多仓回零后空仓使用上止损',async()=>{
+ const row=await open('grid',{lower:80,upper:120,grids:4,amount:1000,lowerStop:70,upperStop:130,direction:'neutral',spacing:'arithmetic'});
+ for(const price of [100,89,101,111])await tick(price)
+ expect(Number(row().paper.qty)).toBeLessThan(0);expect(+row().paper.stop).toBe(130)
+});
+it('附带止损的一次性规则不能在再次穿越时补买',async()=>{
+ const row=await open('rule',{amount:100,direction:'long',action:'open',conditions:[{metric:'price',compare:'below',value:98}],join:'all',times:1,stopLossPrice:90});
+ for(const price of [100,97,100,96])await tick(price)
+ expect(s.paper.recent([row()],'fills')).toHaveLength(1);expect(+row().paper.stop).toBe(90)
+});
+
+it('冷启动后首次行情核对已有成交，缺失则不允许增仓',async()=>{
+ const row=await open('order',{amount:100,orderType:'market',action:'open_long',kind:'single',stopLossPct:10})
+ await tick(100);b.db.exec('DELETE FROM fills');s=new Strategy(b,feed,undefined,depth);await tick(100)
+ expect(row().paper.disputed).toBe(true);expect(row().state).toBe('需要你处理')
+})

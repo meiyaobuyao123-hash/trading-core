@@ -46,6 +46,8 @@ export class Strategy{
     const clean={...checked.fields};
     for(const field of Object.keys(checked.sources))if(checked.sources[field]==='默认值')delete clean[field];
     const alert=watching({kind,fields:checked.fields});
+    const expiry=this.access?.expiryNote();
+    if(expiry&&!alert)checked.warnings.push(expiry);
     if(alert&&tick&&current(checked.fields,tick))checked.warnings.push('条件已经满足。默认等下一次，也可以选择现在就提醒。');
     const item={journal:this.journal.linked(session,checked.fields),...checked,...(old?.replaces?{replaces:old.replaces,previousRev:old.previousRev}:{}),id:old?.id??randomUUID(),session,kind,rev:(old?.rev??0)+1,raw:clean,state,
       changed:Date.now(),next:checked.question??(tick?alert?'请用户在卡片上确认后开始盯盘':'请用户核对后在卡片上确认启动模拟盘':'等行情恢复，用户刷新预估')};
@@ -110,7 +112,7 @@ export class Strategy{
     if(op==='paper')return {balance:this.paper.balance(),limits:this.paper.preferences(),journal:this.journal.report(this.journal.rows(),{limit:20}),fills:this.paper.recent(this.paper.rows(),'fills'),events:this.paper.recent(this.paper.rows(),'events')};
     if(op==='limits')return this.paper.settings(input.value,input.approved===true);
     if(op==='resetPaper')return this.paper.reset(input.approved===true);
-    if(op==='events')return {items:this.rows().slice(0,100).map(rowView),events:this.watch.inbox()};
+    if(op==='events')return {items:this.rows().filter((r,i)=>i<100||Number(r.paper?.qty??0)!==0).map(rowView),events:this.watch.inbox()};
     if(op==='seen'){this.watch.acknowledge();return {ok:true}}
     if(['pause','resume','stop','flatten','cancelPending'].includes(op)){
       const row=this.book.get(id,'strategies');

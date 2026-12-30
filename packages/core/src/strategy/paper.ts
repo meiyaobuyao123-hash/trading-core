@@ -41,6 +41,7 @@ export function prepare(d:R,t:Frame,now:number){
  return p
 }
 export class Paper{
+ private readonly checked=new Set<string>();
  access?:Entitlement;
  private busy=false;
  private receipts:Receipts;
@@ -136,23 +137,23 @@ export class Paper{
   if(op==='cancelPending'){delete d.pending;this.save(d);return}
   if(op==='resume'){
    ensure(!s.disputed,'请先核对成交记录');ensure(['已暂停','需要你处理'].includes(d.state)&&(!d.until||d.until>Date.now()),'现在不能恢复');
-   d.state='运行中';s.zone=zone();s.threshold=Date.now();s.fails=0;d.next='已恢复模拟盘，请查看最近的事件';
+   d.state='运行中';s.lost=true;s.zone=zone();s.threshold=Date.now();s.fails=0;d.next='已恢复模拟盘，请查看最近的事件';
    if(d.kind==='grid')s.orders=rebuild(s.points,s.blank,s.unit)
   }else{
    ensure(['pause','stop','flatten'].includes(op),'操作无效');
    d.state=op==='pause'?'已暂停':op==='flatten'?'正在停止':'已结束';
    if(op==='flatten')ensure(!num(s.qty).isZero(),'模拟仓位为空');
-   if(op!=='pause'){s.orders=[];if(s.spot)delete s.stop;}else s.pausedAt=Date.now();
+   if(op!=='pause'){s.orders=[];if(s.spot&&op==='stop')delete s.stop;}else s.pausedAt=Date.now();
    d.next=op==='flatten'?'等待可用的 Hyperliquid 模拟盘口':num(s.qty).isZero()?'已取消剩余模拟委托':(op==='stop'?'未托管持仓':'模拟持仓保留')+(s.stop?'，保留本机止损':'，没有止损')
   }
   if(s.spot&&op==='stop')d.next=num(s.qty).isZero()?'已取消剩余模拟委托':'未托管持仓，模拟现货已停止，这些币不再有止损保护';
   delete d.pending;this.save(d);this.alert(d,d.next)
  }
- private events(d:R,reason:string,fill:R,stamp:number){
+ private events(d:R,reason:string,fill:R,stamp:number,exitOnly:boolean){
    const p=d.paper;
    const ref=localId(d.id,reason,p.index,p.round,++p.seq);
    ensure(this.receipts.add(ref,stamp,fill),'模拟回报已处理');
-   if(!/网格起始|补仓第/.test(reason)){
+   if(!exitOnly&&!/网格起始|补仓第/.test(reason)){
     p.starts=p.starts.filter((t:number)=>t>stamp-60000);
     if(p.lastFill!==stamp)p.starts.push(stamp);
     ensure(p.starts.length<=30,'模拟发单过快，已暂停')
@@ -177,7 +178,7 @@ export class Paper{
    const position=()=>num(p.qty);
    // Keep the VWAP of this order separate from prior spot dust in the account.
    let filledValue=num(0);
-   const trade=(dir:Sign,amount:D,reason:string,limit?:D,slip=.005)=>{
+   const trade=(dir:Sign,amount:D,reason:string,limit?:D,slip=.005,exitOnly=false)=>{
     filledValue=num(0);
     const wanted=(dir<0&&spot?D.min(amount,position()):amount).toDP(n,D.ROUND_DOWN);
     ensure(wanted.gt(0),'可成交数量不足');
@@ -194,9 +195,10 @@ export class Paper{
      if(allowed.isZero())break;
      h.size=allowed;
      ensure(!this.access||this.access.permits(position().toNumber(),dir,h.size.toNumber()),'授权到期，仅可减少原有模拟仓位');
+     if(exitOnly)ensure(opposing&&h.size.lte(position().abs()),"保护操作不能增加仓位");
      const fill=allocate(p,dir,h.size,h.price,fee);
      filledValue=filledValue.add(h.price.mul(h.size));
-     this.events(d,reason,fill,now);count=count.plus(h.size);
+     this.events(d,reason,fill,now,exitOnly);count=count.plus(h.size);
      if(!limit){
        const levels=dir>0?depth!.asks:depth!.bids;
        const level=levels[0];level[1]=num(level[1]).minus(h.size).toString();
@@ -213,7 +215,7 @@ export class Paper{
     if(spot&&rest.mul(mark).lt(10)){this.alert(d,'保留不足 10 USDC 的现货零头');return true}
     for(const slip of [.005,.01,.02,.05]){
      if(rest.isZero())break;
-     const got=trade(position().gt(0)?-1:1,rest,reason,undefined,slip);
+     const got=trade(position().gt(0)?-1:1,rest,reason,undefined,slip,true);
      rest=rest.sub(got)
     }
     if(rest.gt(0)){d.state='需要你处理';p.orders=[];d.next='深度不足，模拟平仓未完成，请核对剩余数量';this.alert(d,d.next);return false}
@@ -282,6 +284,10 @@ export class Paper{
       trade(dir,unit,'网格第 '+i+' 线',price);
       p.blank=i;filled++;
     }
+    if(filled&&f.direction==='neutral'){
+      // 方向变化时，止损跟随新的净持仓。回到零仓时移除原方向的阈值。
+      p.stop=position().isZero()?undefined:position().gt(0)?f.lowerStop:f.upperStop;
+    }
     if(filled)p.orders=rebuild(p.points,p.blank,p.unit);
     ensure(verifyGrid(p.orders,p.points.length-1,p.blank),'网格需要核对');
     protect();return
@@ -321,7 +327,7 @@ export class Paper{
      return
    }
    if(d.kind==='rule'){
-     if(rule===undefined)return;
+     if(rule===undefined||p.index>=(f.times??1))return;
      const hit=p.matched===false&&rule;
      p.matched=rule;
      if(!hit)return;
@@ -405,19 +411,19 @@ export class Paper{
      this.book.tx(()=>{
        if(this.book.get(d.id,'strategies').rev!==d.rev)return;
        ensure(Date.now()-t.at<=15000,'行情已过期');
-       if(s.lost){
+       if(s.lost||!this.checked.has(d.id)){
         const fills=this.book.db.prepare('SELECT detail FROM fills WHERE strategy=? ORDER BY rowid').all(d.id);
         let qty=num(s.initialQty??0),fees=num(0)
         for(const x of fills){const f=JSON.parse(String(x.detail));qty=qty.add(num(f.qty).mul(f.side==='买入'?1:-1));fees=fees.add(f.fee)}
         if(!qty.eq(s.qty)||!fees.eq(s.fees)){
          d.state='需要你处理';d.next='持仓或手续费与成交不一致，禁止新增风险';s.orders=[];s.disputed=true;
          this.alert(d,d.next)
-        }else this.alert(d,'行情恢复，已核对成交数量和手续费')
+        }else if(s.lost)this.alert(d,'行情恢复，已核对成交数量和手续费')
         delete s.lost
        }
        this.execute(d,t,now,rule);
        this.save(d)
-     })
+     });this.checked.add(d.id)
     }catch(e){
      this.book.tx(()=>{
       const row=this.book.get(d.id,'strategies');if(row.rev!==d.rev)return;

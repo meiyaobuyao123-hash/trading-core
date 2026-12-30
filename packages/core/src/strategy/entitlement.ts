@@ -38,6 +38,11 @@ export class Entitlement{
   if(now<this.high-600000)return 'CLOCK';
   return this.high>=v.offlineUntil?'STALE':v.state;
  }
+ expiryNote(){
+  const d=this.value?.deadline;
+  if(!d||d>Math.max(Date.now(),this.high)+7*86400000)return '';
+  return new Date(d).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})+' 北京时间到期，到期后只减仓、不加仓。';
+ }
  continuing(){return view.includes(this.state())}
  module(name:string){return this.value?.features.includes(name)===true}
  permitsSource(f?:{source?:string;market?:string}){
