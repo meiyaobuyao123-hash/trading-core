@@ -2,7 +2,9 @@ import {createHmac,createPrivateKey,sign} from 'node:crypto'
 import Decimal from 'decimal.js'
 import {ensure} from '../../market/metrics.js'
 import {initial,resting,number,type Grant,type Order,type Receipt} from '../types.js'
-import {BoundVenue,route,quantize,receipt,type Context,type Wire,type Request} from './transport.js'
+import {AccountUnavailable,BoundVenue,route,quantize,receipt,type Context,type Wire,type Request} from './transport.js'
+// An explicit order rejection is different from a missing acknowledgement.
+class VenueRejection extends Error {}
 const access=[
  'GET /sapi/v1/account/apiRestrictions',
  ...['account','account/commission','myTrades','order','openOrders','exchangeInfo','time','orderList'].map(k=>'GET /api/v3/'+k),
@@ -41,6 +43,7 @@ export class Binance extends BoundVenue{
   const url=route(origin,path,method,access)
   const query=new URLSearchParams({...params,recvWindow:'5000',timestamp:String(now)}).toString()
   const r=await this.wire({method,url:url+'?'+query+'&signature='+encodeURIComponent(signBinance(query,this.c)),headers:{'X-MBX-APIKEY':this.c.api}},signal)
+  if((r.status===401||r.status===400)&&[-2014,-2015,-1022].includes(r.body?.code))throw new AccountUnavailable('请检查凭证、权限和地址限制')
   if(r.status===418){this.blockUntil=Infinity;throw Error('账户请求已暂停，请核对平台状态')}
   if(r.status===429){
    const delay=Number(r.headers.get('retry-after')||60)
@@ -59,6 +62,8 @@ export class Binance extends BoundVenue{
   }
   if(r.status===400&&r.body?.code===-2013&&method==='GET'&&['/api/v3/order','/fapi/v1/order','/fapi/v1/algoOrder'].includes(path))return null
   if(r.status===400&&path==='/fapi/v1/marginType'&&r.body?.code===-4046)return {}
+  if(r.status===400&&method==='POST'&&['/fapi/v1/order','/fapi/v1/algoOrder'].includes(path)&&
+    [-1111,-2019,-2021].includes(r.body?.code))throw new VenueRejection('平台拒绝委托')
   ensure(r.status===200&&r.body&&!(r.body.code<0),'结果待查询')
   return r.body
  }
@@ -152,6 +157,10 @@ export class Binance extends BoundVenue{
   return target===row?out:initial(out.state==='cancelled'?'cancelled':'unknown')
  }
  async place(g:Grant,row:Order,signal:AbortSignal){
+  try{return await this.deliver(g,row,signal)}
+  catch(e){if(e instanceof VenueRejection)return initial('rejected');throw e}
+ }
+ private async deliver(g:Grant,row:Order,signal:AbortSignal){
   this.check(g)
   const i=row.intent,perp=g.market==='perp',symbol=this.c.pair,base=perp?'/fapi/v1/order':'/api/v3/order'
   if(i.purpose==='cancel'){

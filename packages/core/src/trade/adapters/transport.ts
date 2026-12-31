@@ -2,6 +2,7 @@ import D from 'decimal.js'
 import {ensure} from '../../market/metrics.js'
 import {number,type Receipt,type Phase,type Grant,type Order,type Rules,type Venue} from '../types.js'
 
+export class AccountUnavailable extends Error {}
 export type Request={url:string;method:'GET'|'POST'|'DELETE';headers:Record<string,string>;body?:string}
 export type Reply={status:number;body:any;headers:Headers}
 export type Wire=(r:Request,signal:AbortSignal)=>Promise<Reply>

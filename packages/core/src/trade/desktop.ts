@@ -15,7 +15,7 @@ type Plan={draft:string;rev:number;symbol:string;action:'open_long'|'open_short'
 export class DesktopTrading {
  private link?:Connection
  private flow?:Activation
- private reviews=new Map<string,{grant:Grant;intent:Intent;deadline:number}>()
+ private reviews=new Map<string,{grant:Grant;intent:Intent;deadline:number;approved?:boolean}>()
  constructor(private app:Session,private db:Ledger,private wire:Wire){}
  state(){return this.db.get<{account:string;phase:'verified'|'ready'|'deleting'}>(slot)}
  async credentials(input:Record<string,string>,restore:boolean){
@@ -65,12 +65,20 @@ export class DesktopTrading {
    if(op==='approve'){
     ensure(x.rev===review.grant.version&&x.draft===review.grant.strategy,'草稿已变化')
     ensure(await this.app.poll(true),'正在核对订单，请稍后确认')
-    await this.app.control({op:'confirm',value:review.grant})
+    ensure(!review.approved,'已经确认，请先核对')
+    review.approved=true
     return review.intent
    }
-   ensure(digest(review.intent)===digest(x.intent),'意图与本次授权不符')
+   ensure(review.approved&&digest(review.intent)===digest(x.intent),'意图与本次授权不符')
    this.reviews.delete(x.hash)
-   return this.app.intent(x.intent)
+   const id=review.grant.strategy
+   await this.app.control({op:'confirm',value:review.grant})
+   try{return await this.app.intent(x.intent)}
+   catch(e){
+    // A failed preflight has no journal row. Never end a sent or ambiguous order.
+    if(!this.db.rows(id).length)this.db.end(id,Date.now())
+    throw e
+   }
   }
   ensure(this.flow&&this.app.valid(),'请确认开通步骤和授权状态')
   switch(op){

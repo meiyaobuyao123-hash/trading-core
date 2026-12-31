@@ -2,6 +2,7 @@ import AppKit
 import Security
 import CryptoKit
 import Darwin
+import MachO
 
 // fd 3 goes directly to the isolated broker. fd 4 carries its decision.
 // The parent has no reason to read either the secret or a generated private key.
@@ -21,13 +22,22 @@ requirePipe(3); requirePipe(4)
 let root = "/Applications/MoneyAgent.app/Contents/"
 let ident = "com.wenruiwei.tradingagent.deepseek"
 let parent = getppid()
+// A command-line tool nested under Resources may inherit the enclosing .app
+// as Bundle.main. Check dyld's actual executable path, not the bundle's GUI binary.
+func ownExecutable() -> String? {
+    var size: UInt32 = 0
+    guard _NSGetExecutablePath(nil,&size) != 0, size>1, size<65536 else { return nil }
+    var bytes = [CChar](repeating:0, count:Int(size))
+    guard _NSGetExecutablePath(&bytes,&size)==0 else { return nil }
+    return URL(fileURLWithPath:String(cString:bytes)).resolvingSymlinksInPath().path
+}
 func trustedParent() -> Data {
     var code: SecCode?
     var info: CFDictionary?
     var file: SecStaticCode?
     let opts = [kSecGuestAttributePid as String: NSNumber(value:parent)] as CFDictionary
     guard parent>1, getppid()==parent,
-          Bundle.main.executableURL?.resolvingSymlinksInPath().path == root+"Resources/runtime/trading/pinned/trade-helper",
+          ownExecutable() == root+"Resources/runtime/trading/pinned/trade-helper",
           SecCodeCopyGuestWithAttributes(nil,opts,[],&code) == errSecSuccess, let code,
           SecCodeCheckValidity(code,[],nil) == errSecSuccess,
           SecCodeCopyStaticCode(code,[],&file) == errSecSuccess, let file,

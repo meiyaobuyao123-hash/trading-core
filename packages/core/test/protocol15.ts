@@ -97,8 +97,12 @@ const mockBinance=(book:Book):Wire=>async r=>{
  }
  if(path==='/api/v3/order/test')return reply({})
  if(!['/fapi/v1/order','/fapi/v1/algoOrder'].includes(path))return book.bad()
- assert.equal(q.symbol,'ETHUSDT')
  const algo=path.endsWith('/algoOrder')
+ if(algo&&r.method!=='POST'){
+  assert.equal(q.symbol,undefined)
+  assert.match(q.clientAlgoId,/^ma[0-9a-f]{28}$/)
+  assert.equal(book.get(q.clientAlgoId)?.kind,'stop')
+ }else assert.equal(q.symbol,'ETHUSDT')
  const id=q.clientAlgoId||q.newClientOrderId||q.origClientOrderId
  if(book.f.state.limit&&q.side==='BUY')return reply({code:-1003,msg:'Too many requests'},429)
  const rec=r.method==='GET'?book.get(id):r.method==='DELETE'?book.cancel(id):

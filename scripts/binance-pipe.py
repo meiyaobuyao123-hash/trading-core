@@ -31,7 +31,27 @@ with tempfile.TemporaryDirectory() as tmp,contextlib.ExitStack() as cleanup:
     build=['node_modules/.bin/esbuild','integrations/trade-broker.ts','--bundle','--format=esm','--platform=node','--target=node24','--minify-syntax','--define:LIVE_TRADING=true','--outfile='+str(entry)]
     sp.run(build+['--define:LOCAL_BINANCE_FIXTURE=undefined'],check=True)
     assert all(x not in entry.read_bytes() for x in [b'LOCAL_BINANCE_FIXTURE',b'127.0.0.1',b'demo-server'])
-    sp.run(build+['--define:LOCAL_BINANCE_FIXTURE="http://127.0.0.1:'+str(port)+'"'],check=True)
+    # Isolated virtual clock and crash barrier. No such hooks in release bundles.
+    offset=root/'offset'
+    offset.write_text('0')
+    barrier=root/'before-send'
+    banner="""import {readFileSync as qaRead,existsSync as qaExists,writeFileSync as qaWrite} from 'node:fs'
+const wallMillis=Date.now, outbound=globalThis.fetch
+Date.now=()=>wallMillis()+Number(qaRead(%s,'utf8'))
+globalThis.fetch=async(u,o)=>{
+ if(new URL(u).hostname!=='127.0.0.1')throw Error('unexpected destination')
+ if(new URL(u).pathname==='/fapi/v1/order'&&o.method==='POST'&&qaExists(%s)){
+  qaWrite(%s,'blocked')
+  await new Promise(()=>{})
+ }
+ return outbound(u,o)
+}
+"""%(json.dumps(str(offset)),json.dumps(str(barrier)),json.dumps(str(barrier)))
+    def advance(ms):
+        v=str(int(offset.read_text())+ms)
+        platform('advance',ms=int(v))
+        tmp=root/'tick';tmp.write_text(v);tmp.replace(offset)
+    sp.run(build+['--banner:js='+banner,'--define:LOCAL_BINANCE_FIXTURE="http://127.0.0.1:'+str(port)+'"'],check=True)
     def start():
         global worker,reader,writer,seq
         a,writer=os.pipe();reader,b=os.pipe()
@@ -46,19 +66,21 @@ with tempfile.TemporaryDirectory() as tmp,contextlib.ExitStack() as cleanup:
         worker.stdin.close()
         assert worker.wait(timeout=5)==0
         os.close(writer);os.close(reader)
+    notices=[]
     def call(op,body=None,fail=False):
         global seq
         seq+=1
         message=dict(seq=seq,op=op,value=body) if op in ['status','ticket','wake'] else dict(seq=seq,op='desktop',value={'op':op,'body':body})
         ans=rpc(worker,message)
-        while 'event' in ans:ans=expect_line(worker)
+        while 'event' in ans:
+            notices.append(ans.get('message',''));ans=expect_line(worker)
         assert ans.get('seq')==seq
         if ('error' in ans)!=fail:
             print('last methods',[(r['path'],r['method']) for r in platform()['events'][-4:]],flush=True)
             raise AssertionError((op,ans.get('error')))
         return ans.get('data')
     def ticket(state='ACTIVE'):
-        now=int(time.time()*1000)
+        now=int(time.time()*1000)+int(offset.read_text())
         call('ticket',dict(state=state,device='b'*32,floor=now,deadline=None,offlineUntil=now+360000,features=['binance']))
     def bind(restore=False):
         os.write(writer,json.dumps(platform('fixture')).encode()+b'\n')
@@ -76,9 +98,9 @@ with tempfile.TemporaryDirectory() as tmp,contextlib.ExitStack() as cleanup:
     assert call('confirm',dict(hash=test['review']['hash']))['done']
     assert platform()['positions']['ETHUSDT']==0
     print('PASS load, demo trial inspect cancel protect and flatten',flush=True)
-    def place(id,limit=False,take=False,partial=False):
+    def place(id,limit=False,take=False,partial=False,fail=False,crash=False):
         plan=dict(draft=id,rev=1,symbol='ETH',action='open_long',amount='35',leverage=1,stop='2400.022',orderType='market')
-        if limit:plan.update(orderType='limit',price='2450')
+        if limit:plan.update(orderType='limit',price='2500' if limit=='matched' else '2450')
         if take:plan['takeProfit']='2600.088'
         review=call('preview',plan)
         assert review['stop'].endswith('2400.1')
@@ -88,7 +110,10 @@ with tempfile.TemporaryDirectory() as tmp,contextlib.ExitStack() as cleanup:
         call('execute',dict(hash=ref['hash'],intent=dict(intent,qty='900')),True)
         if partial:platform('fault',kind='partial')
         payload=dict(hash=ref['hash'],intent=intent)
-        r=call('execute',payload)
+        if crash:
+            worker.stdin.write(json.dumps(dict(seq=seq+1,op='desktop',value=dict(op='execute',body=payload))).encode()+b'\n')
+            return
+        r=call('execute',payload,fail)
         call('execute',payload,True)
         return r
     def manage(id,op,value=None):
@@ -117,11 +142,156 @@ with tempfile.TemporaryDirectory() as tmp,contextlib.ExitStack() as cleanup:
     print('PASS restart, protective replacement, conditional child fill, fee and closure',flush=True)
     p=place('cc',partial=True)
     assert p['state']=='expired' and platform()['protected']==[p['filled']]
-    call('halt');ticket('EXPIRED')
+    ticket('EXPIRED')
+    expired=len(platform()['events'])
+    call('preview',dict(draft='blocked',rev=1,symbol='BTC',action='open_long',amount='35',leverage=1,stop='2400',orderType='market'),True)
+    assert len(platform()['events'])==expired
+    call('halt')
     assert manage('cc','close')
     assert platform()['positions']['ETHUSDT']==0
     call('resume',fail=True)
     ticket();call('resume')
+    def run_recovery():
+        def methods(suffix):
+            return [e for e in platform()['events'] if e['method']=='POST' and e['path'].endswith(suffix)]
+        def fault(name):platform('fault',kind=name)
+        def wait(f):
+            end=time.monotonic()+6
+            while not f():
+                assert time.monotonic()<end
+                time.sleep(.1)
+        def plan(id):return dict(draft=id,rev=1,symbol='ETH',action='open_long',amount='35',leverage=1,stop='2400',orderType='market')
+        before=len(methods('/order'))
+        call('preview',{**plan('tiny'),'amount':'0.001'},True)
+        fault('low');call('preview',plan('low'),True);fault('')
+        assert before==len(methods('/order'))
+        print('CASE 03a small and insufficient balance rejected before order',flush=True)
+        fault('lost')
+        assert place('lost')['state']=='unknown'
+        wait(lambda:platform()['protected'])
+        assert len(methods('/order'))==before+1
+        assert row()['orders'][0]['state']=='filled'
+        print('CASE 04 missing receipt reconciled without second opening',flush=True)
+        prev=len(methods('/algoOrder'))
+        platform('dropStop');assert call('wake')
+        assert len(methods('/algoOrder'))==prev+1 and len(platform()['protected'])==1
+        print('CASE 11 protection repaired after external cancellation',flush=True)
+        platform('pressure',enabled=True);call('wake')
+        assert manage('lost','close')
+        platform('pressure',enabled=False)
+        assert platform()['positions']['ETHUSDT']==0
+        print('CASE 13 protective and closing requests remain available while over soft limit',flush=True)
+        stop();start();bind(True)
+        fault('noStop');prev=len(methods('/algoOrder'))
+        assert place('unsafe')['state']=='filled'
+        fault('')
+        assert len(methods('/algoOrder'))==prev+3 and platform()['positions']['ETHUSDT']==0
+        assert any('紧急' in n for n in notices)
+        print('CASE 10 only confirmed rejection repeated, unprotected exposure flattened',flush=True)
+        fault('rejectTick')
+        assert place('tick')['state']=='rejected'
+        print('CASE 03b rejected tick not re-sent',flush=True)
+        stop();start();bind(True)
+        def resume_worker():
+            worker.kill();assert worker.wait(timeout=3)<0
+            os.close(writer);os.close(reader)
+            start();bind(True)
+        def reconcile():
+            wait(lambda:call('wake'))
+        def cleanup_order(id):
+            manage(id,'close')
+            assert platform()['positions'].get('ETHUSDT',0)==0
+        before=platform()['trades']
+        barrier.write_text('armed')
+        place('preflight',crash=True)
+        wait(lambda:barrier.read_text()=='blocked')
+        barrier.unlink()
+        resume_worker()
+        assert row()['id']=='preflight' and platform()['trades']==before
+        advance(31000);reconcile()
+        assert row()['orders'][0]['state']=='expired' and platform()['trades']==before
+        manage('preflight','stop')
+        print('CASE 08 interrupted after journal commit before wire, reconciled absent',flush=True)
+        fault('crash')
+        place('afterwire',crash=True)
+        wait(lambda:platform()['trades']==before+1)
+        resume_worker()
+        reconcile()
+        assert row()['orders'][0]['state']=='filled' and len(platform()['protected'])==1 and platform()['trades']==before+1
+        cleanup_order('afterwire')
+        print('CASE 09 interrupted after fill before receipt, recovered exactly once and protected',flush=True)
+        before=platform()['trades']
+        fault('miss')
+        assert place('missing')['state']=='unknown'
+        assert not call('wake')
+        advance(31000);reconcile()
+        assert row()['orders'][0]['state']=='expired' and platform()['trades']==before
+        old_id=row()['orders'][0]['id']
+        manage('missing','stop')
+        # New explicit approval only. Never resubmit a prior intent on reconnect.
+        assert place('newapproval')['state']=='filled'
+        assert row()['orders'][0]['id']!=old_id and platform()['trades']==before+1
+        cleanup_order('newapproval')
+        print('CASE 05 not delivered, confirmed absent after thirty seconds and reconfirmed',flush=True)
+        advance(61000)
+        assert place('resting',True)['state']=='pending'
+        fault('offline')
+        assert not call('wake')
+        advance(60000)
+        before=len(methods('/order'))
+        call('preview',plan('offline'),True)
+        fault('');reconcile()
+        assert row()['state']=='运行中' and len(methods('/order'))==before
+        print('CASE 07 virtual 60s offline, reconcile before continuing',flush=True)
+        platform('manualCancel')
+        assert not call('wake')
+        assert row()['state'] in ('已停止','已结束') and any('平台撤销' in n for n in notices)
+        reconcile()
+        assert len(methods('/order'))==before
+        print('CASE 12 manual platform cancellation stops strategy and informs user',flush=True)
+        advance(61000)
+        platform('clock',ms=3000)
+        assert place('clock3')['state']=='filled'
+        assert any('时钟偏差' in n for n in notices)
+        platform('clock',ms=0);cleanup_order('clock3')
+        before=len(methods('/order'))
+        platform('clock',ms=11000)
+        place('clock11',fail=True)
+        assert len(methods('/order'))==before
+        platform('clock',ms=0)
+        print('CASE 14 three-second warning and eleven-second opening blocked',flush=True)
+        advance(61000)
+        # A GTC trades part of its requested quantity, then reports an older NEW message.
+        assert place('outoforder',limit='matched',partial=True)['state']=='partial'
+        saved=row()['orders']
+        assert float(saved[0]['filled'])>0
+        platform('stale');reconcile();reconcile()
+        assert row()['orders']==saved
+        assert platform()['protected']==[saved[0]['filled']]
+        cleanup_order('outoforder')
+        print('CASE 06 partial, stale NEW, duplicate PARTIALLY_FILLED, no regression or extra stop',flush=True)
+        advance(61000)
+        assert place('credential')['state']=='filled'
+        fault('auth')
+        assert not call('wake')
+        assert any('需要你处理' in n for n in notices)
+        a=call('history')
+        assert a['unverified'] and a['strategies'][0]['symbol']=='ETH' and a['strategies'][0]['orders'][1]['state']=='pending'
+        before=len(methods('/order'))
+        call('preview',plan('denied'),True)
+        assert len(methods('/order'))==before
+        fault('');reconcile()
+        assert not call('history')['unverified']
+        fault('rate')
+        assert not call('wake')
+        before=len(platform()['events'])
+        assert not call('wake')
+        assert len(platform()['events'])==before
+        advance(2000);reconcile()
+        print('CASE 13b blocked by Retry-After, no new requests until server cooldown',flush=True)
+        cleanup_order('credential')
+        print('CASE 16 authentication failure surfaces last known holdings and protection, blocks opening',flush=True)
+    run_recovery()
     assert call('disable')['ok']
     assert os.read(reader,1)==bytes([2])
     call('forgotten')

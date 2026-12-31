@@ -3,6 +3,7 @@ import {ensure} from '../market/metrics.js'
 import {Entitlement,type Ticket} from '../strategy/entitlement.js'
 import {Activation,type TrialPort} from './activation.js'
 import {TradeBroker} from './broker.js'
+import {AccountUnavailable} from './adapters/transport.js'
 import {Ledger} from './ledger.js'
 import {type Venue,type Grant,type Intent,type Group,venues,closed,shape} from './types.js'
 
@@ -24,6 +25,7 @@ export class Session{
  private checked=0
  private stale=true
  private next=0
+ private unavailable=new Set<string>()
  constructor(private db:Ledger,private live:boolean,private notify:(ref:string,message:string)=>void,private demo=false){
   this.broker=new TradeBroker(db,{
    time:Date.now,active:()=>this.licence.state()==='ACTIVE'&&!this.stale,
@@ -63,7 +65,17 @@ export class Session{
    for(const g of this.db.active()){
     if(!this.channels.has(binding(g)))continue
     if(this.db.get('local/'+g.strategy)||this.db.rows(g.strategy).some(x=>!closed(x.response.state)))pending=true
-    jobs.push(this.broker.reconcile(g.strategy).then(result=>{if(!result)ok=false},()=>{ok=false;this.notify(g.strategy,'平台未能核对，请处理')}))
+    const id=g.strategy
+    jobs.push(this.broker.reconcile(id).then(result=>{
+     if(!result)ok=false
+     else this.unavailable.delete(id)
+    },error=>{
+     ok=false
+     if(error instanceof AccountUnavailable){
+      if(!this.unavailable.has(id))this.notify(id,'需要你处理：平台拒绝验证。已暂停开仓，请查看记录并核对平台持仓、挂单和保护单')
+      this.unavailable.add(id)
+     }else if(!this.stale)this.notify(id,'平台未能核对，请处理')
+    }))
    }
    await Promise.all(jobs)
    this.checked=Date.now();this.next=this.checked+(pending?2000:30000);this.stale=!ok;return ok
@@ -78,7 +90,8 @@ export class Session{
   return result
  }
  summary(){
-  return venues.map(platform=>({platform,ready:(this.demo&&platform==='binance'&&![...this.channels.values()].some(c=>c.platform===platform)?['demo']:[]) as Environment[],environments:[...this.channels.values()].filter(c=>c.platform===platform&&!this.db.get('stop/'+binding(c))).map(c=>c.environment)}))
+  const phase=this.db.get<{phase:string}>('connection/binance/demo')?.phase
+  return venues.map(platform=>({platform,...(this.demo&&platform==='binance'&&['verified','deleting'].includes(phase??'')?{phase}:{}),ready:(this.demo&&platform==='binance'&&![...this.channels.values()].some(c=>c.platform===platform)?['demo']:[]) as Environment[],environments:[...this.channels.values()].filter(c=>c.platform===platform&&!this.db.get('stop/'+binding(c))).map(c=>c.environment)}))
  }
  valid(){return this.licence.state()==='ACTIVE'&&this.licence.module('binance')}
  restore(channel:Channel){
@@ -103,7 +116,7 @@ export class Session{
    }
    case 'halt':return this.broker.halt()
    case 'resume':ensure(this.valid()&&await this.poll(true),'请先核对');this.db.set('halt',false);return true
-   case 'history':return {halt:this.db.get('halt')===true,strategies:this.db.grants().reverse().slice(0,40).map(g=>({
+   case 'history':return {unverified:this.unavailable.size>0,halt:this.db.get('halt')===true,strategies:this.db.grants().reverse().slice(0,40).map(g=>({
     id:g.strategy,platform:g.platform,environment:g.environment,symbol:g.symbol,stop:g.stop,takeProfit:g.takeProfit,
     state:this.db.ended(g.strategy)?'已结束':this.db.getGrant(g.strategy).stopped?'已停止':'运行中',orders:this.orders(g.strategy)
    }))}

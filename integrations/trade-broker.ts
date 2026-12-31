@@ -51,6 +51,9 @@ async function receive(restore:boolean){
    const result=await desktop.credentials(value,restore)
    if(!restore)writeSync(15,Buffer.of(1))
    return result
+  }catch(e){
+   if(!restore)writeSync(15,Buffer.of(0))
+   throw e
   }finally{data.fill(0)}
  }finally{exchange=false}
 }

@@ -264,6 +264,7 @@ export class TradeBroker{
   }catch{
    row.response=initial('unknown');this.db.write(row);this.db.event(now,row.id,'unknown')
   }finally{clearTimeout(timeout)}
+  if(i.purpose==='open'&&row.response.state==='rejected')this.finish(g)
   if(g.market==='fund')return row.response
   if(i.purpose==='cancel'&&row.response.state==='cancelled'){
    const target=this.db.find(i.target!)!, latest=await api.lookup(g,target)
@@ -285,7 +286,8 @@ export class TradeBroker{
  private finish(g:Grant){
   const rows=this.db.rows(g.strategy)
   if(!rows.length||rows.some(x=>!closed(x.response.state))||!this.position(g).qty.isZero())return
-  if(this.db.getGrant(g.strategy).stopped||rows.some(x=>x.intent.purpose==='protect'&&+x.response.filled>0)||
+  const rejected=g.kind==='single'&&rows.every(r=>r.intent.purpose==='open'&&r.response.state==='rejected')
+  if(rejected||this.db.getGrant(g.strategy).stopped||rows.some(x=>x.intent.purpose==='protect'&&+x.response.filled>0)||
     rows.some(x=>x.intent.purpose==='reduce'&&+x.response.filled>0&&(!resting(g,x.intent)||x.intent.orderType==='takeProfit'))){
    this.db.end(g.strategy,this.host.time())
   }

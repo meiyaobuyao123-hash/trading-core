@@ -3,7 +3,7 @@ import {LIVE_REVIEWED,venues,defaults,ceilings,type Platform,type Environment,ty
 import {Mark} from './connections.js'
 import {sources} from '../../core/src/registry.js'
 
-type State={platform:Platform;ready:Environment[];environments:Environment[];used?:string;day?:string}
+type State={platform:Platform;ready:Environment[];environments:Environment[];used?:string;day?:string;phase?:'verified'|'deleting'}
 type Review={platform:Platform;environment:Environment;symbol:string;summary:string;cost:string;loss:string;stop:string;hash:string;isDefault?:boolean;agreements?:string[]}
 type Report={state:string;symbol:string;quantity:string;price:string;stop?:string}
 export type TradeClient=(op:'status'|'authorize'|'limits'|'check'|'test'|'confirm'|'disable'|'orders'|'history'|'halt'|'resume'|'submit'|'preview'|'manage',params?:unknown)=>Promise<any>
@@ -36,7 +36,7 @@ export function TradeSettings({client}:{client:TradeClient}){
    if(!result?.ok){setTradeMessage(result?.message??'没有完成，请核对平台状态。');return}
    if(op==='disable'||result.done){select(undefined);await refresh()}
    else if(result.review)preview(result.review)
-   else go(step+1)
+   else{if(op==='authorize')await refresh();go(step+1)}
   }catch{setTradeMessage('操作未确认，请先核对，避免重复操作。')}
   finally{working(false);guard.current=false}
  }
@@ -45,14 +45,15 @@ export function TradeSettings({client}:{client:TradeClient}){
  <header><h2>交易</h2><span>已开通 {count} / 5 个平台</span>{!!count&&<button disabled={busy} onClick={()=>{if(confirm('停止全部新订单，撤销开仓挂单并保留止损。删除凭证后本机不能再撤单。'))void run('disable','all')}}>停用全部交易</button>}</header>
  <article>{rows.map(row=><main key={row.platform}><Mark id={row.platform}/><span><b>{sources[row.platform].name}</b><small>{detail[row.platform]}</small></span>
  <span>{row.environments.length?row.environments.map(mode).join('、'):'未开通'}</span>
- {row.ready.length||row.environments.length?<button onClick={()=>{select(row.platform);go(0);environment(row.ready[0]??row.environments[0]);setTradeMessage('')}}> {row.environments.length?'管理':'开通'} </button>:<small>后续版本提供</small>}</main>)}
+ {row.ready.length||row.environments.length?<button onClick={()=>{select(row.platform);go(0);environment(row.ready[0]??row.environments[0]);setTradeMessage('')}}> {row.phase==='verified'?'继续开通':row.phase==='deleting'?'继续停用':row.environments.length?'管理':'开通'} </button>:<small>后续版本提供</small>}</main>)}
  <main><Mark id="ths"/><span><b>同花顺 A 股</b><small>没有面向个人的下单接口，仅提供行情与提醒</small></span><span>仅行情</span></main></article>
  <p>停用后停止新订单，撤销会增加持仓的挂单，保留已挂的止损。删除凭证后本机不能再撤单。</p>
  {error&&<p role="alert">{error}</p>}
  {platform&&selected&&<dialog open aria-label="开通交易">
  <h2>{sources[platform].name} · {['选择环境','授权','自动检查','设置限额','试一单'][step]}</h2>
  <p>{tips[platform]}</p>
- {step===0?<>{!LIVE_REVIEWED&&<button disabled>实盘 · 完成代码复查后开放</button>}{selected.ready.filter(v=>v!=='live'||LIVE_REVIEWED).map(v=><button key={v} onClick={()=>{if(v==='demo'||confirm('确认切换至实盘？实盘交易会使用真实资金。')){environment(v);go(1)}}}>{mode(v)}</button>)}
+ {step===0?<>{!LIVE_REVIEWED&&<button disabled>实盘 · 完成代码复查后开放</button>}{selected.phase&&<button disabled={busy} onClick={()=>{if(confirm('删除本机平台模拟凭证？未确认的试单请先到平台核对。'))void run('disable','demo')}}>删除平台模拟凭证</button>}
+ {selected.ready.filter(()=>selected.phase!=='deleting').filter(v=>v!=='live'||LIVE_REVIEWED).map(v=><button key={v} onClick={()=>{if(v==='demo'||confirm('确认切换至实盘？实盘交易会使用真实资金。')){environment(v);go(selected.phase==='verified'?2:1)}}}>{mode(v)}</button>)}
  {selected.environments.map(v=><button key={v} disabled={busy} onClick={()=>{if(confirm('删除本机交易凭证后不能再撤单，请先检查仓位。'))void run('disable',v)}}>停用{mode(v)}</button>)}</>:
  step===1?<button disabled={busy} onClick={()=>run('authorize')}>打开系统安全窗口</button>:
  step===2?<button disabled={busy} onClick={()=>run('check')}>检查权限和账户模式</button>:
@@ -122,6 +123,7 @@ export function PlatformRecords({client,events}:{client:TradeClient;events:boole
  return <section className="trade15" id="platform-orders">
   <header><b>平台模拟 · {events?'订单记录':'交易策略'}</b>
    {!events&&<button disabled={busy} onClick={()=>void control(data.halt?'resume':'halt',{},data.halt?'允许新策略开仓？不会自动重启已停止的策略。':'暂停所有新开仓、撤开仓挂单并保留保护？')}>{data.halt?'允许新开仓':'暂停全部'}</button>}</header>
+  {data.unverified&&<p role="alert">需要你处理 · 账户验证失败，已暂停开仓。下方是上次核对时的成交与挂单，止损状态可能已变化。请在平台核对持仓、挂单和保护单，并检查凭证、权限及 IP 限制。</p>}
   {warning&&<p role="alert">{warning}</p>}
   {data.strategies.map((s:any)=><details key={s.id} id={'order-'+s.id} open>
    <summary>{s.symbol} · 币安 · {s.state} · 止损 {s.stop}</summary>

@@ -32,7 +32,10 @@ for(const market of ['spot','perp'] as const)it('OKX '+market+' validates each r
  f.host.venue=()=>api
  expect(api.reminder()).toBe(true);await api.verify();expect(api.reminder()).toBe(false)
  expect((await f.broker.submit({...f.intent,strategy:'ok'})).state).toBe('rejected')
- expect((await f.broker.submit({...f.intent,round:2,strategy:'ok'})).state).toBe('filled')
+ await expect(f.broker.submit({...f.intent,round:2,strategy:'ok'})).rejects.toThrow(/已结束/)
+ expect(sent).toHaveLength(1)
+ f.broker.confirm({...g,strategy:'ok2'})
+ expect((await f.broker.submit({...f.intent,round:2,strategy:'ok2'})).state).toBe('filled')
  expect(sent[2]).toMatchObject({tdMode:market==='perp'?'isolated':'cash',ordType:'conditional',slOrdPx:'-1',sz:market==='perp'?'20':'2',slTriggerPxType:market==='perp'?'mark':'last'})
  api.destroy();f.broker.db.close()
 })

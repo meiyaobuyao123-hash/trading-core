@@ -4,6 +4,10 @@ import {createHmac,randomBytes} from 'node:crypto'
 import {createInterface} from 'node:readline'
 const key=randomBytes(24).toString('hex'), secret=randomBytes(32).toString('hex')
 const orders=new Map(),algos=new Map(),fills=new Map(),positions=new Map(),leverage=new Map(),isolated=new Set()
+const wall=Date.now
+let offset=0
+Date.now=()=>wall()+offset
+let skew=0,pressure=false,stale=false
 let serial=101,event=0,fault='',price=2500,period='',mode=false
 const pack=(n)=>String(Number(n.toFixed(8)))
 const events=[]
@@ -30,7 +34,7 @@ function trigger(){
 }
 const server=createServer((req,res)=>{
  function end(x,status=200,extra={}){
-  res.writeHead(status,{'Content-Type':'application/json','X-MBX-ORDER-COUNT-10S':'3','X-MBX-ORDER-COUNT-1D':'80',...extra})
+  res.writeHead(status,{'Content-Type':'application/json','X-MBX-ORDER-COUNT-10S':pressure?'999':'3','X-MBX-ORDER-COUNT-1D':'80',...extra})
   res.end(JSON.stringify(x))
  }
  try{
@@ -43,10 +47,11 @@ const server=createServer((req,res)=>{
   }else if(req.headers['x-mbx-apikey']||q.signature)return end({code:-2015},401)
   events.push({path,method,type:q.type,side:q.side,when:now,reduce:q.reduceOnly==='true'})
   if(fault==='rate'){fault='';return end({code:-1003},429,{'Retry-After':'1'})}
+  if(fault==='auth'&&!pub)return end({code:-2015,msg:'Rejected'},401)
   if(fault==='offline')return req.socket.destroy()
   if(method==='GET'){
-   if(path==='/fapi/v1/time')return end({serverTime:now})
-   if(path==='/fapi/v1/exchangeInfo')return end({timezone:'UTC',serverTime:now,rateLimits:[
+   if(path==='/fapi/v1/time')return end({serverTime:now+skew})
+   if(path==='/fapi/v1/exchangeInfo')return end({timezone:'UTC',serverTime:now+skew,rateLimits:[
       {rateLimitType:'REQUEST_WEIGHT',interval:'MINUTE',intervalNum:1,limit:2400},
       {rateLimitType:'ORDERS',interval:'SECOND',intervalNum:10,limit:100},
       {rateLimitType:'ORDERS',interval:'DAY',intervalNum:1,limit:200000}],
@@ -65,6 +70,7 @@ const server=createServer((req,res)=>{
    if(path==='/fapi/v1/userTrades')return end(fills.get(+q.orderId)??[])
    if(path==='/fapi/v1/order'){
     const row=q.orderId?[...orders.values()].find(x=>x.orderId===+q.orderId):orders.get(q.origClientOrderId)
+    if(row&&stale){stale=false;return end({...row,status:'NEW',executedQty:'0',avgPrice:'0'})}
     return row?end(row):end({code:-2013},400)
    }
    if(path==='/fapi/v1/algoOrder')return algos.has(q.clientAlgoId)?end(algos.get(q.clientAlgoId)):end({code:-2013},400)
@@ -75,9 +81,12 @@ const server=createServer((req,res)=>{
    if(path==='/fapi/v1/leverage'){leverage.set(symbol,+q.leverage);return end({symbol,leverage:+q.leverage})}
    if(!leverage.has(symbol)||!isolated.has(symbol))return end({code:-4047},400)
    if(path==='/fapi/v1/order'){
+    if(fault==='miss'){fault='';return req.socket.destroy()}
+    if(fault==='rejectTick'){fault='';return end({code:-1111},400)}
     if(orders.has(q.newClientOrderId))return end({code:-4116},400)
     const crosses=q.type==='MARKET'||(q.side==='BUY'?+q.price>=price:+q.price<=price)
     const row=trade(q,crosses?(fault==='partial'?'partial':'full'):'empty')
+    if(fault==='crash'){fault='';return}
     if(fault==='lost'){fault='';return end({msg:'Unknown error'},503)}
     if(fault==='partial')fault=''
     return end(row)
@@ -110,6 +119,12 @@ server.listen(0,'127.0.0.1',()=>{
   const p=JSON.parse(line)
   if(p.op==='fixture')return answer({api:key,secret})
   if(p.op==='trigger')trigger()
+  if(p.op==='dropStop')for(const o of algos.values())if(conditional(o))o.algoStatus='CANCELED'
+  if(p.op==='manualCancel')for(const o of orders.values())if(resting(o))o.status='CANCELED'
+  if(p.op==='advance')offset=p.ms
+  if(p.op==='clock')skew=p.ms
+  if(p.op==='pressure')pressure=p.enabled
+  if(p.op==='stale')stale=true
   if(p.op==='fault')fault=p.kind
   if(p.op==='mode')mode=p.dual
   if(p.op==='position')positions.set('ETHUSDT',p.size)
