@@ -22,8 +22,13 @@ export const direct:Wire=async(r,signal)=>{
   return {status:res.status,headers:res.headers,body:JSON.parse(Buffer.concat(parts).toString('utf8'))}
  }catch{throw Error('平台响应未确认')}
 }
+const destinations=new Set([
+ 'https://api.hyperliquid.xyz','https://api.hyperliquid-testnet.xyz',
+ 'https://api.binance.com','https://fapi.binance.com','https://demo-api.binance.com','https://demo-fapi.binance.com',
+ 'https://www.okx.com','https://trade.5ifund.com'
+])
 export function route(origin:string,path:string,method:Request['method'],list:readonly string[]){
- ensure(list.includes(method+' '+path),'接口未获准')
+ ensure(destinations.has(origin)&&path.startsWith('/')&&new URL(path,origin).href===origin+path&&!/[?#]/.test(path)&&list.includes(method+' '+path),'接口未获准')
  return origin+path
 }
 export function quantize(value:string,step:string,up=false){

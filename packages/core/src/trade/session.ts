@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto'
 import {ensure} from '../market/metrics.js'
 import {Entitlement,type Ticket} from '../strategy/entitlement.js'
+import {Activation,type TrialPort} from './activation.js'
 import {TradeBroker} from './broker.js'
 import {Ledger} from './ledger.js'
 import {type Venue,type Grant,type Intent,type Group,venues,closed,shape} from './types.js'
@@ -16,6 +17,7 @@ export const draftDigest=(g:Omit<Grant,'hash'>)=>{
 }
 export class Session{
  private licence=new Entitlement()
+ private trials=new Map<string,{flow:Activation;channel:Channel}>()
  private channels=new Map<string,Channel>()
  private broker:TradeBroker
  private polling=false
@@ -31,12 +33,23 @@ export class Session{
   },live)
  }
  // Only a verified adapter on the separate credential pipe can install a binding.
- attach(channel:Channel){
+ begin(channel:Channel,port:TrialPort){
+  const k=binding(channel)
+  ensure(this.live||channel.environment==='demo','当前版本不支持实盘')
+  ensure(!this.channels.has(k)&&!this.trials.has(k),'重复绑定')
+  const flow=new Activation(this.db,channel,port,Date.now,()=>this.licence.state()==='ACTIVE',step=>this.notify('trial',step))
+  this.trials.set(k,{flow,channel})
+  return flow
+ }
+ attach(identity:Identity){
+  const trial=this.trials.get(binding(identity))
+  ensure(trial,'尚未完成平台验证')
+  const channel=trial.flow.verified()
   ensure(venues.includes(channel.platform)&&['live','demo'].includes(channel.environment)&&/^[0-9a-f]{32}$/.test(channel.account),'绑定无效')
   ensure(this.live||channel.environment==='demo','当前版本不支持实盘')
   const k=binding(channel)
   ensure(!this.channels.has(k),'重复绑定')
-  this.channels.set(k,channel);this.stale=true
+  this.trials.delete(k);this.channels.set(k,channel);this.stale=true
  }
  async poll(force=false){
   const now=Date.now()
@@ -48,11 +61,11 @@ export class Session{
   try{
    for(const g of this.db.grants()){
     if(!this.channels.has(binding(g)))continue
-    if(this.db.rows(g.strategy).some(x=>!closed(x.response.state)))pending=true
-    try{await this.broker.reconcile(g.strategy)}
+    if(this.db.get('local/'+g.strategy)||this.db.rows(g.strategy).some(x=>!closed(x.response.state)))pending=true
+    try{if(!await this.broker.reconcile(g.strategy))ok=false}
     catch{ok=false;this.notify(g.strategy,'平台未能核对，请处理')}
    }
-   this.checked=Date.now();this.next=this.checked+(pending?3000:30000);this.stale=!ok;return ok
+   this.checked=Date.now();this.next=this.checked+(pending?2000:30000);this.stale=!ok;return ok
   }finally{this.polling=false}
  }
  // Called exclusively by the intent dispatcher. There is no command selector here.
@@ -64,10 +77,10 @@ export class Session{
   return result
  }
  summary(){
-  return venues.map(platform=>({platform,environments:[...this.channels.values()].filter(c=>c.platform===platform&&!this.db.get('stop/'+binding(c))).map(c=>c.environment)}))
+  return venues.map(platform=>({platform,ready:[] as Environment[],environments:[...this.channels.values()].filter(c=>c.platform===platform&&!this.db.get('stop/'+binding(c))).map(c=>c.environment)}))
  }
  orders(id:string){
-  return this.db.rows(id).map(({id,intent,response,stamp})=>({id,purpose:intent.purpose,symbol:intent.symbol,at:stamp,state:response.state,filled:response.filled,average:response.avg}))
+  return this.db.rows(id).slice(-20).map(({id,intent,response,stamp})=>({id,purpose:intent.purpose,symbol:intent.symbol,at:stamp,state:response.state,filled:response.filled,average:response.avg}))
  }
  async control(x:{op:string;value:unknown}){
   shape(x,'op value')
@@ -95,5 +108,5 @@ export class Session{
    default:throw Error('拒绝未授权操作')
   }
  }
- close(){for(const c of this.channels.values())c.destroy();this.channels.clear();this.db.close()}
+ close(){for(const t of this.trials.values())t.channel.destroy();this.trials.clear();for(const c of this.channels.values())c.destroy();this.channels.clear();this.db.close()}
 }

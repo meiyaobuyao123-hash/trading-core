@@ -16,6 +16,7 @@ const binding=(g:Pick<Grant,'platform'|'environment'|'account'>)=>[g.platform,g.
 const exposure=(g:Grant)=>binding(g)+'/'+g.market+'/'+g.symbol
 const safe=(s:unknown)=>s instanceof Error&&/^[\u4e00-\u9fff，。；、：0-9 ]+$/.test(s.message)?s.message:'交易服务异常'
 export class TradeBroker{
+ private readonly firstBreach=new Map<string,{at:number;wall:number}>()
  private chain:Promise<unknown>=Promise.resolve()
  constructor(readonly db:Ledger,private readonly host:Host,private readonly live=false){}
  private serial<T>(fn:()=>Promise<T>){
@@ -299,7 +300,20 @@ export class TradeBroker{
     const q=this.position(g),qty=q.qty.minus(q.reducing)
     const age=this.host.time()-s.at
     ensure(age>=0&&age<=10000,'保护行情过期')
-    if(qty.gt(0)&&s.tradable&&number(s.price).lte(g.stop)){
+    const breached=qty.gt(0)&&s.tradable&&number(s.price).lte(g.stop)
+    let confirmed=breached
+    if(g.platform==='futu'){
+     const first=this.firstBreach.get(id),now=this.host.time()
+     if(!breached)this.firstBreach.delete(id)
+     else if(!first||now-first.wall>5000||now<first.wall||s.at<first.at){
+      this.firstBreach.set(id,{at:s.at,wall:now})
+      confirmed=false
+     }else{
+      confirmed=s.at>first.at&&now-first.wall>=2000
+      if(confirmed)this.firstBreach.delete(id)
+     }
+    }
+    if(confirmed){
      this.db.stop(id)
      await this.cancelOpening(g)
      const r=await this.send({strategy:g.strategy,version:g.version,symbol:g.symbol,side:'sell',purpose:'reduce',qty:qty.toFixed(),

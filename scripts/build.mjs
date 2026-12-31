@@ -57,7 +57,5 @@ if (process.platform === 'darwin') {
     path.join(root, 'native/exchange-helper.swift'), '-o', path.join(root, 'dist/exchange-helper')], { stdio: 'inherit' });
 }
 const fs = await import('node:fs/promises');
-const styles = await Promise.all([
-  build({...common,entryPoints:['integrations/trade-broker.ts'],outfile:'dist/trade-broker.mjs',platform:'node',
-    define:{LIVE_TRADING:JSON.stringify(process.env.MA_PERSONAL_BUILD==='1'&&!process.env.MONEYAGENT_SALE&&process.env.LIVE_TRADING==='1')}}),'material','style'].map(name=>fs.readFile(path.join(root,'packages/ui/src',name+'.css'),'utf8')));
+const styles = await Promise.all(['material','style'].map(name=>fs.readFile(path.join(root,'packages/ui/src',name+'.css'),'utf8')));
 await fs.writeFile(path.join(root,'dist/style.css'),styles.join('\n'));

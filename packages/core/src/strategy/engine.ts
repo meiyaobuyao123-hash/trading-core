@@ -1,4 +1,5 @@
 import type {Entitlement} from './entitlement.js';
+import {selectPlatform,fundDraft} from './trade-draft.js';
 import {Paper} from './paper.js';
 import {Journal} from './journal.js';
 import {current,Watch,watching} from './watch.js';
@@ -12,7 +13,7 @@ import {ensure} from '../market/metrics.js';
 
 type Feed=(f:Fields)=>Promise<Tick>;
 const liveDraft=(r:Fields)=>['待确认','缺少信息','行情中断'].includes(r.state);
-const safeMessage=(e:unknown)=>e instanceof Error&&/^[\u4e00-\u9fff]/.test(e.message)?e.message:'请检查参数后重试';
+const safeMessage=(e:unknown)=>e instanceof Error&&e.message==='A 股没有面向个人的下单接口，可以设置提醒'?e.message:e instanceof Error&&/^[\u4e00-\u9fff]/.test(e.message)?e.message:'请检查参数后重试';
 const now=()=>new Date().toISOString();
 const rowView=({quotes,session,raw,paper,preview,...r}:Fields)=>({...r,preview:preview?{...preview,points:undefined}:preview,paper:paper?{...paper,points:undefined,orders:undefined,levels:paper.orders.map(({side,price}:Fields)=>({side,price})),orderCount:paper.orders.length}:undefined});
 
@@ -39,6 +40,9 @@ export class Strategy{
   async make(kind:string,input:Fields,session:string,lines:string[],old?:Fields){
     this.access?.require("create");
     const raw:Fields={...input,symbol:String(input.symbol??'').toUpperCase()};
+    if(kind!=='alert'&&(raw.market==='cn_stock'||/^\d{6}\.(SH|SZ|BJ)$/.test(raw.symbol)))throw Error('A 股没有面向个人的下单接口，可以设置提醒')
+    const executionPlatform=selectPlatform(raw,lines)??old?.executionPlatform
+    delete raw.executionPlatform
     const stock=String(raw.market).endsWith('_stock');
     ensure(!stock||kind==='alert','股票策略将在后续版本提供，目前可以设置提醒');
     const fixed=raw.market==='cn_stock'?'同花顺':'富途'
@@ -67,7 +71,7 @@ export class Strategy{
     const expiry=this.access?.expiryNote();
     if(expiry&&!alert)checked.warnings.push(expiry);
     if(alert&&tick&&current(checked.fields,tick))checked.warnings.push('条件已经满足。默认等下一次，也可以选择现在就提醒。');
-    const item={journal:this.journal.linked(session,checked.fields),...checked,...(old?.replaces?{replaces:old.replaces,previousRev:old.previousRev}:{}),id:old?.id??randomUUID(),session,kind,rev:(old?.rev??0)+1,raw:clean,state,
+    const item={...(executionPlatform?{executionPlatform}:{}),journal:this.journal.linked(session,checked.fields),...checked,...(old?.replaces?{replaces:old.replaces,previousRev:old.previousRev}:{}),id:old?.id??randomUUID(),session,kind,rev:(old?.rev??0)+1,raw:clean,state,
       changed:Date.now(),next:checked.question??(tick?alert?'请用户在卡片上确认后开始盯盘':'请用户核对后在卡片上确认启动模拟盘':'等行情恢复，用户刷新预估')};
     this.paper.warning(item);
     this.book.tx(()=>this.book.save(item));
@@ -83,6 +87,7 @@ export class Strategy{
       const {session,lines,args:a}=packet;
       ensure(/^[\w-]{1,128}$/.test(session)&&session&&Array.isArray(lines)&&lines.every(x=>typeof x==='string')&&a&&typeof a==='object','会话无效');
       if(['journal_add','journal_close','journal_list'].includes(name))return this.response(await this.journal.request(name,a,session,lines.at(-1)??''));
+      if(name==='draft_fund_subscribe'||name==='draft_fund_redeem')return this.response(fundDraft(name,a,lines))
       const kind=name.slice(6);
       if(name==='strategy_status'){
         const running=this.rows();const rows=[...running,...this.book.list().filter(d=>!running.some(v=>v.id===d.id))].filter(v=>v.session===session&&(!a.strategyId||v.id===a.strategyId)).slice(0,Math.min(20,a.limit??10));

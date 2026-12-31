@@ -39,7 +39,7 @@ function summary(section:string){
    output.write(JSON.stringify({id,section})+'\n');
  });
 }
-const allowed=new Set([...draftKinds.map(k=>'draft_'+k),'journal_add','journal_list','journal_close','draft_update','draft_discard','strategy_status','strategy_change','strategy_pause','strategy_stop']);
+const allowed=new Set(['draft_fund_subscribe','draft_fund_redeem',...draftKinds.map(k=>'draft_'+k),'journal_add','journal_list','journal_close','draft_update','draft_discard','strategy_status','strategy_change','strategy_pause','strategy_stop']);
 const requests=new Map<string,(v:any)=>void>();
 let sendCN:Socket|undefined;
 if(process.env.MONEYAGENT_QUOTES==='1'){
@@ -169,7 +169,7 @@ async function handle(row:Buffer){
     if(item.method==='cancel'){
       ensure(!('args' in item));active.cancel(id);return;
     }
-    ensure(!access||access.continuing()||['strategy_stop','strategy_pause','strategy_status'].includes(item.method),'授权受限，请核对或续费');
+    ensure(!access||access.continuing()||['strategy_stop','strategy_pause','strategy_status','trade_orders','trade_status'].includes(item.method),'授权受限，请核对或续费');
     if(access&&item.method.startsWith('market.')&&(item.args?.source==='binance'||['market.search','market.session','market.positioning','market.options','market.rank'].includes(item.method)))ensure(access.module('binance'),'未开通该行情模块');
     if(item.method==='source_account'){
       shape(item.args,[]);
@@ -191,6 +191,17 @@ async function handle(row:Buffer){
       ensure(sessions,'策略服务未启动')
       const {session,source}=item.args;shape(item.args,['session','source'])
       return send(id,{result:{shown:sessions.request(session,source)}})
+    }
+    if(item.method==='trade_status'||item.method==='trade_orders'){
+      shape(item.args,['session','lines','args'])
+      const {session,args}=item.args
+      const orders=item.method==='trade_orders'
+      shape(args,orders?['strategyId']:[])
+      if(orders){
+        ensure(engine&&typeof args.strategyId==='string'&&/^[a-z0-9_-]{1,64}$/i.test(args.strategyId),'请给出策略编号')
+        ensure(engine.rows().some(r=>r.session===session&&r.id===args.strategyId),'只允许查看当前会话的策略')
+      }
+      return active.add(id,async()=>summary(orders?'trade_orders/'+args.strategyId:'trade_status'),r=>send(id,r))
     }
     if(item.method==='account_overview'){
       shape(item.args,['section']);
