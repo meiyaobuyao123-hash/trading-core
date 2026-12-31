@@ -11,15 +11,20 @@ import os,json,subprocess as sp,tempfile,time,shutil,select,contextlib
 os.umask(0o077)
 os.chdir(Path(__file__).resolve().parents[1])
 node=shutil.which('node')
+markers=set()
+def noLeak(b):
+    assert all(v not in b for v in markers),'synthetic marker leaked'
 def expect_line(p):
     assert select.select([p.stdout],[],[],14)[0],'response timeout'
     raw=p.stdout.readline()
     assert raw, 'worker closed'
+    if markers and p is worker:noLeak(raw)
     return json.loads(raw)
 with tempfile.TemporaryDirectory() as tmp,contextlib.ExitStack() as cleanup:
     root=Path(tmp).resolve()
+    audit=cleanup.enter_context((root/'stderr').open('wb'))
     def spawn(args,fds=()):
-        p=sp.Popen(args,stdin=sp.PIPE,stdout=sp.PIPE,bufsize=0,env={},pass_fds=fds)
+        p=sp.Popen(args,stdin=sp.PIPE,stdout=sp.PIPE,bufsize=0,env={},pass_fds=fds,stderr=audit)
         def finish():
             p.stdin.close()
             try:p.wait(timeout=3)
@@ -94,7 +99,11 @@ globalThis.fetch=async(u,o)=>{
         now=int(time.time()*1000)+int(offset.read_text())
         call('ticket',dict(state=state,device='b'*32,floor=now,deadline=None,offlineUntil=now+360000,features=['binance']))
     def bind(restore=False):
-        os.write(writer,json.dumps(platform('fixture')).encode()+b'\n')
+        synthetic=platform('fixture')
+        markers.update(str(v).encode() for v in synthetic.values() if len(str(v))>=20)
+        assert markers
+        noLeak(sp.check_output(['/bin/ps','eww','-p',str(worker.pid),'-o','command=']))
+        os.write(writer,json.dumps(synthetic).encode()+b'\n')
         assert call('load' if restore else 'authorize')['ok']
         if hl and not restore:assert os.read(reader,42).startswith(b'0x')
         if not restore:assert os.read(reader,1)==bytes([1])
@@ -353,3 +362,7 @@ globalThis.fetch=async(u,o)=>{
     assert call('binding')=='none'
     print('PASS IOC partial, global halt, expired close, disable',flush=True)
     stop()
+    audit.flush()
+    for item in root.rglob('*'):
+        if item.is_file():noLeak(item.read_bytes())
+    print('PASS no synthetic credentials in broker frames, ledger, errors, arguments or environment')

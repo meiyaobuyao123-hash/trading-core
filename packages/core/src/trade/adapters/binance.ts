@@ -67,6 +67,12 @@ export class Binance extends BoundVenue{
   ensure(r.status===200&&r.body&&!(r.body.code<0),'结果待查询')
   return r.body
  }
+ async cancelByReference(id:string){
+   ensure(/^ma[a-f0-9]{28}$/.test(id))
+   const list=await this.request('GET','/fapi/v1/openAlgoOrders',{symbol:this.c.pair},undefined,true)
+   if(list.some((a:any)=>a.clientAlgoId===id))await this.request('DELETE','/fapi/v1/algoOrder',{clientAlgoId:id},undefined,true)
+   else await this.request('DELETE','/fapi/v1/order',{symbol:this.c.pair,origClientOrderId:id},undefined,true)
+ }
  async verifySpot(sample:{quantity:string;price:string}){
   this.ready=false
   ensure(!this.c.live)

@@ -46,7 +46,7 @@ export class Strategy{
     const stock=String(raw.market).endsWith('_stock');
     if(stock&&kind!=='alert'){
       ensure(executionPlatform==='futu'&&['us_stock','hk_stock'].includes(raw.market)&&
-        (kind==='order'&&['single','trailing'].includes(raw.kind??'single')||kind==='recurring'),'仅支持富途股票单笔、移动止损或定投草稿')
+        (kind==='order'&&['single','trailing'].includes(raw.kind??'single')||kind==='recurring'),'股票策略仅支持富途股票单笔、移动止损或定投草稿')
       if(raw.market==='us_stock'&&/^[A-Z][A-Z0-9-]{0,12}$/.test(raw.symbol))raw.symbol='US.'+raw.symbol
     }
     const fixed=raw.market==='cn_stock'?'同花顺':'富途'

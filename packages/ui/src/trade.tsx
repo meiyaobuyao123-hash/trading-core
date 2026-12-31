@@ -140,7 +140,7 @@ export function PlatformRecords({client,events}:{client:TradeClient;events:boole
    <summary>{s.symbol} · {sources[s.platform as Platform].name}{s.market==='spot'?'现货':'合约'} · {s.state} · 止损 {s.stop}</summary>
    {s.local&&<p role="alert">本机监控止损，退出软件、休眠或断网时没有保护。</p>}
    {s.remainder&&<p>未卖出的零头 {s.remainder} {s.symbol} 低于交易步长，仍在平台账户。</p>}
-   {s.orders.map((r:any)=><p key={r.id}>{({open:'开仓',cancel:'撤单',protect:'止损',reduce:'减仓'} as Record<string,string>)[r.purpose]} · {labels[r.state]}　{r.filled} @ {r.average}　手续费 {r.fee} USDT{r.baseFee&&'（已折算，实际扣 '+r.baseFee+' '+s.symbol+'）'}
+   {s.orders.map((r:any)=><p key={r.id}>{({open:'开仓',cancel:'撤单',protect:'止损',reduce:'减仓'} as Record<string,string>)[r.purpose]} · {labels[r.state]}　{r.filled} @ {r.average}　手续费 {r.fee} {s.platform==="hyperliquid"?"USDC":"USDT"}{r.baseFee&&'（已折算，实际扣 '+r.baseFee+' '+s.symbol+'）'}
     {r.purpose==='open'&&['pending','partial'].includes(r.state)&&!events&&<button disabled={busy} onClick={()=>void control('manage',{strategy:s.id,op:'cancel',value:r.id},'撤销这笔挂单？')}>撤单</button>}</p>)}
    {!events&&s.state!=='已结束'&&<>
     <button disabled={busy} onClick={()=>{const value=prompt('新止损价，只能收紧',s.stop);if(value)void control('manage',{strategy:s.id,op:'changeStop',value},'确认收紧止损至 '+value+'？')}}>改止损</button>

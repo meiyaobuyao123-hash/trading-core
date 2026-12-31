@@ -24,7 +24,7 @@ const app=await build({bundle:true,platform:'browser',format:'iife',write:false,
  window.render=(n,ready=false)=>{
  window.ready=ready
  root.render(n<=33?<TradeSettings key={n} client={client}/>:n===34?
- <OrderReview client={client} review={{platform:'hyperliquid',symbol:'ETH',environment:'live',summary:'买入',cost:'20 USDC',loss:'4 USDC',stop:'交易所止损 · 8 USDC',hash:'sample'}}/>:
+ <OrderReview key={String(ready)} client={client} review={{platform:'hyperliquid',symbol:'ETH',environment:ready?'demo':'live',summary:'买入',cost:'20 USDC',loss:'4 USDC',stop:'交易所止损 · 8 USDC',hash:'sample'}}/>:
  <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:12}}>{['pending','partial','filled','rejected','cancelled','expired','unknown','mismatch'].map(state=><OrderStatus key={state} report={{state,symbol:'ETH',quantity:'2',price:'10'}}/>)}</div>)
  }
  `}})
@@ -62,7 +62,8 @@ try{
  assert(await btn('保存限额').isDisabled())
  await input.fill('300');await page.locator('dialog button.tc-primary:enabled').waitFor()
  await capture(33);await btn('保存限额').click();await btn('试挂最小限价单并撤销').waitFor()
- await page.evaluate(()=>window.render(34));await btn('确认下单').waitFor();await capture(34)
+ await page.evaluate(()=>window.render(34));await btn('确认下单').waitFor();assert(await btn('确认下单').isDisabled());await btn('确认下单').evaluate(b=>b.click());assert.equal(await page.evaluate(()=>window.calls.filter(x=>x==='confirm').length),0)
+ await page.evaluate(()=>window.render(34,true));await page.locator('.trade15-card button:enabled').waitFor();await capture(34)
  await btn('确认下单').evaluate(b=>{b.click();b.click()});await page.getByText('已成交').waitFor()
  assert.equal(await page.evaluate(()=>window.calls.filter(x=>x==='confirm').length),1)
  await page.evaluate(()=>window.render(35));await page.getByText('持仓不一致，请处理').waitFor()

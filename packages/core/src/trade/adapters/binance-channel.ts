@@ -113,9 +113,7 @@ export function futuresChannel(input:Record<string,string>,db:Ledger,wire:Wire=d
   cancelOrphan:async(g,id)=>{
    const {client:c,info}=await client(g)
    ensure(/^ma[a-f0-9]{28}$/.test(id)&&!db.find(id))
-   const list=await c.request('GET','/fapi/v1/openAlgoOrders',{symbol:info.symbol},undefined,true)
-   if(list.some((a:any)=>a.clientAlgoId===id))await c.request('DELETE','/fapi/v1/algoOrder',{clientAlgoId:id},undefined,true)
-   else await c.request('DELETE','/fapi/v1/order',{symbol:info.symbol,origClientOrderId:id},undefined,true)
+   await c.cancelByReference(id)
   }
  }
  const channel:Channel={...identity,api:venue,destroy(){spot.destroy();secret.fill(0);api='';for(const v of venues.values())v.client.destroy();venues.clear()}}
