@@ -15,7 +15,7 @@ const access=[
  'POST /fapi/v1/marginType','POST /fapi/v1/leverage'
 ]
 type Params=Record<string,string>
-type Config={windows?:Record<string,number>;live:boolean;api:string;secret:Buffer;pair:string;grid:string;orderTypes:string[];maxWeight:number;maxOrders:number}
+type Config={oco?:boolean;windows?:Record<string,number>;live:boolean;api:string;secret:Buffer;pair:string;grid:string;orderTypes:string[];maxWeight:number;maxOrders:number}
 export function signBinance(data:string,c:Pick<Config,'secret'|'live'>){
  if(!c.live)return createHmac('sha256',c.secret).update(data).digest('hex')
  ensure(c.secret.length===32,'签名材料无效')
@@ -60,12 +60,20 @@ export class Binance extends BoundVenue{
     this.slowUntil=Math.max(this.slowUntil,now+width-now%width)
    }
   }
-  if(r.status===400&&r.body?.code===-2013&&method==='GET'&&['/api/v3/order','/fapi/v1/order','/fapi/v1/algoOrder'].includes(path))return null
+  if(r.status===400&&r.body?.code===-2013&&method==='GET'&&['/api/v3/order','/fapi/v1/order','/fapi/v1/algoOrder','/api/v3/orderList'].includes(path))return null
   if(r.status===400&&path==='/fapi/v1/marginType'&&r.body?.code===-4046)return {}
-  if(r.status===400&&method==='POST'&&['/fapi/v1/order','/fapi/v1/algoOrder'].includes(path)&&
-    [-1111,-2019,-2021].includes(r.body?.code))throw new VenueRejection('平台拒绝委托')
+  if(r.status===400&&method==='POST'&&['/fapi/v1/order','/fapi/v1/algoOrder','/api/v3/order','/api/v3/orderList/oco'].includes(path)&&
+    ([-1111,-2019,-2021].includes(r.body?.code)||r.body?.code===-2010&&path.startsWith('/api/v3/')))throw new VenueRejection('平台拒绝委托')
   ensure(r.status===200&&r.body&&!(r.body.code<0),'结果待查询')
   return r.body
+ }
+ async verifySpot(sample:{quantity:string;price:string}){
+  this.ready=false
+  ensure(!this.c.live)
+  const a=await this.request('GET','/api/v3/account',{})
+  ensure(a.canTrade===true&&a.accountType==='SPOT','请检查现货模拟账户')
+  await this.request('POST','/api/v3/order/test',{...sample,symbol:this.c.pair,side:'BUY',type:'LIMIT',timeInForce:'GTC'})
+  this.ready=true
  }
  async verify(sample:{quantity:string;price:string},perpOnly=false){
   this.ready=false
@@ -82,6 +90,7 @@ export class Binance extends BoundVenue{
  }
  async snapshot(g:Grant){
   this.check(g)
+  if(g.market==='spot'&&g.takeProfit)ensure(this.c.oco&&this.c.orderTypes.includes('LIMIT_MAKER'),'此交易对不支持止盈止损组合')
   const rules=await super.snapshot(g)
   ensure(rules.volume&&number(rules.volume).gte(10000000),'成交量不足')
   return rules
@@ -146,9 +155,32 @@ export class Binance extends BoundVenue{
   ensure(Object.hasOwn(map,state),'订单状态不明')
   return receipt(map[state as keyof typeof map],id,qty.toFixed(),avg)
  }
+ private async oco(g:Grant,id:string,signal?:AbortSignal):Promise<Receipt|null>{
+  const list=await this.request('GET','/api/v3/orderList',{origClientOrderId:id},signal,true)
+  if(!list)return null
+  ensure(list.listClientOrderId===id&&list.symbol===this.c.pair&&list.contingencyType==='OCO'&&list.orders?.length===2,'组合单待确认')
+  const legs=await Promise.all([id+'a',id+'b'].map(async child=>{
+   const x=await this.request('GET','/api/v3/order',{symbol:this.c.pair,origClientOrderId:child},signal,true)
+   ensure(x&&x.clientOrderId===child&&x.orderListId===list.orderListId&&x.side==='SELL'&&list.orders.some((v:any)=>v.orderId===x.orderId&&v.clientOrderId===child),'组合子单不匹配')
+   return this.decode(g,x,false,signal)
+  }))
+  const done=legs.filter(v=>number(v.filled,true).gt(0))
+  ensure(done.length<=1,'组合单需要核对')
+  if(done.length){
+   const leg=done[0]
+   return {...leg,external:String(list.orderListId),childId:leg.external}
+  }
+  if(legs.every(v=>['cancelled','expired','rejected'].includes(v.state)))return receipt('cancelled',list.orderListId,'0','0')
+  ensure(legs[1].state==='pending','组合止损状态待核对')
+  return receipt('pending',list.orderListId,'0','0')
+ }
  async lookup(g:Grant,row:Order){
   this.check(g)
   const target=row.intent.purpose==='cancel'?this.target(g,row):row
+  if(g.market==='spot'&&g.takeProfit&&target.intent.purpose==='protect'){
+   const res=await this.oco(g,target.id)
+   return target===row?res:initial(res?.state==='cancelled'?'cancelled':'unknown')
+  }
   const algo=g.market==='perp'&&target.intent.purpose==='protect'
   const params:Params=algo?{clientAlgoId:target.id}:{symbol:this.c.pair,origClientOrderId:target.id}
   const x=await this.request('GET',g.market==='spot'?'/api/v3/order':algo?'/fapi/v1/algoOrder':'/fapi/v1/order',params,undefined,true)
@@ -165,6 +197,11 @@ export class Binance extends BoundVenue{
   const i=row.intent,perp=g.market==='perp',symbol=this.c.pair,base=perp?'/fapi/v1/order':'/api/v3/order'
   if(i.purpose==='cancel'){
    const t=this.target(g,row),algo=perp&&t.intent.purpose==='protect'
+   if(!perp&&g.takeProfit&&t.intent.purpose==='protect'){
+    const r=await this.request('DELETE','/api/v3/orderList',{symbol,listClientOrderId:t.id},signal,true)
+    ensure(r.listOrderStatus==='ALL_DONE','组合撤单未确认')
+    return initial('cancelled')
+   }
    const r=await this.request('DELETE',algo?'/fapi/v1/algoOrder':base,algo?{clientAlgoId:t.id}:{symbol,origClientOrderId:t.id},signal,true)
    ensure(r.status==='CANCELED'||r.algoStatus==='CANCELED'||algo&&String(r.code)==='200','撤单未确认')
    return initial('cancelled')
@@ -177,6 +214,16 @@ export class Binance extends BoundVenue{
   }
   args.newClientOrderId=row.id
   if(i.purpose==='protect'){
+   if(g.takeProfit){
+    const limit=!this.c.orderTypes.includes('STOP_LOSS')
+    const legs:Params={symbol,side:'SELL',quantity:i.qty,listClientOrderId:row.id,aboveType:'LIMIT_MAKER',abovePrice:g.takeProfit,
+     aboveClientOrderId:row.id+'a',belowClientOrderId:row.id+'b',belowType:limit?'STOP_LOSS_LIMIT':'STOP_LOSS',belowStopPrice:i.price}
+    if(limit){legs.belowPrice=quantize(number(i.price).mul('0.98').toFixed(),this.c.grid);legs.belowTimeInForce='GTC'}
+    await this.request('POST','/api/v3/orderList/oco',legs,signal,true)
+    const list=await this.oco(g,row.id,signal)
+    ensure(list,'组合单需核对')
+    return list
+   }
    args.stopPrice=i.price
    if(this.c.orderTypes.includes('STOP_LOSS'))args.type='STOP_LOSS'
    else{

@@ -5,6 +5,7 @@ import {initial,number,identifiers,shape,type Grant,type Order,type Rules,type V
 import type {Ledger} from '../ledger.js'
 import type {Channel} from '../session.js'
 import type {TrialPort} from '../activation.js'
+import {spotChannel} from './binance-spot.js'
 import {Binance} from './binance.js'
 import {direct,quantize,route,type Wire} from './transport.js'
 
@@ -90,17 +91,20 @@ export function futuresChannel(input:Record<string,string>,db:Ledger,wire:Wire=d
   venues.set(pair,result)
   return result
  }
+ const spot=spotChannel(input,account,db,wire)
  const venue:Venue={
-  snapshot:async g=>(await client(g)).client.snapshot(g),
-  position:async g=>(await client(g)).client.position(g),
+  snapshot:async g=>g.market==='spot'?spot.api.snapshot(g):(await client(g)).client.snapshot(g),
+  position:async g=>g.market==='spot'?spot.api.position(g):(await client(g)).client.position(g),
   isolate:async g=>(await client(g)).client.isolate(g),
   place:async(g,row,s)=>{
+   if(g.market==='spot')return spot.api.place(g,row,s)
    const c=await client(g)
    if(row.intent.purpose==='open')ensure(number(row.intent.qty).gte(c.info.minQty)&&number(row.intent.qty).lte(c.info.maxQty),'交易数量超过范围')
    return c.client.place(g,row,s)
   },
-  lookup:async(g,row)=>(await client(g)).client.lookup(g,row),
+  lookup:async(g,row)=>g.market==='spot'?spot.api.lookup(g,row):(await client(g)).client.lookup(g,row),
   inventory:async g=>{
+   if(g.market==='spot')return []
    const {client:c,info}=await client(g)
    const data=await Promise.all(['openOrders','openAlgoOrders'].map(name=>c.request('GET','/fapi/v1/'+name,{symbol:info.symbol},undefined,true)))
    ensure(data.every(Array.isArray))
@@ -114,7 +118,7 @@ export function futuresChannel(input:Record<string,string>,db:Ledger,wire:Wire=d
    else await c.request('DELETE','/fapi/v1/order',{symbol:info.symbol,origClientOrderId:id},undefined,true)
   }
  }
- const channel:Channel={...identity,api:venue,destroy(){secret.fill(0);api='';for(const v of venues.values())v.client.destroy();venues.clear()}}
+ const channel:Channel={...identity,api:venue,destroy(){spot.destroy();secret.fill(0);api='';for(const v of venues.values())v.client.destroy();venues.clear()}}
  const g:Grant={...identity,market:'perp',strategy:'trial',side:'buy',version:1,hash:'0'.repeat(64),symbol:'ETH',
   leverage:1,kind:'single',capital:'0',single:'0',deviation:'0',purpose:['open','reduce','cancel','protect'],expires:0}
  let sample:{qty:string;entry:string;stop:string;away:string}|undefined,held='0'

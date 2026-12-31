@@ -1,5 +1,8 @@
 """Local platform acceptance. Runs actual esbuild entry point, never uses an exchange account."""
 from pathlib import Path
+import sys
+from decimal import Decimal
+spot='--spot' in sys.argv
 import os,json,subprocess as sp,tempfile,time,shutil,select,contextlib
 os.umask(0o077)
 os.chdir(Path(__file__).resolve().parents[1])
@@ -25,7 +28,11 @@ with tempfile.TemporaryDirectory() as tmp,contextlib.ExitStack() as cleanup:
         p.stdin.write(json.dumps(data).encode()+b'\n')
         return expect_line(p)
     def platform(op='status',**kw):
-        return rpc(server,dict(op=op,**kw))
+        state=rpc(server,dict(op=op,**kw))
+        if spot and 'spot' in state:
+            v=state['spot']
+            state.update(positions={'ETHUSDT':Decimal(v['coin'])-Decimal('2.5')},open=v['active']-int(v['locked']!='0'),protected=v['protections'],trades=v['count'])
+        return state
     # Names are compile-time only. No environment or IPC endpoint override in release.
     entry=root/'trade.mjs'
     build=['node_modules/.bin/esbuild','integrations/trade-broker.ts','--bundle','--format=esm','--platform=node','--target=node24','--minify-syntax','--define:LIVE_TRADING=true','--outfile='+str(entry)]
@@ -40,7 +47,7 @@ const wallMillis=Date.now, outbound=globalThis.fetch
 Date.now=()=>wallMillis()+Number(qaRead(%s,'utf8'))
 globalThis.fetch=async(u,o)=>{
  if(new URL(u).hostname!=='127.0.0.1')throw Error('unexpected destination')
- if(new URL(u).pathname==='/fapi/v1/order'&&o.method==='POST'&&qaExists(%s)){
+ if(['/fapi/v1/order','/api/v3/order'].includes(new URL(u).pathname)&&o.method==='POST'&&qaExists(%s)){
   qaWrite(%s,'blocked')
   await new Promise(()=>{})
  }
@@ -100,6 +107,7 @@ globalThis.fetch=async(u,o)=>{
     print('PASS load, demo trial inspect cancel protect and flatten',flush=True)
     def place(id,limit=False,take=False,partial=False,fail=False,crash=False):
         plan=dict(draft=id,rev=1,symbol='ETH',action='open_long',amount='35',leverage=1,stop='2400.022',orderType='market')
+        if spot:plan.update(market='spot',action='buy')
         if limit:plan.update(orderType='limit',price='2500' if limit=='matched' else '2450')
         if take:plan['takeProfit']='2600.088'
         review=call('preview',plan)
@@ -118,6 +126,16 @@ globalThis.fetch=async(u,o)=>{
         return r
     def manage(id,op,value=None):
         return call('manage',dict(strategy=id,op=op,value=value))
+    def protected_qty(r):
+        if not spot:return r['filled']
+        assert Decimal(r['baseFee'])==Decimal(r['filled'])*Decimal('.001')
+        return format((Decimal(r['filled'])-Decimal(r['baseFee'])).quantize(Decimal('.00001'),rounding='ROUND_DOWN').normalize(),'f')
+    def flat():
+        q=platform()['positions']['ETHUSDT']
+        if spot:
+            v=platform()['spot']
+            return 0<=q<Decimal('0.0001') and v['locked']=='0' and not v['active']
+        return q==0
     def row():
         return call('history')['strategies'][0]
     assert place('aa',True)['state']=='pending'
@@ -127,40 +145,48 @@ globalThis.fetch=async(u,o)=>{
     first=place('bb',take=True)
     assert first['state']=='filled' and float(first['fee'])>0
     sample=platform()
-    assert sample['protected']==[first['filled']] and sample['open']==1
+    assert sample['protected']==[protected_qty(first)] and sample['open']==1
     issued=[e for e in sample['events'] if e['method']=='POST' and e.get('type')]
-    assert issued[-2]['type']=='STOP_MARKET' and 0<=issued[-2]['when']-issued[-3]['when']<=5000
+    assert (spot and Decimal(sample['spot']['locked'])==Decimal(protected_qty(first)) or not spot and issued[-2]['type']=='STOP_MARKET' and 0<=issued[-2]['when']-issued[-3]['when']<=5000)
     assert manage('bb','changeStop','2425')
-    assert row()['stop']=='2425' and platform()['protected']==[first['filled']]
+    assert row()['stop']=='2425' and platform()['protected']==[protected_qty(first)]
     stop();start();bind(True)
     assert call('binding')=='ready'
-    assert platform()['trades']==3
+    assert platform()['trades']==(1 if spot else 3)
     platform('trigger')
     call('wake')
     assert row()['state']=='已结束' and platform()['open']==0
+    if spot:assert Decimal(row()['remainder'])==platform()['positions']['ETHUSDT'] and flat()
     assert any(o.get('child') and o['average']=='2424.9' and float(o['fee'])>0 for o in row()['orders'])
     print('PASS restart, protective replacement, conditional child fill, fee and closure',flush=True)
+    if spot:
+        assert place('win',take=True)['state']=='filled'
+        platform('profit')
+        assert call('wake')
+        assert row()['state']=='已结束' and flat()
+        assert any(o.get('child') and o['average']=='2600' and float(o['fee'])>0 for o in row()['orders'])
+        print('PASS OCO take profit with fee, sibling cancelled, initial balance preserved',flush=True)
     p=place('cc',partial=True)
-    assert p['state']=='expired' and platform()['protected']==[p['filled']]
+    assert p['state']=='expired' and platform()['protected']==[protected_qty(p)]
     ticket('EXPIRED')
     expired=len(platform()['events'])
     call('preview',dict(draft='blocked',rev=1,symbol='BTC',action='open_long',amount='35',leverage=1,stop='2400',orderType='market'),True)
     assert len(platform()['events'])==expired
     call('halt')
     assert manage('cc','close')
-    assert platform()['positions']['ETHUSDT']==0
+    assert flat()
     call('resume',fail=True)
     ticket();call('resume')
     def run_recovery():
         def methods(suffix):
-            return [e for e in platform()['events'] if e['method']=='POST' and e['path'].endswith(suffix)]
+            return [e for e in platform()['events'] if e['method']=='POST' and (e['path'].endswith(suffix) if not spot else (e['path']=='/api/v3/order' and (e.get('type','').startswith('STOP_LOSS') if suffix=='/algoOrder' else not e.get('type','').startswith('STOP_LOSS'))))]
         def fault(name):platform('fault',kind=name)
         def wait(f):
             end=time.monotonic()+6
             while not f():
                 assert time.monotonic()<end
                 time.sleep(.1)
-        def plan(id):return dict(draft=id,rev=1,symbol='ETH',action='open_long',amount='35',leverage=1,stop='2400',orderType='market')
+        def plan(id):return dict(draft=id,rev=1,symbol='ETH',market='spot' if spot else 'perp',action='buy' if spot else 'open_long',amount='35',leverage=1,stop='2400',orderType='market')
         before=len(methods('/order'))
         call('preview',{**plan('tiny'),'amount':'0.001'},True)
         fault('low');call('preview',plan('low'),True);fault('')
@@ -179,13 +205,13 @@ globalThis.fetch=async(u,o)=>{
         platform('pressure',enabled=True);call('wake')
         assert manage('lost','close')
         platform('pressure',enabled=False)
-        assert platform()['positions']['ETHUSDT']==0
+        assert flat()
         print('CASE 13 protective and closing requests remain available while over soft limit',flush=True)
         stop();start();bind(True)
         fault('noStop');prev=len(methods('/algoOrder'))
         assert place('unsafe')['state']=='filled'
         fault('')
-        assert len(methods('/algoOrder'))==prev+3 and platform()['positions']['ETHUSDT']==0
+        assert len(methods('/algoOrder'))==prev+3 and flat()
         assert any('紧急' in n for n in notices)
         print('CASE 10 only confirmed rejection repeated, unprotected exposure flattened',flush=True)
         fault('rejectTick')
@@ -200,7 +226,7 @@ globalThis.fetch=async(u,o)=>{
             wait(lambda:call('wake'))
         def cleanup_order(id):
             manage(id,'close')
-            assert platform()['positions'].get('ETHUSDT',0)==0
+            assert flat()
         before=platform()['trades']
         barrier.write_text('armed')
         place('preflight',crash=True)
@@ -267,7 +293,7 @@ globalThis.fetch=async(u,o)=>{
         assert float(saved[0]['filled'])>0
         platform('stale');reconcile();reconcile()
         assert row()['orders']==saved
-        assert platform()['protected']==[saved[0]['filled']]
+        assert platform()['protected']==[protected_qty(saved[0])]
         cleanup_order('outoforder')
         print('CASE 06 partial, stale NEW, duplicate PARTIALLY_FILLED, no regression or extra stop',flush=True)
         advance(61000)

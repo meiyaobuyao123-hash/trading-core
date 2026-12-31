@@ -101,7 +101,7 @@ export class Session{
  }
  cancelTrial(channel:Channel){this.trials.delete(binding(channel));channel.destroy()}
  orders(id:string){
-  return this.db.rows(id).slice(-20).map(({id,intent,response,stamp})=>({id,purpose:intent.purpose,symbol:intent.symbol,at:stamp,state:response.state,filled:response.filled,average:response.avg,fee:response.fee,external:response.external,child:response.childId}))
+  return this.db.rows(id).slice(-20).map(({id,intent,response,stamp})=>({id,purpose:intent.purpose,symbol:intent.symbol,at:stamp,state:response.state,filled:response.filled,average:response.avg,fee:response.fee,baseFee:response.baseFee,external:response.external,child:response.childId}))
  }
  async control(x:{op:string;value:unknown}){
   shape(x,'op value')
@@ -117,7 +117,7 @@ export class Session{
    case 'halt':return this.broker.halt()
    case 'resume':ensure(this.valid()&&await this.poll(true),'请先核对');this.db.set('halt',false);return true
    case 'history':return {unverified:this.unavailable.size>0,halt:this.db.get('halt')===true,strategies:this.db.grants().reverse().slice(0,40).map(g=>({
-    id:g.strategy,platform:g.platform,environment:g.environment,symbol:g.symbol,stop:g.stop,takeProfit:g.takeProfit,
+    id:g.strategy,platform:g.platform,market:g.market,remainder:this.db.get('dust/'+g.strategy),environment:g.environment,symbol:g.symbol,stop:g.stop,takeProfit:g.takeProfit,
     state:this.db.ended(g.strategy)?'已结束':this.db.getGrant(g.strategy).stopped?'已停止':'运行中',orders:this.orders(g.strategy)
    }))}
    case 'wake':this.stale=true;return this.poll(true)

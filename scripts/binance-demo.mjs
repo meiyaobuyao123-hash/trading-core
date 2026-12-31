@@ -1,4 +1,6 @@
 // Synthetic exchange, loopback only. No proxies or upstream connections.
+import {spotBook} from './binance-spot-demo.mjs'
+const spot=spotBook()
 import {createServer} from 'node:http'
 import {createHmac,randomBytes} from 'node:crypto'
 import {createInterface} from 'node:readline'
@@ -40,7 +42,7 @@ const server=createServer((req,res)=>{
  try{
   const u=new URL(req.url,'http://localhost'),q=Object.fromEntries(u.searchParams),path=u.pathname
   const symbol=q.symbol,now=Date.now(),method=req.method
-  const pub=['time','premiumIndex','ticker/24hr','exchangeInfo'].includes(path.slice(9))
+  const pub=['time','premiumIndex','ticker/24hr','exchangeInfo'].includes(path.slice(path.startsWith('/api/v3/')?8:9))
   if(!pub){
    const sig=createHmac('sha256',secret).update(u.search.slice(1).split('&signature=')[0]).digest('hex')
    if(req.headers['x-mbx-apikey']!==key||sig!==q.signature||Math.abs(now-Number(q.timestamp))>5000||q.recvWindow!=='5000')return end({code:-1022},400)
@@ -49,6 +51,7 @@ const server=createServer((req,res)=>{
   if(fault==='rate'){fault='';return end({code:-1003},429,{'Retry-After':'1'})}
   if(fault==='auth'&&!pub)return end({code:-2015,msg:'Rejected'},401)
   if(fault==='offline')return req.socket.destroy()
+  if(path.startsWith('/api/v3/'))return spot.handle(path.slice(8),method,q,{skew,stale,fault,clear:()=>fault='',resetStale:()=>stale=false,drop:()=>req.socket.destroy()},end)
   if(method==='GET'){
    if(path==='/fapi/v1/time')return end({serverTime:now+skew})
    if(path==='/fapi/v1/exchangeInfo')return end({timezone:'UTC',serverTime:now+skew,rateLimits:[
@@ -118,6 +121,7 @@ server.listen(0,'127.0.0.1',()=>{
  createInterface({input:process.stdin}).on('line',line=>{
   const p=JSON.parse(line)
   if(p.op==='fixture')return answer({api:key,secret})
+  spot.control(p.op)
   if(p.op==='trigger')trigger()
   if(p.op==='dropStop')for(const o of algos.values())if(conditional(o))o.algoStatus='CANCELED'
   if(p.op==='manualCancel')for(const o of orders.values())if(resting(o))o.status='CANCELED'
@@ -128,7 +132,7 @@ server.listen(0,'127.0.0.1',()=>{
   if(p.op==='fault')fault=p.kind
   if(p.op==='mode')mode=p.dual
   if(p.op==='position')positions.set('ETHUSDT',p.size)
-  answer({events,positions:Object.fromEntries(positions),open:[...orders.values()].filter(resting).length,
+  answer({spot:spot.state(),events,positions:Object.fromEntries(positions),open:[...orders.values()].filter(resting).length,
    protected:[...algos.values()].filter(conditional).map(x=>x.quantity),trades:fills.size})
  }).on('close',()=>{server.closeAllConnections();server.close()})
 })

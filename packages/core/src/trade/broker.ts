@@ -297,12 +297,24 @@ export class TradeBroker{
    orderType:undefined,tif:undefined,level:0,attempt:0},false,until,true)
   ensure(r.state==='cancelled'&&this.db.find(stop.id)?.response.state==='cancelled','止损撤销未确认')
  }
+ private settleRemainder(g:Grant,step:string){
+  if(g.market!=='spot'||g.platform!=='binance')return false
+  const qty=this.position(g).qty,rows=this.db.rows(g.strategy)
+  if(!qty.gt(0)||qty.gte(step)||!rows.every(r=>closed(r.response.state))||
+    !rows.some(r=>['protect','reduce'].includes(r.intent.purpose)&&number(r.response.filled,true).gt(0)))return false
+  if(!this.db.ended(g.strategy)){
+   this.db.set('dust/'+g.strategy,qty.toFixed())
+   this.db.end(g.strategy,this.host.time())
+   this.host.notify(g.strategy,'现货剩余 '+qty.toFixed()+' '+g.symbol+' 低于交易步长，留在账户，未卖出')
+  }
+  return true
+ }
  private async flatten(g:Grant,requested:D){
   const api=this.host.venue(g),side=g.side==='buy'?'sell':'buy'
   for(const percent of [1,2,5]){
    const p=this.position(g),s=await api.snapshot(g)
    const qty=floor(D.min(p.qty.sub(p.reducing),requested,number(await api.position(g),true)),s.step)
-   if(!qty.gt(0))return p.qty.isZero()
+   if(!qty.gt(0))return p.qty.isZero()||this.settleRemainder(g,s.step)
    const units=number(s.price).mul(side==='sell'?100-percent:100+percent).div(100).div(number(s.tick))
    const price=(side==='sell'?units.floor():units.ceil()).mul(s.tick).toFixed()
    const r=await this.send({strategy:g.strategy,symbol:g.symbol,version:g.version,side,purpose:'reduce',orderType:'market',tif:'IOC',
@@ -327,6 +339,7 @@ export class TradeBroker{
   const qty=floor(D.min(own.qty,number(await api.position(g),true)),s.step)
   const left=(r:Order)=>number(r.intent.qty).sub(r.response.filled)
   if(qty.isZero()){
+   if(this.settleRemainder(g,s.step))return
    if(own.qty.gt(0)){
     this.db.stop(g.strategy);this.host.notify(g.strategy,'紧急：可保护数量不足，请核对');return
    }

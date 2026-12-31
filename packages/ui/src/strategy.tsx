@@ -133,7 +133,7 @@ export function Drafts({call,go,trade}:{call:StrategyControl,trade?:TradeClient,
    <p role="status">{error||note||row.next}</p>
    {row.kind==='alert'||f.action==='alert'?<small>只提醒，不下单。需保持 MoneyAgent 运行。</small>:<small>只启动模拟盘，实际成交可能更差。</small>}
   </section>
-  {trade&&waiting&&row.kind==='order'&&f.kind==='single'&&f.market==='perp'&&(!row.executionPlatform||row.executionPlatform==='binance')&&<PlatformOrder client={trade} draft={row.id} rev={row.rev} key={row.id+row.rev}/>}
+  {trade&&waiting&&row.kind==='order'&&f.kind==='single'&&(f.market==='perp'||f.market==='spot'&&f.action==='buy')&&(!row.executionPlatform||row.executionPlatform==='binance')&&<PlatformOrder spot={f.market==='spot'} client={trade} draft={row.id} rev={row.rev} key={row.id+row.rev}/>}
   {waiting&&<footer><button disabled={busy} onClick={()=>doAction('discard')}>放弃</button><button onClick={()=>hint('在左边聊天中说出要修改的字段，再核对新版本。')}>去聊天里改</button>
     {row.warnings.some((w:string)=>w.includes('条件已经满足'))&&<button disabled={busy} onClick={()=>doAction('notifyNow')}>现在就提醒</button>}
     <button className="tc-primary" disabled={busy||row.state==='缺少信息'} onClick={()=>doAction(row.state==='行情中断'?'reprice':'confirm')}>{busy?delayed?'正在核对结果':'核对中…':row.state==='行情中断'?'刷新预估':row.kind==='alert'||f.action==='alert'?'确认盯盘':p?.capital!=null?'确认启动模拟盘':'确认记录'}</button></footer>}

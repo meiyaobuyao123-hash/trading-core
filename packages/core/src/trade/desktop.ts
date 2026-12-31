@@ -11,7 +11,7 @@ import type {Activation} from './activation.js'
 type Connection=ReturnType<typeof futuresChannel>
 const slot='connection/binance/demo'
 const digest=(x:object)=>createHash('sha256').update(JSON.stringify(Object.entries(x).sort(([a],[b])=>a.localeCompare(b)))).digest('hex')
-type Plan={draft:string;rev:number;symbol:string;action:'open_long'|'open_short';amount:string;leverage:number;stop:string;takeProfit?:string;orderType:'market'|'limit';price?:string}
+type Plan={market?:'spot'|'perp';draft:string;rev:number;symbol:string;action:'open_long'|'open_short'|'buy';amount:string;leverage:number;stop:string;takeProfit?:string;orderType:'market'|'limit';price?:string}
 export class DesktopTrading {
  private link?:Connection
  private flow?:Activation
@@ -101,10 +101,11 @@ export class DesktopTrading {
   }
  }
  private async preview(x:Plan){
-  shape(x,'draft rev symbol action amount leverage stop takeProfit orderType price')
-  ensure(['open_long','open_short'].includes(x.action)&&['market','limit'].includes(x.orderType),'仅支持单笔合约开仓')
-  const capital=number(x.amount),side=x.action==='open_long'?'buy':'sell'
-  const g:Grant={strategy:x.draft,version:x.rev,hash:'0'.repeat(64),kind:'single',market:'perp',platform:'binance',environment:'demo',
+  shape(x,'market draft rev symbol action amount leverage stop takeProfit orderType price')
+  const spot=x.market==='spot'
+  ensure((spot?x.action==='buy'&&x.leverage===1:(!x.market||x.market==='perp')&&['open_long','open_short'].includes(x.action))&&['market','limit'].includes(x.orderType),'请检查单笔委托市场、方向和杠杆')
+  const capital=number(x.amount),side=x.action==='open_short'?'sell':'buy'
+  const g:Grant={strategy:x.draft,version:x.rev,hash:'0'.repeat(64),kind:'single',market:spot?'spot':'perp',platform:'binance',environment:'demo',
    account:this.link!.channel.account,symbol:x.symbol,side,capital:x.amount,single:capital.times(x.leverage).toFixed(),
    leverage:x.leverage,stop:x.stop,takeProfit:x.takeProfit,orderType:x.orderType,tif:x.orderType==='limit'?'GTC':'IOC',
    deviation:x.orderType==='limit'?'0.1':'0.01',expires:Date.now()+86400000,purpose:['open','reduce','protect','cancel']}
@@ -125,8 +126,8 @@ export class DesktopTrading {
   this.reviews.set(hash,{grant:g,intent,deadline:s.at+10000})
   const loss=number(price).sub(g.stop!).abs().times(qty)
   const limits=this.db.get<number[]>('limits/crypto')!
-  return {hash,platform:g.platform,environment:g.environment,symbol:g.symbol,quantity:qty,price,stop:'平台标记价触发 '+g.stop,
-   loss:loss.toFixed()+' USDT（不含滑点及费用）',cost:cost.toFixed()+' USDT',summary:(side==='buy'?'开多':'开空')+' '+qty+'，'+x.leverage+' 倍逐仓',
+  return {hash,platform:g.platform,environment:g.environment,symbol:g.symbol,quantity:qty,price,stop:(spot?'现货最新成交价触发 ':'平台标记价触发 ')+g.stop,
+   loss:loss.toFixed()+' USDT（不含滑点及费用）',cost:cost.toFixed()+' USDT',summary:spot?'现货买入 '+qty+'，保护数量按实际到账扣费后计算':(side==='buy'?'开多':'开空')+' '+qty+'，'+x.leverage+' 倍逐仓',
    takeProfit:g.takeProfit,warning:cost.gt(limits[0])||x.leverage>limits[3]?'按你的实盘限额会被拒绝':'',maximum:'极端情况下可能损失全部逐仓本金和费用'}
  }
 }

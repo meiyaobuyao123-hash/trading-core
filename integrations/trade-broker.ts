@@ -24,7 +24,7 @@ if(typeof LOCAL_BINANCE_FIXTURE!=='undefined'){
  ensure(/^http:\/\/127\.0\.0\.1:[1-9]\d{3,4}$/.test(base))
  wire=(r,s)=>{
   const u=new URL(r.url)
-  ensure(u.origin==='https://demo-fapi.binance.com')
+  ensure(u.origin==='https://demo-fapi.binance.com'||u.origin==='https://demo-api.binance.com')
   return direct({...r,url:base+u.pathname+u.search},s)
  }
 }

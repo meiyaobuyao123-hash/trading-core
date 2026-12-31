@@ -86,12 +86,12 @@ export function OrderStatus({report:r}:{report:Report}){
  return <article role="status" className="trade15-card"><strong>{labels[r.state]??'等待核实'}</strong><h2>{r.symbol}</h2><p>成交数量 {r.quantity}　成交均价 {r.price}</p><p>{r.stop}</p></article>
 }
 
-export function PlatformOrder({client,draft,rev}:{client:TradeClient;draft:string;rev:number}){
+export function PlatformOrder({client,draft,rev,spot}:{client:TradeClient;spot?:boolean;draft:string;rev:number}){
  const [card,review]=useState<any>(),[tradeNotice,note]=useState(''),[busy,lock]=useState(false)
  const pending=useRef(false)
  async function run(op:'preview'|'submit'){
   if(pending.current)return
-  pending.current=true;lock(true);note('正在核对币安合约')
+  pending.current=true;lock(true);note(spot?'正在核对币安现货':'正在核对币安合约')
   try{
    const data=await client(op,{platform:'binance',environment:'demo',draft,rev,hash:card?.hash})
    if(op==='preview'){review(data);note('报价有效期最多 10 秒。过期请重新检查。')}
@@ -100,7 +100,7 @@ export function PlatformOrder({client,draft,rev}:{client:TradeClient;draft:strin
   finally{pending.current=false;lock(false)}
  }
  return <div className="trade15-card">
-  <b>币安 · U 本位合约</b> <strong className="demo">平台模拟</strong>
+  <b>币安 · {spot?'现货':'U 本位合约'}</b> <strong className="demo">平台模拟</strong>
   {card&&<><h3>{card.symbol} · {card.summary}</h3><p>价格 {card.price} · 名义 {card.cost}</p>
    <p>止损在币安，{card.stop}。预计损失 {card.loss}。</p><p>{card.maximum}</p>
    {card.takeProfit&&<p>止盈 {card.takeProfit}</p>}{card.warning&&<p>{card.warning}</p>}</>}
@@ -126,8 +126,9 @@ export function PlatformRecords({client,events}:{client:TradeClient;events:boole
   {data.unverified&&<p role="alert">需要你处理 · 账户验证失败，已暂停开仓。下方是上次核对时的成交与挂单，止损状态可能已变化。请在平台核对持仓、挂单和保护单，并检查凭证、权限及 IP 限制。</p>}
   {warning&&<p role="alert">{warning}</p>}
   {data.strategies.map((s:any)=><details key={s.id} id={'order-'+s.id} open>
-   <summary>{s.symbol} · 币安 · {s.state} · 止损 {s.stop}</summary>
-   {s.orders.map((r:any)=><p key={r.id}>{({open:'开仓',cancel:'撤单',protect:'止损',reduce:'减仓'} as Record<string,string>)[r.purpose]} · {labels[r.state]}　{r.filled} @ {r.average}　手续费 {r.fee} USDT
+   <summary>{s.symbol} · 币安{s.market==='spot'?'现货':'合约'} · {s.state} · 止损 {s.stop}</summary>
+   {s.remainder&&<p>未卖出的零头 {s.remainder} {s.symbol} 低于交易步长，仍在平台账户。</p>}
+   {s.orders.map((r:any)=><p key={r.id}>{({open:'开仓',cancel:'撤单',protect:'止损',reduce:'减仓'} as Record<string,string>)[r.purpose]} · {labels[r.state]}　{r.filled} @ {r.average}　手续费 {r.fee} USDT{r.baseFee&&'（已折算，实际扣 '+r.baseFee+' '+s.symbol+'）'}
     {r.purpose==='open'&&['pending','partial'].includes(r.state)&&!events&&<button disabled={busy} onClick={()=>void control('manage',{strategy:s.id,op:'cancel',value:r.id},'撤销这笔挂单？')}>撤单</button>}</p>)}
    {!events&&s.state!=='已结束'&&<>
     <button disabled={busy} onClick={()=>{const value=prompt('新止损价，只能收紧',s.stop);if(value)void control('manage',{strategy:s.id,op:'changeStop',value},'确认收紧止损至 '+value+'？')}}>改止损</button>
