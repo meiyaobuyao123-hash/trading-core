@@ -86,7 +86,7 @@ export function OrderStatus({report:r}:{report:Report}){
 }
 
 export function PlatformOrder({client,draft,rev}:{client:TradeClient;draft:string;rev:number}){
- const [card,review]=useState<any>(),[message,note]=useState(''),[busy,lock]=useState(false)
+ const [card,review]=useState<any>(),[tradeNotice,note]=useState(''),[busy,lock]=useState(false)
  const pending=useRef(false)
  async function run(op:'preview'|'submit'){
   if(pending.current)return
@@ -103,7 +103,7 @@ export function PlatformOrder({client,draft,rev}:{client:TradeClient;draft:strin
   {card&&<><h3>{card.symbol} · {card.summary}</h3><p>价格 {card.price} · 名义 {card.cost}</p>
    <p>止损在币安，{card.stop}。预计损失 {card.loss}。</p><p>{card.maximum}</p>
    {card.takeProfit&&<p>止盈 {card.takeProfit}</p>}{card.warning&&<p>{card.warning}</p>}</>}
-  <p role="status">{message}</p>
+  <p role="status">{tradeNotice}</p>
   <button className="tc-primary" disabled={busy} onClick={()=>void run(card?'submit':'preview')}>{card?'确认在币安模拟下单':'核对平台模拟单'}</button>
   {!LIVE_REVIEWED&&<button disabled>实盘 · 完成代码复查后开放</button>}
  </div>
