@@ -49,7 +49,7 @@ export function validateGrant(g:Grant,now:number){
  ensure(number(g.single).lte(number(g.capital).mul(g.leverage))&&number(g.deviation,true).lte('0.1'),'本金或偏离范围无效')
  if(g.platform==='futu')ensure(['US','HK'].includes(g.market)&&['single','trailing','recurring'].includes(g.kind),'股票类型不支持')
  else if(g.platform==='fund')ensure(g.market==='fund'&&g.environment==='live'&&['subscribe','redeem','revoke'].includes(g.kind),'基金需要逐笔确认')
- else ensure(['single','grid','recurring','trailing','add','twap'].includes(g.kind)&&['spot','perp'].includes(g.market),'不支持的市场')
+ else ensure(['single','grid','recurring','trailing','add','twap','order','dca','rule'].includes(g.kind)&&['spot','perp'].includes(g.market),'不支持的市场')
  ensure(g.market==='perp'||g.side==='buy'||!g.purpose.includes('open'),'不允许做空')
  if(g.market!=='fund'&&g.purpose.includes('open')){number(g.stop);ensure(g.purpose.includes('protect')&&g.purpose.includes('reduce'),'必须包含止损和减仓授权')}
 }

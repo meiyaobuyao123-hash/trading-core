@@ -150,6 +150,7 @@ export class TradeBroker{
    ensure(count<(i.purpose==='open'?10:15),'账户写入限速')
   }
   if(i.purpose==='open'){
+   ensure(!this.db.get('local/'+g.strategy)||g.platform==='hyperliquid'||g.environment==='demo','请处理本地保护')
    ensure(!stopped,'策略已停止')
    ensure(all.filter(r=>r.stamp>now-60000).length<30,'每分钟最多三十单')
    if(g.market==='fund')ensure(all.length===0,'每笔基金委托都要确认')
@@ -192,8 +193,10 @@ export class TradeBroker{
   const rows=this.db.rows(g.strategy)
   const open=rows.filter(r=>r.intent.purpose==='protect'&&r.response.state==='pending')
   const qty=this.position(g).qty
+  if(rows.some(r=>r.intent.purpose!=='open'&&uncertain(r)))return
   const n=rows.length,deadline=this.host.time()+5000
   const make=(purpose:Intent['purpose'],level:number):Intent=>({strategy:g.strategy,symbol:g.symbol,version:g.version,purpose,level,round:n,attempt:0,side:purpose==='cancel'?g.side:g.side==='buy'?'sell':'buy',qty:qty.toFixed(),price:g.stop!})
+  if(qty.eq(0)&&this.db.get('local/'+g.strategy))this.db.set('local/'+g.strategy,false)
   if(qty.gt(0)&&!open.some(r=>qty.eq(r.intent.qty))){
    if(g.platform==='hyperliquid'&&g.market==='spot'||g.platform==='futu'&&g.environment==='demo'){
     this.db.set('local/'+g.strategy,true);return
@@ -289,7 +292,23 @@ export class TradeBroker{
     }else if(!reply){this.host.notify(id,'结果不明，请到平台核对');return false}
    }
    if(!this.position(g).qty.eq(await api.position(g))){this.host.notify(id,'持仓不一致，请核对');return false}
-   await this.protect(g)
+   if(!this.db.get('local/'+id))await this.protect(g)
+   if(this.db.get('local/'+id)&&g.stop){
+    const s=await api.snapshot(g)
+    ensure(s.platform===g.platform&&s.symbol===g.symbol&&s.environment===g.environment&&s.market===g.market&&s.account===g.account,'本地保护行情不匹配')
+    const q=this.position(g),qty=q.qty.minus(q.reducing)
+    const age=this.host.time()-s.at
+    ensure(age>=0&&age<=10000,'保护行情过期')
+    if(qty.gt(0)&&s.tradable&&number(s.price).lte(g.stop)){
+     this.db.stop(id)
+     await this.cancelOpening(g)
+     const r=await this.send({strategy:g.strategy,version:g.version,symbol:g.symbol,side:'sell',purpose:'reduce',qty:qty.toFixed(),
+      level:0,round:this.db.rows(id).length,attempt:0,price:s.price},false)
+     this.host.notify(id,r.state==='filled'?'本机止损成交':'本机止损待核对')
+     if(r.state!=='filled')return false
+     this.db.set('local/'+id,false)
+    }
+   }
    await this.checkLoss(g)
    if(manual||this.db.rows(id).some(uncertain))return false
    this.db.set(key,false);return true

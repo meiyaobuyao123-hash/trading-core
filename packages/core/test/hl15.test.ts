@@ -47,3 +47,21 @@ it('API wallet ownership, signed order and reduce-only protection via isolated b
  live.destroy();expect(key.every(x=>x===0)).toBe(true)
  x.broker.db.close()
 })
+
+it('spot protection uses same source and local exit after threshold',async()=>{
+ const f=fixture('hyperliquid')
+ const g={...f.grant,market:'spot' as const,strategy:'spot'}
+ f.broker.confirm(g)
+ await f.broker.submit({...f.intent,strategy:'spot'})
+ expect(f.calls).toHaveLength(1)
+ f.rules.price='7'
+ f.rules.platform='binance'
+ await expect(f.broker.reconcile('spot')).rejects.toThrow()
+ expect(f.state.qty).toBe('2')
+ f.rules.platform=g.platform
+ await f.broker.reconcile('spot')
+ expect(f.state.qty).toBe('0')
+ expect(f.calls[1].intent.purpose).toBe('reduce')
+ expect(f.broker.db.getGrant('spot').stopped).toBe(true)
+ f.broker.db.close()
+})
