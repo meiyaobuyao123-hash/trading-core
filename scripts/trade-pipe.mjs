@@ -19,6 +19,7 @@ try{
   ].join('\n'),process.execPath,entry,dir],{env:{},encoding:'utf8',timeout:8000,input:inputs.map((x,i)=>JSON.stringify({...x,seq:i+1})).join('\n')+'\n'})
   assert.equal(r.status,0,r.stderr)
   const frames=r.stdout.trim().split('\n').map(line=>JSON.parse(line))
+  assert.deepEqual(frames.shift(),{event:'ready',protocol:1})
   assert.equal(frames.length,inputs.length)
   assert.equal(frames[0].data.length,5)
   assert(frames[0].data.every(x=>x.environments.length===0))

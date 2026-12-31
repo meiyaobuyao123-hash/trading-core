@@ -9,6 +9,9 @@ process.umask(0o077)
 if(process.execArgv.length||process.argv.length!==3||!fstatSync(0).isFIFO()||!fstatSync(1).isFIFO())process.exit(64)
 const emit=(x:unknown)=>process.stdout.write(JSON.stringify(x)+'\n')
 const app=new Session(new Ledger(process.argv[2]),LIVE_TRADING,(ref,message)=>emit({event:'notice',ref,message}))
+// This frame follows opening and locking the private ledger. No request,
+// order or account data is needed to tell the host it may begin querying.
+emit({event:'ready',protocol:1})
 const timer=setInterval(()=>void app.poll().catch(()=>emit({event:'unavailable'})),1000)
 async function dispatch(line:string){
  let seq=0
