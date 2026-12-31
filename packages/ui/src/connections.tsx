@@ -3,8 +3,10 @@ import {sources,platformIds,type SourceId} from '../../core/src/registry.js'
 import type {Connection,Venue} from '../../core/src/types.js'
 import type {ShellOptions} from './index.js'
 import {displayMoney} from './format.js'
+declare const MA_PLATFORM_ICONS:Partial<Record<SourceId,string>>
+const icons=typeof MA_PLATFORM_ICONS==='undefined'?{}:MA_PLATFORM_ICONS
 export function Mark({id,small=false}:{id:SourceId,small?:boolean}){
- return <span className={small?'v73-mini':'v73-mark'} aria-label={sources[id].name}>{sources[id].name}</span>
+ return <span className={small?'v73-mini':'v73-mark'} role="img" aria-label={sources[id].name}>{icons[id]?<img src={icons[id]} alt=""/>:sources[id].name}</span>
 }
 type Row=Record<string,any>
 export function Connections({options,portfolio,active,start,manage,other,assets=false,choose,chosen}:{options:ShellOptions,portfolio:Row,active:Connection[],start:(b:HTMLElement,v:Venue)=>void,manage:(v:string)=>void,other:(k:'FT'|'TF')=>void,assets?:boolean,choose:(v:SourceId|null)=>void,chosen:SourceId|null}){

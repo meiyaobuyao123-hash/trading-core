@@ -11,6 +11,15 @@ const common = { bundle: true, format: 'esm', target: 'node24', absWorkingDir: r
 execFileSync(process.execPath, [path.join(root, 'node_modules/typescript/bin/tsc'), '-p', path.join(root, 'tsconfig.build.json')], {stdio:'inherit',cwd:root});
 // Declaration-only TypeScript output preserves the JSON import but omits its target.
 await copyFile(path.join(root,'packages/core/src/entrances.json'),path.join(root,'dist/types/packages/core/src/entrances.json'));
+const platform={}
+if(process.env.MA_PERSONAL_BUILD==='1'&&!process.env.MONEYAGENT_SALE){
+ const directory=path.join(root,'packages/ui/src/platform')
+ for(const file of await (await import('node:fs/promises')).readdir(directory)){
+   if(!/^[a-z]+\.(png|ico)$/.test(file))continue
+   const type=file.endsWith('.ico')?'x-icon':'png'
+   platform[file.split('.')[0]]='data:image/'+type+';base64,'+(await (await import('node:fs/promises')).readFile(path.join(directory,file))).toString('base64')
+ }
+}
 await Promise.all([
   build({...common,entryPoints:['packages/core/src/registry.ts'],outfile:'dist/source-registry.mjs',platform:'node'}),
   build({ ...common, define:{PERSONAL_RUNTIME:'true'},entryPoints:['integrations/data-broker.ts'], outfile:'dist/data-personal.mjs',platform:'node',packages:'external'}),
@@ -20,7 +29,7 @@ await Promise.all([
   build({ ...common, entryPoints: ['packages/core/src/index.ts'], outfile: 'dist/core.js', platform: 'node', packages: 'external' }),
   build({ ...common, entryPoints: ['integrations/broker.ts'], outfile: 'dist/broker.mjs', platform: 'node', packages: 'external' }),
   build({ ...common, entryPoints: ['integrations/client.ts'], outfile: 'dist/client.js', platform: 'node' }),
-  build({ ...common, entryPoints: ['packages/ui/src/index.tsx'], outfile: 'dist/ui.js', platform: 'browser', external: ['react', 'react-dom', 'react/jsx-runtime'] })
+  build({ ...common, define:{MA_PLATFORM_ICONS:JSON.stringify(platform)},entryPoints: ['packages/ui/src/index.tsx'], outfile: 'dist/ui.js', platform: 'browser', external: ['react', 'react-dom', 'react/jsx-runtime'] })
 ]);
 if (process.platform === 'darwin') {
   await mkdir(path.join(root, '.build/clang'), { recursive: true });
