@@ -170,7 +170,7 @@ const mockFund=(book:Book):Wire=>async r=>{
  const path=new URL(r.url).pathname
  const data=(x:object)=>reply({code:0,data:x})
  const b=JSON.parse(r.body||'{}')
- if(path==='/openapi/record/trade')return data({AgreementRecord:'fixture'})
+ if(path==='/openapi/record/trade')return data({agreementRecordId:'fixture'})
  if(path==='/openapi/ai/buy'){
   if(book.f.state.limit)return reply({},429)
   assert.equal(b.extAttr.AgreementRecord,'fixture')
