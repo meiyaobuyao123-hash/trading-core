@@ -50,3 +50,31 @@ describe('only operator-approved managed programs',()=>{
   expect(()=>make('rule',{action:'open',amount:50,conditions:[{metric:'price',source:'external',compare:'above',value:95}]})).toThrow()
  })
 })
+
+import {Book} from '../../src/strategy/book.js'
+import {Strategy} from '../../src/strategy/engine.js'
+it('a named execution venue is not a paper-price override',async()=>{
+ const b=new Book(':memory:')
+ try{
+  const engine=new Strategy(b,async()=>({mark:'2500',size:4,at:Date.now(),source:'hyperliquid',max:40}))
+  const args={executionPlatform:'binance',source:'hyperliquid',market:'perp',symbol:'ETH',amount:35,every:'hours',hours:2,times:4}
+  const lines=['币安 ETH 永续，定投每次 35，每隔 2 小时一次，共 4 次']
+  const d=await engine.request('draft_recurring',{session:'qa',lines,args})
+  expect(d).toMatchObject({state:'待确认'})
+  const r=b.get(d.draftId)
+  expect(engine.tradeDraft(r.id,r.rev).executionPlatform).toBe('binance')
+  expect(r.fields.source).toBe('hyperliquid')
+  const mismatch=await engine.request('draft_recurring',{session:'qa',lines:['用币安行情，ETH 永续每次 35'],args})
+  expect(mismatch).toMatchObject({state:'参数错误'})
+ }finally{b.db.close()}
+})
+
+import {blocksStep} from '../../src/trade/scheduler.js'
+it('trailing can coexist with an untouched resting profit order only after acknowledgement',()=>{
+ const row:any={intent:{purpose:'reduce',orderType:'takeProfit'},response:{state:'pending',filled:'0',external:'31'}}
+ expect(blocksStep(row,'trailing')).toBe(false)
+ expect(blocksStep(row,'grid')).toBe(true)
+ for(const diff of [{external:''},{state:'unknown'},{filled:'1'},{state:'partial'}]){
+  expect(blocksStep({...row,response:{...row.response,...diff}},'trailing')).toBe(true)
+ }
+})

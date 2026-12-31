@@ -56,7 +56,7 @@ export function rejectExternal(raw:Fields){
      !['stock','fx','commodity','premarket'].includes(f.kind)&&!['delivery','coin_m','alpha'].includes(f.market),
      '策略目前只支持 Hyperliquid 的加密货币');
 }
-export function validate(kind:string,raw:Fields,lines:string[],tick?:Tick,assigned?:string){
+export function validate(kind:string,raw:Fields,lines:string[],tick?:Tick,assigned?:string,execution?:string){
   if(kind!=='alert')rejectExternal(raw);
   if(assigned==='binance'&&kind!=='alert')ensure(!raw.conditions?.some((c:Fields)=>c.source),'模拟策略不可混用来源');
   checkFields(kind,raw);
@@ -64,7 +64,11 @@ export function validate(kind:string,raw:Fields,lines:string[],tick?:Tick,assign
   const security=assigned==='富途'&&['us_stock','hk_stock'].includes(raw.market)
   if(!alert&&!security){
     assertStrategySource(raw);
-    if(lines.length)assertStrategySource(assigned==='binance'?lines[lines.length-1].replace(/币安|binance/gi,''):lines[lines.length-1]);
+    if(lines.length){
+      const text=lines[lines.length-1]
+      const namedExecution=execution==='binance'&&!/(币安|binance)(的|平台)?\s*(行情|报价|价格|数据源|数据)/i.test(text)
+      assertStrategySource(assigned==='binance'||namedExecution?text.replace(/币安|binance/gi,''):text)
+    }
   }
   const f:Fields={...raw},sources:Fields={},quotes:Fields={},missing:string[]=[],warnings:string[]=[];
   const need=(...keys:string[])=>{for(const k of keys)if(f[k]==null)missing.push(k)};

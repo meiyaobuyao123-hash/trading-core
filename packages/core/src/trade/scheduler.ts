@@ -7,6 +7,13 @@ import type {Ledger} from './ledger.js'
 import type {TradeBroker} from './broker.js'
 export type Scheduled={p:Program;c:Cursor;note:string}
 const key=(id:string)=>'program/'+id
+// A confirmed, untouched exit limit can rest while a trailing stop tightens.
+export function blocksStep(row:import('./types.js').Order,kind:Program['kind']){
+ const {response:r,intent:i}=row
+ if(i.purpose==='protect')return +r.filled>0||!closed(r.state)&&r.state!=='pending'
+ if(kind==='trailing'&&i.purpose==='reduce'&&i.orderType==='takeProfit'&&r.state==='pending'&&r.external&&r.filled==='0')return false
+ return !closed(r.state)
+}
 export class Scheduler{
  private offered=new Map<string,{t:Tick;rowCount:number;until:number}>()
  private rotating=0
@@ -71,7 +78,7 @@ export class Scheduler{
     continue
    }
    const orders=this.db.rows(id)
-   if(orders.some(r=>!closed(r.response.state)&&r.intent.purpose!=='protect'||r.intent.purpose==='protect'&&+r.response.filled>0))continue
+   if(orders.some(r=>blocksStep(r,p.kind)))continue
    const s=await this.venue(g)!.snapshot(g)
    ensure(s.tradable&&s.at<=Date.now()&&Date.now()-s.at<=10000&&s.platform===g.platform&&s.market===g.market&&s.account===g.account&&s.symbol===g.symbol&&s.environment===g.environment,'行情不可信')
    if(!this.can(g))continue

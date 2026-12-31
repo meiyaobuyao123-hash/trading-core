@@ -59,13 +59,13 @@ export class Strategy{
     const sourceChoice=raw.source?'你设定':'默认';
     if(old?.replaces)ensure(chosen===this.book.get(old.replaces,'strategies').fields.source,'启动后不能换来源，请先停止并新建');
     delete raw.source;
-    const parameters=validate(kind,raw,lines,undefined,chosen);
+    const parameters=validate(kind,raw,lines,undefined,chosen,executionPlatform);
     ensure(!this.access||this.access.permitsSource(parameters.fields),'该行情模块未开通');
     let tick:Tick|undefined;
     if(!parameters.missing.length){
       try{tick=await this.feed(parameters.fields)}catch{parameters.warnings.push('行情暂时中断，恢复后请刷新卡片')}
     }
-    const checked=tick?validate(kind,raw,lines,tick,chosen):parameters;
+    const checked=tick?validate(kind,raw,lines,tick,chosen,executionPlatform):parameters;
     checked.sources.source=sourceChoice;
     if(!tick&&!parameters.missing.length&&chosen==='binance')checked.warnings.push('当前网络无法访问或该平台没有此标的，请检查来源。');
     if(tick&&chosen==='binance'&&kind!=='alert')checked.warnings.push('仅模拟，费率沿用默认估算值。不可用此来源实盘执行。');
