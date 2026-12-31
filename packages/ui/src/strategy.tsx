@@ -35,7 +35,8 @@ function MarketNotice({row,busy,error}:{row:Row,busy:boolean,error:string}){
  const time=valid?quoteTime:last.current;
  return <p role="status">{reason}。{time?'上次成功取得报价 '+new Date(time).toLocaleString('zh-CN',{hour12:false}):'本页尚未成功取得报价'}</p>
 }
-export function Drafts({call}:{call:StrategyControl}){
+export function Drafts({call,go}:{call:StrategyControl,go?:(source:string)=>void}){
+ const [cards,showCards]=useState<Row[]>([])
  const [rows,set]=useState<Row[]>([]),[id,choose]=useState(''),[error,report]=useState(''),[note,hint]=useState(''),[busy,lock]=useState(false),[delayed,delay]=useState(false);
  const active=useRef(false);
  useEffect(()=>{
@@ -43,7 +44,7 @@ export function Drafts({call}:{call:StrategyControl}){
    const refresh=async()=>{
      if(closed||running||active.current)return;
      running=true;
-     try{const r=await call({op:'list'});if(!closed&&!active.current){set(r.items);report('')}}
+     try{const r=await call({op:'list'});if(!closed&&!active.current){set(r.items);showCards(r.cards??[]);report('')}}
      catch{if(!closed&&!active.current)report('无法同步，请稍后再试')}
      finally{running=false}
    };
@@ -56,6 +57,11 @@ export function Drafts({call}:{call:StrategyControl}){
  const list=group==='待确认'?pending:running
  const row=list.find(r=>r.id===id)??list[0];
  const tabs=<div className="s7 ma-tabs">{(['待确认','运行中'] as const).map(n=><button key={n} aria-pressed={n===group} onClick={()=>{switchTab(n);hint('')}}>{n} · {n==='待确认'?pending.length:running.length}</button>)}</div>
+ const card=cards[0]
+ if(card&&!row)return <aside className="ma-cards" aria-label="待确认"><section><h3>{card.name} · {card.connected?'已连接':'需要连接'}</h3>
+ <p>{card.connected?'请回到提问的会话发送下面这句话。':'只在 Mac 的系统安全窗口填写，连接后在原对话继续。'}</p>
+ {card.connected?<><p>{card.name}已连接，请继续</p><button onClick={()=>void navigator.clipboard.writeText(card.name+'已连接，请继续').then(()=>hint('已复制，请在原会话发送'),()=>hint('请手动复制'))}>复制继续提问的内容</button></>:<button className="tc-primary" onClick={()=>go?.(card.source)}>去连接</button>}
+ <button onClick={()=>void call({op:'dismissCard',id:card.id}).then(()=>showCards(cards.slice(1)),()=>hint('请重试'))}>关闭</button>{note}</section></aside>
  if(!row&&!error&&rows.length)return <aside className="ma-cards">{tabs}<section>暂无{group}的卡片</section></aside>
  if(!row&&!error)return null;
  if(!row)return <aside className="ma-cards" role="status">{error}</aside>;

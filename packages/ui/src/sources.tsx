@@ -95,13 +95,18 @@ export function SourceDialog({which,call,env,close,guide}:{which:'FT'|'TF',call:
   const timer=setInterval(update,1000);
   return ()=>{done=true;clearInterval(timer)}
  },[step,ft,call]);
+ const [shareNew,shareChoice]=useState(false)
+ useEffect(()=>{let closed=false;if(last)void call({op:'privacy'}).then(v=>{
+   if(!closed)shareChoice(!v.explicitOff&&!(ft?selected.map(id=>'ft-'+id):['fund']).some(id=>v.accounts?.[id]===false))
+ },()=>{});return ()=>{closed=true}},[last,call,ft,selected])
  async function finish(){
   pending(true);
   try{
    if(ft){
+     for(const ref of selected)await call({op:'shareOne',id:'ft-'+ref,enabled:shareNew,approved:true})
      await call({op:'save',port:Number(port),selected});
      try{await call({op:'quotesConnect',port:Number(port)})}catch{fail('已保存账户，但行情未连接。请在设置中检查。');return}
-   }else await call({op:'accept'});
+   }else {await call({op:'shareOne',id:'fund',enabled:shareNew,approved:true});await call({op:'accept'})}
    saved.current=true;changed();close()
   }catch{fail('未能保存，请重新连接')}finally{pending(false)}
  }
@@ -121,6 +126,7 @@ export function SourceDialog({which,call,env,close,guide}:{which:'FT'|'TF',call:
  <ul className="tc-perms"><li>基金持仓和收益<b>读取</b></li><li>申购、赎回、撤单<span>不使用</span></li></ul></>:step===3?<><p>打开同花顺 App，扫描本机原生窗口中的二维码，在手机上确认授权，然后回到这里。</p>
  <p role="status">{status} · 剩余 {left} 秒</p></>:<><p>同花顺基金 · 爱基金场外基金</p>
  <p className="tc-warning">同花顺授予的权限本身包含交易能力。MoneyAgent 只放行读取，不使用交易权限。</p><p>凭证保存在本机钥匙串。</p></>}
+ {last&&<label><input type="checkbox" checked={shareNew} onChange={e=>shareChoice(e.currentTarget.checked)}/> 允许 Agent 查看余额与持仓。问到资产时，这些数据会发送给 DeepSeek。</label>}
  </div><footer><button disabled={busy} onClick={close}>取消</button>
  {step>2&&!last&&<button onClick={()=>{stepTo(2);fail('');void call({op:'cancelScan'}).catch(()=>{})}}>上一步</button>}
  {last?<button className="tc-primary" disabled={busy||(ft&&!selected.length)} onClick={()=>void finish()}>{ft?'保存':'保存到钥匙串'}</button>:

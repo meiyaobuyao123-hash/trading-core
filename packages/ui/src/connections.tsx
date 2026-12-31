@@ -37,7 +37,13 @@ export function Connections({options,portfolio,active,start,manage,other,assets=
   }catch{fail(browser?'请在 Mac 客户端安全填写。':'未完成校验，请检查网络、额度与填写内容。')}finally{wait(false)}
  }
  const rows:SourceId[]=['hyperliquid','binance','okx',...(assets?['futu' as const]:[]),'fund']
- const caps=[['加密公开行情',true],['模拟盘与提醒',true],['判断记录',true],['A 股行情',connected('ths')],['港股和美股',connected('futu')],['大户动向',connected('ht')],['账户概况',snap.access?.enabled&&active.length>0||snap.access?.securities&&(portfolio.opend?.configured||connected('fund'))]]
+ const accounts=[...active.map(c=>({id:c.id,label:c.alias,legacy:snap.access?.enabled})),...(portfolio.opend?.items??[]).filter((a:Row)=>a.ref).map((a:Row)=>({id:'ft-'+a.ref,label:'富途 · '+a.suffix,legacy:snap.access?.securities})),...(connected('fund')?[{id:'fund',label:'同花顺基金',legacy:snap.access?.securities}]:[])]
+ const isShared=(a:Row)=>snap.access?.accounts?.[a.id]??a.legacy??false
+ async function grant(id:string,enabled:boolean){
+    wait(true)
+    try{await portal?.sources?.({op:'shareOne',id,enabled,approved:true});await check()}catch{fail('未能更改共享范围，请重试')}finally{wait(false)}
+ }
+ const caps:[string,boolean][]=[['加密公开行情',true],['模拟盘与提醒',true],['判断记录',true],['A 股行情',connected('ths')],['港股和美股',connected('futu')],['大户动向',connected('ht')],['账户概况',accounts.some(isShared)]]
  const source=chosen&&sources[chosen]
  return <div className="v73-grid">
  <div>{!assets&&<>
@@ -52,6 +58,9 @@ export function Connections({options,portfolio,active,start,manage,other,assets=
  <div className="v73-box">{rows.map(id=><div className="v73-account" key={id}><Mark id={id}/><div><b>{sources[id].name}</b><small>{sources[id].ability}</small></div>
  <small>{portfolio.error&&['futu','fund'].includes(id)?'状态未更新':connected(id)?'已连接':'未连接'}</small>
  <button onClick={e=>{const a=active.find(c=>c.venue===id);if(a)manage(a.id);else open(id,e.currentTarget)}}>{connected(id)?'管理':sources[id].mode}</button></div>)}</div>
+ {!browser&&!!accounts.length&&snap.access&&<section className="v73-box"><h3>允许 Agent 查看余额与持仓</h3><p>问到资产时，这些数据会发送给 DeepSeek。</p>
+ {accounts.map(a=><label key={a.id}><input type="checkbox" disabled={busy} checked={isShared(a)} onChange={e=>void grant(a.id,e.currentTarget.checked)}/>{a.label}</label>)}
+ {!chosen&&error&&<p role="alert">{error}</p>}</section>}
  </div>
  <aside>{assets?<div className="k7"><h3>模拟盘总资产 · USDC</h3><h2>{displayMoney(paper.balance?Number(paper.balance.cash)+Number(paper.balance.floating):null)}</h2><button onClick={()=>window.dispatchEvent(new Event('ma:paper'))}>查看模拟资产</button></div>:<div className="k7 v73-abilities"><header>Agent 可以使用<strong>{caps.filter(([,ok])=>ok).length} / {caps.length}</strong></header>
  {caps.map(([name,ok])=><div key={name}><span>{name}</span><small>{ok?'可用':'未启用'}</small></div>)}</div>}

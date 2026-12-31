@@ -207,6 +207,14 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
   useEffect(() => { options.onPage?.(page); }, [page]);
 
   const extra=options.portal?.sources;
+  const [shareDraft,allowDraft]=useState(false);
+  const [canShare,enableChoice]=useState(false);
+  useEffect(()=>{
+    if(wizard!==4||!extra||options.portal?.handoff)return;
+    let stale=false;enableChoice(false);allowDraft(false);
+    void extra({op:'privacy'}).then(v=>{if(!stale){allowDraft(v.explicitOff!==true);enableChoice(true)}},()=>{});
+    return ()=>{stale=true};
+  },[wizard,extra]);
   const [more,setMore]=useState<''|'FT'|'TF'>('');
   const [stocks,setStocks]=useState(false);
   const portfolio=useAccounts(extra,page==='assets'||page==='exchanges');
@@ -367,7 +375,7 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
       </header>
       {!online && <div className="tc-offline" role="status">当前离线。保留的数据可能已经过期，网络恢复后会重新校验。</div>}
       <div className="tc-stage">
-        {page==='agent'&&options.portal?.strategy&&<Drafts call={options.portal.strategy}/>}
+        {page==='agent'&&options.portal?.strategy&&<Drafts call={options.portal.strategy} go={k=>{setPage("exchanges");if(k==="ths"||k==="ht"||k==="futu")choose(k)}}/>}
         <div ref={pane} className="tc-agent" aria-hidden={page!=='agent' || modal}/>
         {page!=='agent' && <main className="tc-main" key={page}>
           {page==='events'&&options.portal?.strategy&&<PaperPanel view={page} call={options.portal.strategy} inbox={<WatchPanel page="events" call={options.portal.strategy} go={()=>setPage('agent')}/>}/>}
@@ -492,6 +500,7 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
         {busy&&<div className="tc-skeleton" aria-label="正在校验"><div/><div/></div>}</>}
       {wizard===4 && draft && <>
         <h3>连接可用，请核对后保存</h3>
+        {extra&&!options.portal?.handoff&&<label><input type="checkbox" disabled={!canShare} checked={shareDraft} onChange={e=>allowDraft(e.currentTarget.checked)}/> 允许 Agent 查看余额与持仓。问到资产时，这些数据会发送给 DeepSeek。</label>}
         <dl className="tc-confirm">
           <div><dt>名称</dt><dd>{draft.input.alias}</dd></div>
           <div><dt>账户</dt><dd>{names[draft.input.venue]} · {kindNames[draft.input.kind]}</dd></div>
@@ -506,7 +515,7 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
         {wizard===2||wizard===3 ? <button disabled={busy} onClick={()=>setWizard(wizard-1)}>上一步</button> : <button onClick={cancel}>取消</button>}
         {wizard<3 && <button className="tc-primary" disabled={!input.alias.trim() || (wizard===2 && hl && !/^0x[a-fA-F0-9]{40}$/.test(input.address??''))} onClick={()=>setWizard(wizard+1)}>下一步</button>}
         {wizard===3 && <button className="tc-primary" disabled={busy} onClick={validate}>{busy?'正在校验…':input.venue==='hyperliquid'?'读取公开账户':'打开安全输入面板'}</button>}
-        {wizard===4 && draft && <button className="tc-primary" disabled={busy} onClick={() => void run(async () => { apply(await bridge.save(draft.id)); setWizard(0); setDraft(null); setSelected('all'); setPage('exchanges'); setEnvironment(draft.input.environment); })}>{busy?'保存中…':draft.input.venue==='hyperliquid'?'保存观察地址':'保存到钥匙串'}</button>}
+        {wizard===4 && draft && <button className="tc-primary" disabled={busy} onClick={() => void run(async () => { if(extra&&!options.portal?.handoff)await extra({op:'shareOne',id:draft.id,enabled:shareDraft,approved:true});apply(await bridge.save(draft.id)); setWizard(0); setDraft(null); setSelected('all'); setPage('exchanges'); setEnvironment(draft.input.environment); })}>{busy?'保存中…':draft.input.venue==='hyperliquid'?'保存观察地址':'保存到钥匙串'}</button>}
       </footer>
     </section></div>}
     {disconnect && <div className="tc-overlay"><section className="tc-dialog" role="dialog" aria-modal="true" aria-label="确认断开">

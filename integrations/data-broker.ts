@@ -58,6 +58,11 @@ const service=new Service(root,store,fetch,()=>queue.clear());
 let extra:Providers|undefined;
 function providers(){return extra??=new Providers(root,synthetic)}
 const ready=service.init().catch(()=>{service.unavailable()});
+function dataState(){
+ const info=service.status()
+ return {ths:{connected:service.connected()&&permitted('cn_stock'),reason:info.state,checked:info.checked??null},
+ ...providers().connectivity(permitted('futu'))}
+}
 let dialog=false;
 async function control(action:string){
   await ready;
@@ -96,6 +101,9 @@ function lines(input:NodeJS.ReadableStream,output:NodeJS.WritableStream,admin=fa
         void control(a.method).then(result=>send(id,{result}),()=>send(id,{error:'同花顺操作未完成'}));
         return;
       }
+      if(a.method==='source_status'&&Object.keys(a.args).length===0){
+        void ready.then(()=>{subscribed=true;const result=dataState();lastSources=JSON.stringify(result);send(id,{result})});return
+      }
       if(a.method==='cancel'&&Object.keys(a).length===2){queue.cancel(id);return}
       guard(Object.keys(a).length===3);
       if((/^cn_/.test(a.method)&&!permitted('cn_stock'))||(/^sec_/.test(a.method)&&!permitted('futu'))){send(id,{error:'该行情模块未开通'});return}
@@ -115,8 +123,12 @@ function lines(input:NodeJS.ReadableStream,output:NodeJS.WritableStream,admin=fa
     pending=drop?Buffer.alloc(0):chunk.subarray(start);
   });
 }
-let last='';
+let last='',lastSources='',subscribed=false;
 setInterval(()=>{
+  const info=subscribed?dataState():null,signature=JSON.stringify(info);
+  if(subscribed&&lastSources!==signature&&outgoing.writableLength<16384){
+    outgoing.write(JSON.stringify({event:'source-state',result:info})+'\n');lastSources=signature
+  }
   const current=JSON.stringify(service.status());
   if(last!==current){last=current;process.stdout.write(JSON.stringify({result:service.status()})+'\n')}
 },300).unref();

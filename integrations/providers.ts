@@ -37,6 +37,12 @@ export class Providers{
   this.tracker=new Tracker(root,()=>synthetic?Promise.resolve(undefined):credential('hypertracker','read'));
   if(!synthetic){void this.reconnect();setInterval(()=>void this.reconnect(),30000).unref()}
  }
+ connectivity(futu:boolean){
+   return {
+    ht:{connected:!!this.prefs.get('ht'),reason:this.state,checked:null},
+    futu:{connected:futu&&!!this.prefs.get('port'),reason:this.opend.connected?'已连接':'OpenD 未连接',checked:null}
+   }
+ }
  private async reconnect(){
   const port=this.prefs.get('port');
   if(this.busy||!port||this.opend.connected||this.synthetic)return;

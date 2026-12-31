@@ -87,12 +87,13 @@ export class Service {
    this.file=join(root,'logs','ths-check.json');
  }
  unavailable(){this.info={state:'offline'}}
+ connected(){return !!this.api}
  status(){
    if(this.info.state==='daily'&&this.limits.blockedDay&&this.limits.blockedDay!==dateBJ(Date.now())){
      this.limits.blockedDay='';
      this.info={state:this.api?'ready':'empty'};
    }
-   return {...this.info}
+   return {...this.info,connected:this.connected()}
  }
  private mark(){
    if(!existsSync(this.attempted))writeFileSync(this.attempted,'1',{mode:0o600,flag:'wx'});

@@ -34,7 +34,7 @@ export class Holdings{
        try{
          if(!this.source.connected)await this.source.open('127.0.0.1',cfg.port);
          const items=[];
-         for(const key of cfg.selected)items.push(await this.source.view(key));
+         for(const key of cfg.selected)items.push({...await this.source.view(key),ref:key});
          if(g===this.generation)this.assets={items,state:'已连接',at:new Date().toISOString()}
        }catch{
          if(g===this.generation)this.assets={...this.assets,state:'数据已过期，正在重新连接',stale:true}

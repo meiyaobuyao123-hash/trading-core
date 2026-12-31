@@ -28,3 +28,24 @@ it('只隔离成对模拟种子，保留相同条件的用户提醒、原始通�
  }
  }finally{rmSync(dir,{recursive:true,force:true})}
 })
+import {SourceSessions} from '../src/strategy/source-sessions.js'
+it('同一对话只弹一次，连接失效不反复推送，退出后改变状态仅提醒原会话一次',()=>{
+ const dir=realpathSync(mkdtempSync(join(tmpdir(),'cards14-')))
+ try {
+   const one=new Book(dir),a=new SourceSessions(one)
+   expect(a.update('q',[])).toEqual([])
+   expect(a.request('q','ths')).toBe(true)
+   expect(a.request('q','ths')).toBe(false)
+   expect(a.request('second','ths')).toBe(true)
+   expect(()=>a.request('q','arbitrary' as any)).toThrow()
+   one.close()
+   const two=new Book(dir),b=new SourceSessions(two)
+   expect(b.update('q',['ths'])).toEqual([{source:'ths',connected:true}])
+   expect(b.update('q',['ths'])).toEqual([])
+   expect(b.pending().map(x=>x.connected)).toEqual([false,true])
+   b.finish(Number(b.pending()[1].id))
+   expect(b.request('q','ths')).toBe(false)
+   expect(b.update('q',[])).toEqual([{source:'ths',connected:false}])
+   two.close()
+ }finally{rmSync(dir,{recursive:true})}
+})

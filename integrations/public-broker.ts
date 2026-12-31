@@ -77,9 +77,13 @@ async function quote(f:Fields){
   live?.listen(key,row.coin??f.symbol,frame);
   return frame;
 }
+import {SourceSessions} from '../packages/core/src/strategy/source-sessions.js'
+import {groups} from '../packages/core/src/registry.js'
+let sessions:SourceSessions|undefined;
 let engine:Strategy|undefined;
 if(process.argv[2]){
   try{engine=new Strategy(new Book(process.argv[2]),quote,(f,t,m)=>f.source==='binance'?catalog.frame(f,m):market.history(t.coin??f.symbol,m?'1m':f.window??'1h'),(f,t)=>market.depth(t.coin??f.symbol));
+    sessions=new SourceSessions(engine.book);
     if(access){
       engine.attach(access);
       let previous=access.state();
@@ -104,7 +108,9 @@ if(process.argv[2]){
       seq=message.seq;
       ensure(Number.isSafeInteger(seq)&&seq>0);
       ensure(engine,'策略数据库不可用，请先核对备份');
-      const result=message.input.op==='publicStatus'?await catalog.call('status',{}):await engine.control(message.input);
+      if(message.input.op==='dismissCard'){sessions?.finish(message.input.id);process.stdout.write(JSON.stringify({seq,result:{ok:true}})+'\n');return}
+      const result:any=message.input.op==='publicStatus'?await catalog.call('status',{}):await engine.control(message.input);
+      if(message.input.op==='list'||message.input.op==='events')result.cards=sessions?.pending()??[];
       process.stdout.write(JSON.stringify({seq,result})+'\n');
     }catch(e){
       const reason=String((e as Error).message);
@@ -116,6 +122,18 @@ for(const fd of [3,4])ensure(fstatSync(fd).isFIFO());
 // Poll the inherited FIFOs through libuv, without a pending blocking file read on exit.
 const input=new Socket({fd:3,readable:true,writable:false});
 const output=new Socket({fd:4,readable:false,writable:true});
+let observing=false,checking=false,lastAccount:boolean|undefined;
+setInterval(async()=>{
+ if(!observing||checking||!ask||output.writableLength>16384)return;
+ checking=true;
+ try{
+  const info:any=await summary('availability');
+  if(typeof info?.connected==='boolean'&&info.connected!==lastAccount){
+    lastAccount=info.connected;
+    output.write(JSON.stringify({event:'source-state',result:{account:{connected:lastAccount}}})+'\n')
+  }
+ }catch{/* Keep the prior scope on a transient pipe outage. */}finally{checking=false}
+},900).unref();
 function send(id:string,data:unknown){
   const line=JSON.stringify({id,instance,...data as object})+'\n';
   if(output.writableLength>max*8)process.exit(1);
@@ -132,6 +150,27 @@ async function handle(row:Buffer){
     }
     ensure(!access||access.continuing()||['strategy_stop','strategy_pause','strategy_status'].includes(item.method),'授权受限，请核对或续费');
     if(access&&item.method.startsWith('market.')&&(item.args?.source==='binance'||['market.search','market.session','market.positioning','market.options','market.rank'].includes(item.method)))ensure(access.module('binance'),'未开通该行情模块');
+    if(item.method==='source_account'){
+      shape(item.args,[]);
+      return active.add(id,async()=>{observing=true;const response:any=await summary('availability');return {connected:response?.connected===true}},r=>send(id,r))
+    }
+    if(item.method==='source_card_status'){
+      shape(item.args,['source','connected'])
+      ensure(groups.includes(item.args.source)&&typeof item.args.connected==='boolean')
+      sessions?.status(item.args.source,item.args.connected)
+      return send(id,{result:{ok:true}})
+    }
+    if(item.method==='source_session'){
+      ensure(sessions,'策略服务未启动');
+      const {session,connected}=item.args;shape(item.args,['session','connected'])
+      ensure(Array.isArray(connected)&&connected.length<=4&&connected.every((k:any)=>groups.includes(k)),'无效连接状态');
+      return send(id,{result:{changes:sessions.update(session,connected)}})
+    }
+    if(item.method==='data_sources'){
+      ensure(sessions,'策略服务未启动')
+      const {session,source}=item.args;shape(item.args,['session','source'])
+      return send(id,{result:{shown:sessions.request(session,source)}})
+    }
     if(item.method==='account_overview'){
       shape(item.args,['section']);
       const section=item.args.section??'all';
