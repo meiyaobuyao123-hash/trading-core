@@ -16,6 +16,7 @@ export function fixture(platform:Platform, dir=':memory:', restore=false){
  const notes:string[]=[],remote=new Map<string,Receipt>(),calls:Order[]=[],orphans:string[]=[]
  const rules:Partial<Rules>={}
  const api:Venue={
+  async isolate(){},
   async snapshot(g){
    if(state.down)throw Error('simulated-offline')
    return {at:state.now,rulesAt:state.now,serverTime:state.now+state.offset,price:'10',tick:'0.01',step:'1',minimum:'10',

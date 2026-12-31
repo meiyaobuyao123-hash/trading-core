@@ -29,6 +29,10 @@ for(const market of ['perp','spot'] as const)it('Binance '+market+' signed form 
    const u=new URL(r.url),q=u.searchParams
    expect(verify(null,Buffer.from(u.search.slice(1).split('&signature=')[0]),publicKey,Buffer.from(q.get('signature')!,'base64'))).toBe(true)
    expect(q.get('recvWindow')).toBe('5000')
+   if(/\/(openOrders|openAlgoOrders|positionRisk)$/.test(u.pathname))return {body:[],status:200,headers:new Headers()}
+   if(u.pathname.endsWith('/leverage'))return {body:{symbol:'ETHUSDT',leverage:1},status:200,headers:new Headers()}
+   if(u.pathname.endsWith('/marginType'))return {body:{code:200},status:200,headers:new Headers()}
+   if(u.pathname.endsWith('Trades'))return {body:[{orderId:33,id:1,qty:'2',price:'10',commission:'0.004',commissionAsset:'USDT'}],status:200,headers:new Headers()}
    const body=u.pathname.endsWith('Restrictions')?good:u.pathname.endsWith('dual')?{dualSidePosition:false}:u.pathname.endsWith('Margin')?{multiAssetsMargin:false}:u.pathname.endsWith('/test')?{}:
     q.has('clientAlgoId')?{algoStatus:'NEW',algoId:34}:q.get('side')==='BUY'?{status:'FILLED',orderId:33,avgPrice:'10',executedQty:'2'}:{status:'NEW',orderId:35}
    if(q.has('newClientOrderId')||q.has('clientAlgoId'))sent.push(u)

@@ -23,13 +23,14 @@ it('API wallet ownership, signed order and reduce-only protection via isolated b
    expect(expiresAfter-nonce).toBe(15000)
    const sig=Buffer.from(s.r.slice(2)+s.s.slice(2),'hex')
    expect(secp256k1.verify(sig,agentDigest(actionHash(action,nonce,expiresAfter),true),pub,{prehash:false})).toBe(true)
+   if(action.type==='updateLeverage'){expect(action.isCross).toBe(false);return {status:200,headers:new Headers(),body:{status:'ok'}}}
    const o=action.orders[0]
    requests.push(o)
    if(!o.r)x.state.qty=o.s
    body={status:'ok',response:{data:{statuses:[o.r?{resting:{oid:2}}:{filled:{totalSz:o.s,avgPx:o.p,oid:1}}]}}}
   }else{
    expect(b.user).toBe(owner)
-   body=b.type==='extraAgents'?[{address:wallet,validUntil:x.state.now+900000000}]:b.type==='userFees'?{userCrossRate:'0.001'}:{withdrawable:'500'}
+   body=b.type==='orderStatus'?{status:'order',order:{status:'filled',order:{oid:1}}}:b.type==='userFills'?[{oid:1,tid:4,sz:'2',px:'10',fee:'0.001',feeToken:'USDC'}]:b.type==='extraAgents'?[{address:wallet,validUntil:x.state.now+900000000}]:b.type==='userFees'?{userCrossRate:'0.001'}:{withdrawable:'500'}
   }
   return {body,headers:new Headers(),status:200}
  }

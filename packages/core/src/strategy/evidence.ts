@@ -42,6 +42,12 @@ export function human(fields:Fields,field:string,lines:string[]){
       if(/本金|保证金|仓位价值|名义/.test(line))return (/本金|保证金/.test(line)!==/仓位价值|名义/.test(line))&&
         ((val==='margin')===/本金|保证金/.test(line))?original:undefined;
     }else{
+      // 数量乘限价必须等于该笔本金，不能把止损或代码中的数字当作本金。
+      if(field==='amount'&&fields.market==='us_stock'&&fields.orderType==='limit'&&fields.action==='buy'){
+        const shares=line.match(/买(?:入)?\s*(\d+)\s*股\s*([a-z][a-z\d-]*)[，,\s]+限价\s*(\d+(?:\.\d+)?)(?=$|[，,\s。])/)
+        if(shares&&'US.'+shares[2].toUpperCase()===fields.symbol&&new Decimal(shares[3]).eq(fields.limitPrice)&&
+          new Decimal(shares[1]).mul(shares[3]).eq(val))return original
+      }
       const matches=[...line.matchAll(/(?:本金|金额|仓位价值|名义|投入|每次|首单|首笔|用|就按你说的|买入|加仓|改成|换成)?\s*(\d+(?:\.\d+)?)\s*(?:usdc|美元|刀|u\b)?/g)].filter(m=>{
         const before=line.slice(0,m.index).trimEnd(),after=line.slice(m.index!+m[0].length).trimStart();
         if(/^[%.:倍格次元天年月日分秒到至-]|^x\b/.test(after)||/(?:[:.到至-]|价格|止损|止盈|涨到|跌到|现价|单价|上限|下限)$/.test(before))return false;

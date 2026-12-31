@@ -1,6 +1,7 @@
+import Decimal from 'decimal.js'
 import {createHmac} from 'node:crypto'
 import {ensure} from '../../market/metrics.js'
-import {initial,number,type Grant,type Order,type Receipt} from '../types.js'
+import {initial,resting,number,type Grant,type Order,type Receipt} from '../types.js'
 import {BoundVenue,route,receipt,type Context,type Wire} from './transport.js'
 const allowed=[
  ...['public/time','public/instruments','account/config','account/balance','account/positions','account/trade-fee','account/leverage-info','trade/order','trade/orders-pending','trade/orders-history','trade/fills','trade/order-algo','trade/orders-algo-pending','trade/orders-algo-history'].map(x=>'GET /api/v5/'+x),
@@ -68,10 +69,28 @@ export class Okx extends BoundVenue{
   const data=await this.request('GET',sl?'/api/v5/trade/order-algo':'/api/v5/trade/order',{instId:this.c.symbol,[sl?'algoClOrdId':'clOrdId']:target.id})
   if(data===null)return null
   const map={live:'pending',partially_filled:'partial',filled:'filled',canceled:'cancelled',order_failed:'rejected'} as const
-  ensure(Object.hasOwn(map,data.state),'等待核实实际成交')
-  if(row!==target)return initial(data.state==='canceled'?'cancelled':'unknown')
-  const qty=number(data.accFillSz||'0',true).mul(g.market==='perp'?this.c.ctVal:1)
-  return receipt(map[data.state as keyof typeof map],sl?data.algoId:data.ordId,qty.toFixed(),data.avgPx||'0',String(data.fee||'0').replace(/^-/,''))
+  let actual=data,childId:string|undefined
+  if(sl&&data.state==='effective'){
+   const ids=Array.isArray(data.ordIdList)&&data.ordIdList.length?data.ordIdList:[data.ordId]
+   ensure(ids.length===1&&/^[1-9][0-9]*$/.test(String(ids[0])),'必须核对实际委托')
+   childId=String(ids[0])
+   actual=await this.request('GET','/api/v5/trade/order',{instId:this.c.symbol,ordId:childId})
+   ensure(actual&&String(actual.ordId)===childId,'实际委托编号不匹配')
+  }
+  ensure(Object.hasOwn(map,actual.state),'等待核实实际成交')
+  if(row!==target)return initial(actual.state==='canceled'?'cancelled':'unknown')
+  const qty=number(actual.accFillSz||'0',true).mul(g.market==='perp'?this.c.ctVal:1)
+  const currency=actual.feeCcy
+  const raw=number(String(actual.fee||'0').replace(/^-/,'')||'0',true)
+  const base=g.market==='spot'&&currency===g.symbol
+  let fee=raw
+  if(raw.gt(0)&&base)fee=fee.mul(number(actual.avgPx))
+  else if(raw.gt(0)&&currency!=='USDT'){
+   ensure(currency&&this.ctx.feeRate,'手续费币种不明')
+   fee=fee.mul(number(await this.ctx.feeRate(currency)))
+  }
+  return {...receipt(map[actual.state as keyof typeof map],sl?data.algoId:actual.ordId,qty.toFixed(),actual.avgPx||'0',fee.toFixed()),
+    ...(childId?{childId}:{}),...(currency?{feeCurrency:currency}:{}),...(base&&target.intent.side==='buy'?{baseFee:raw.toFixed()}:{} )}
  }
  async place(g:Grant,row:Order,signal:AbortSignal):Promise<Receipt>{
   this.check(g)
@@ -87,7 +106,7 @@ export class Okx extends BoundVenue{
   const base={instId,tdMode:perp?'isolated':'cash',side:i.side,sz:perp?contracts(i.qty,this.c):i.qty,...(perp&&i.purpose!=='open'?{reduceOnly:true}:{})}
   const sl=i.purpose==='protect'
   const args=sl?{...base,algoClOrdId:row.id,ordType:'conditional',slTriggerPx:i.price,slTriggerPxType:perp?'mark':'last',slOrdPx:'-1'}:
-   {...base,clOrdId:row.id,ordType:g.kind==='grid'?'limit':'ioc',px:i.price}
+   {...base,clOrdId:row.id,ordType:resting(g,i)?'limit':'ioc',px:i.price}
   const ack=await this.request('POST',sl?'/api/v5/trade/order-algo':'/api/v5/trade/order',args,signal,expires)
   if(ack.refused)return initial('rejected')
   ensure(sl?ack.algoId:ack.ordId,'缺少委托编号')

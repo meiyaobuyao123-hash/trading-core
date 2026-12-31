@@ -18,6 +18,12 @@ export function preview(kind:string,f:Fields,t:Tick):Fields{
   const result:Fields={mark:price.toString(),time:new Date(t.at).toISOString(),source:t.source,asset:t.asset,ratePct:t.hourlyPct};
   if(alert)return t.source==='binance'?{...result,kind:t.kind,region:t.region,session:t.session,identity:t.identity,symbol:t.symbol}:result;
   ensure(t.source===(f.source??'hyperliquid'),'模拟行情来源不一致');
+  if(t.source==='富途'&&['us_stock','hk_stock'].includes(f.market)){
+    const basis=new D(f.limitPrice??t.mark)
+    ensure(basis.gt(0)&&lev.eq(1),'请核对股价和杠杆')
+    const quantity=new D(f.amount??0).div(basis).floor()
+    return {...result,currency:f.market==='us_stock'?'USD':'HKD',quantity:quantity.toFixed(),amount:quantity.mul(basis).toFixed()}
+  }
   const minimum=D.max(11,t.minimum??11)
   if(t.source==='binance'){
     ensure(t.step&&t.minimum&&t.kind==='crypto'&&t.identity&&t.symbol===f.symbol+'USDT'&&Number.isInteger(n)&&n>=0&&n<=12,'币安交易规格不完整');

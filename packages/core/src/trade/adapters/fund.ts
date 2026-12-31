@@ -1,5 +1,5 @@
 import {ensure} from '../../market/metrics.js'
-import {initial,number,type Grant,type Order,type Receipt} from '../types.js'
+import {initial,number,type Grant,type Intent,type Order,type Receipt} from '../types.js'
 import {route,BoundVenue,type Wire,type Context} from './transport.js'
 
 const base='https://trade.5ifund.com'
@@ -51,6 +51,13 @@ export class Fund extends BoundVenue{
   ensure(res.status===200&&String(res.body?.code)==='0'&&res.body?.data,'请到同花顺核对，不能自动重试')
   return res.body.data
  }
+ verifyFundExit(g:Grant,i:Intent){
+  const f=this.facts
+  checkFund(f,this.ctx.time())
+  ensure(f.kind===g.kind&&g.hash===f.hash&&g.symbol===f.code&&i.side==='sell'&&i.attempt===0,'需要本笔确认')
+  ensure(f.kind==='redeem'?i.purpose==='reduce'&&number(i.qty).eq(f.amount)&&number(i.qty).lte(f.available):
+    f.kind==='revoke'&&i.purpose==='cancel'&&i.target===f.serial,'可赎回份额或原交易流水不符')
+ }
  async preflight(){
   const {code:fundCode,account:transactionAccountId,amount:applicationAmount,kind,serial}=this.facts
   if(kind==='revoke')return this.request('detail',{appSheetSerialNo:serial})
@@ -65,6 +72,7 @@ export class Fund extends BoundVenue{
   ensure((f.kind==='subscribe'&&row.intent.purpose==='open'&&number(row.intent.price).mul(row.intent.qty).eq(f.amount))||
     (f.kind==='redeem'&&row.intent.purpose==='reduce'&&number(row.intent.qty).eq(f.amount))||
     (f.kind==='revoke'&&row.intent.purpose==='cancel'),'交易与授权不一致')
+  if(f.kind!=='subscribe')this.verifyFundExit(g,row.intent)
   this.consumed=true
   if(f.kind==='revoke'){
    const detail=await this.request('detail',{appSheetSerialNo:f.serial},signal)

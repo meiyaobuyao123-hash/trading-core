@@ -44,7 +44,11 @@ export class Strategy{
     const executionPlatform=selectPlatform(raw,lines)??old?.executionPlatform
     delete raw.executionPlatform
     const stock=String(raw.market).endsWith('_stock');
-    ensure(!stock||kind==='alert','股票策略将在后续版本提供，目前可以设置提醒');
+    if(stock&&kind!=='alert'){
+      ensure(executionPlatform==='futu'&&['us_stock','hk_stock'].includes(raw.market)&&
+        (kind==='order'&&['single','trailing'].includes(raw.kind??'single')||kind==='recurring'),'仅支持富途股票单笔、移动止损或定投草稿')
+      if(raw.market==='us_stock'&&/^[A-Z][A-Z0-9-]{0,12}$/.test(raw.symbol))raw.symbol='US.'+raw.symbol
+    }
     const fixed=raw.market==='cn_stock'?'同花顺':'富途'
     const chosen=raw.source??old?.fields?.source??(stock?fixed:this.defaultSource());
     ensure(stock?chosen===fixed:['hyperliquid','binance'].includes(chosen),'该来源没有这个市场，请换一个');
@@ -72,7 +76,7 @@ export class Strategy{
     if(expiry&&!alert)checked.warnings.push(expiry);
     if(alert&&tick&&current(checked.fields,tick))checked.warnings.push('条件已经满足。默认等下一次，也可以选择现在就提醒。');
     const item={...(executionPlatform?{executionPlatform}:{}),journal:this.journal.linked(session,checked.fields),...checked,...(old?.replaces?{replaces:old.replaces,previousRev:old.previousRev}:{}),id:old?.id??randomUUID(),session,kind,rev:(old?.rev??0)+1,raw:clean,state,
-      changed:Date.now(),next:checked.question??(tick?alert?'请用户在卡片上确认后开始盯盘':'请用户核对后在卡片上确认启动模拟盘':'等行情恢复，用户刷新预估')};
+      changed:Date.now(),next:checked.question??(tick&&stock&&executionPlatform==='futu'?'请核对富途草稿，未开通前不能提交':tick?alert?'请用户在卡片上确认后开始盯盘':'请用户核对后在卡片上确认启动模拟盘':'等行情恢复，用户刷新预估')};
     this.paper.warning(item);
     this.book.tx(()=>this.book.save(item));
     return this.response(item);
@@ -173,6 +177,7 @@ export class Strategy{
     const d=this.book.get(id);
     ensure(liveDraft(d)&&d.rev===rev&&Date.now()-d.changed<86400000,'草稿已更新或失效，请重新核对');
     if(op==='discard')return this.discard(d);
+    if(op==='confirm'&&d.executionPlatform==='futu')throw Error('请选择已开通的富途交易账户');
     ensure(!this.access||this.access.permitsSource(d.fields),'该行情模块未开通');
     if(op==='toggleSource'){
       ensure(!d.replaces&&['spot','perp'].includes(d.fields.market),'已启动或证券类策略不能在此切换')

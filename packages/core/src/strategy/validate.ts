@@ -61,7 +61,8 @@ export function validate(kind:string,raw:Fields,lines:string[],tick?:Tick,assign
   if(assigned==='binance'&&kind!=='alert')ensure(!raw.conditions?.some((c:Fields)=>c.source),'模拟策略不可混用来源');
   checkFields(kind,raw);
   const alert=kind==='alert'||kind==='rule'&&raw.action==='alert';
-  if(!alert){
+  const security=assigned==='富途'&&['us_stock','hk_stock'].includes(raw.market)
+  if(!alert&&!security){
     assertStrategySource(raw);
     if(lines.length)assertStrategySource(assigned==='binance'?lines[lines.length-1].replace(/币安|binance/gi,''):lines[lines.length-1]);
   }
@@ -82,9 +83,9 @@ export function validate(kind:string,raw:Fields,lines:string[],tick?:Tick,assign
     }else sources[k]=lines.some(line=>typeof f[k]==='number'?nums(line).includes(f[k]):typeof f[k]==='string'&&line.includes(f[k]))?'用户原话':'AI 建议';
   }
   fallback('market',kind==='recurring'?'spot':'perp');
-  const spot=f.market==='spot';
+  const spot=f.market==='spot'||security;
   const cn=f.market==='cn_stock',hk=f.market==='hk_stock',us=f.market==='us_stock';
-  ensure(['perp','spot'].includes(f.market)||(kind==='alert'&&(cn||hk||us)),'暂不支持这个市场');
+  ensure(['perp','spot'].includes(f.market)||security||(kind==='alert'&&(cn||hk||us)),'暂不支持这个市场');
   if(f.source!==undefined||f.regularHoursOnly!==undefined){
     ensure(!f.source||['hyperliquid','binance'].includes(f.source),'来源和标的不匹配')
     ensure(kind==='alert'&&!cn&&!hk&&!us,'请对合约和现货设置币安来源');

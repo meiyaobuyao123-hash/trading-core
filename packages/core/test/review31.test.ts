@@ -1,123 +1,168 @@
-import {afterEach,expect,it,vi} from 'vitest';
-import {Markets} from '../src/market/index.js';
-import {Network,Limiter,ORIGINS} from '../src/network.js';
-import {safeError} from '../src/errors.js';
-import {TradingService} from '../src/service.js';
-import {blank,spot,okx,synthetic,perm,snap} from './fixtures.js';
+import {it,expect} from 'vitest'
+import {fixture} from './sim15.js'
+import {initial,reviewLevels} from '../src/trade/types.js'
+import {TradeBroker} from '../src/trade/broker.js'
+import D from 'decimal.js'
 
-const names=['BTC','ETH','SOL','BNB','XRP','DOGE','ADA','AVAX','LINK','LTC'];
-const overview={source:'binance',coins:['BTC']};
-const ms=3600000,stamp=Date.parse('2026-12-26T02:51:24Z');
-const raw='123.456789012345678901';
-function mock(delay=0,broken=''){
- const calls:string[]=[];let active=0,peak=0;
- const api=new Markets(async input=>{
-  const url=new URL(String(input)),symbol=url.searchParams.get('symbol')!;
-  const method=url.pathname.split('/').at(-1)!;
-  calls.push(method);peak=Math.max(peak,++active);
-  if(delay)await new Promise(r=>setTimeout(r,delay));
-  active--;
-  const time=Date.now();
-  switch(method){
-   case 'exchangeInfo':return Response.json({symbols:names.map(c=>({symbol:c+'USDT',status:'TRADING',
-     contractType:'PERPETUAL',marginAsset:'USDT',quoteAsset:'USDT'}))});
-   case '24hr':return Response.json({symbol,lastPrice:raw,priceChangePercent:'-1.173',quoteVolume:'500',closeTime:time});
-   case 'premiumIndex':if(symbol===broken)return new Response(null,{status:503});
-     return Response.json({symbol,time,markPrice:raw,lastFundingRate:'0.0004'});
-   case 'openInterest':return Response.json({symbol,openInterest:'3'});
-   case 'fundingInfo':return Response.json([]);
-   case 'fundingRate':return Response.json([0,1,2].map(i=>({symbol,rateType:i===1?'Special':'Regular',
-     fundingTime:Number(url.searchParams.get('endTime'))-(2-i)*4*ms,fundingRate:['0.0003','0.004','-0.0001'][i]})));
-   case 'klines':return Response.json(Array.from({length:22},(_,i)=>[time-(22-i)*ms,raw,raw,'100',raw,'4',time-(21-i)*ms-1]));
-   case 'depth':return Response.json({T:time,bids:[[raw,'3']],asks:[['124','1']]});
-   default:throw Error('unknown fixture');
-  }
- });
- return {api,calls,peak:()=>peak};
-}
-afterEach(()=>{vi.useRealTimers();vi.unstubAllEnvs()});
-function fixed(){vi.useFakeTimers();vi.setSystemTime(stamp);vi.stubEnv('TZ','America/New_York')}
-it('时间包含采样时刻的本地偏移和毫秒，日汇总按 UTC',async()=>{
- fixed();const {api}=mock();
- const r=await api.query('market.overview',overview);
- expect(r.fetchedAt).toBe('2026-12-25T21:51:24-05:00');
- expect(r.items[0].asOf).toBe(r.fetchedAt);
- const q={coin:'BTC',source:'binance'};
- const k=await api.query('market.candles',{...q,interval:'1h'});
- expect(k.bars.at(-1)).toMatchObject({start:'2026-12-25T20:51:24-05:00',end:'2026-12-25T21:51:23.999-05:00'});
- expect(k.asOf).toBe(k.bars.at(-1).end);
- expect(k.asOfAgeMinutes).toBe(0);
- const f=await api.query('market.funding',q);
- expect(f.special[0].time).toBe('2026-12-25T17:51:24-05:00');
- expect(f.daily.at(-1).dayUTC).toBe('2026-12-26');
- vi.setSystemTime(Date.parse('2026-07-02T12:00:00Z'));
- expect((await mock().api.query('market.orderbook',q)).asOf).toBe('2026-07-02T08:00:00-04:00');
-});
-it('币安所有比例使用百分数，计算值八位有效数字，原价按原文返回',async()=>{
- fixed();const {api}=mock();const q={coin:'BTC',source:'binance'};
- const item=(await api.query('market.overview',overview)).items[0];
- expect(item).toMatchObject({change24hPct:'-1.173',ratePct:'0.04',hourlyPct:'0.005',annualizedPct:'43.8',markPrice:raw,openInterestUSD:'370.37037'});
- expect((await api.query('market.overview',{...overview,market:'spot'})).items[0].lastPrice).toBe(raw);
- const f=await api.query('market.funding',q);
- expect(f).toMatchObject({positivePct:'50',negativePct:'50',meanPct:'0.01',maxPct:'0.03',minPct:'-0.01',
-  hourlyPct:'0.00125',annualizedPct:'10.95'});
- expect(f.special[0].ratePct).toBe('0.4');
- expect(f.daily.at(-1)).toMatchObject({meanPct:'-0.01',totalPct:'-0.01'});
- const book=await api.query('market.orderbook',q);
- expect(book.bid).toBe(raw);expect(book.spreadPct).toBeDefined();expect(book.depth[0].distancePct).toBe('0.1');
- const k=await api.query('market.candles',{...q,interval:'1h'});
- expect(k.indicators).toMatchObject({ema20:'123.45679',volumeRatioPct:'100'});expect(k.bars[0].close).toBe(raw);
- expect(JSON.stringify([item,f,book,k])).not.toMatch(/"(?:change24h|mean|rate|annualized|positive|negative|hourly|total|volumeRatio|spreadBps|percent)":/);
-});
-it('Hyperliquid 的百分数与币安同口径，上游没有时间仍为空',async()=>{
- const api=new Markets(async()=>Response.json([{universe:[{name:'BTC'}]},[{markPx:'12.0000',oraclePx:'11.5000',
-   openInterest:'8',funding:'0.000005',prevDayPx:'10',dayNtlVlm:'500'}]]));
- const r=await api.query('market.overview',{coins:['BTC']});
- expect(r.asOf).toBeNull();expect(r.items[0]).toMatchObject({change24hPct:'20',ratePct:'0.0005',annualizedPct:'4.38',
-  markPrice:'12.0000',oraclePrice:'11.5000'});
-});
-it('十个合约，每次往返 500ms，20 秒内完成，最多四路',async()=>{
- const {api,peak,calls}=mock(500),start=performance.now();
- const r=await api.query('market.overview',{...overview,coins:names});
- const elapsed=performance.now()-start;
- console.log('ten symbols',elapsed.toFixed(1),'ms, peak',peak(),'requests',calls.length);
- expect(elapsed).toBeLessThan(20000);expect(peak()).toBe(4);expect(r.items).toHaveLength(10);
-},26000);
-it('周期单独缓存 1 小时，报价仍在 5 秒后更新',async()=>{
- fixed();const {api,calls}=mock();
- for(const elapsed of [0,6000,ms-7000,ms+1]){
-  vi.setSystemTime(stamp+elapsed);
-  await api.query('market.overview',overview);
-  expect(calls.filter(x=>x==='fundingRate')).toHaveLength(elapsed>=ms?2:1);
+function spot(){
+ const f=fixture('binance',':memory:',true)
+ Object.assign(f.grant,{market:'spot',kind:'dca'})
+ f.broker.db.limits('crypto',[500,2000,200,3,10])
+ f.broker.confirm(f.grant)
+ f.rules.step='0.001'
+ const place=f.api.place.bind(f.api)
+ f.api.place=async (g,r,s)=>{
+  const locked=f.calls.filter(c=>c.intent.purpose==='protect'&&f.remote.get(c.id)?.state==='pending').reduce((n,c)=>n.add(c.intent.qty),new D(0))
+  if(['reduce','protect'].includes(r.intent.purpose)&&new D(f.state.qty).sub(locked).lt(r.intent.qty))return initial('rejected')
+  return place(g,r,s)
  }
- expect(calls.filter(x=>x==='premiumIndex')).toHaveLength(4);
-});
-it('单币失败保留其余币，全部失败仍返回错误，多工具共享并发额度',async()=>{
- const {api,peak}=mock(3,'ETHUSDT');
- const [r,b]=await Promise.all([api.query('market.overview',{...overview,coins:['BTC','ETH','SOL','BAD']}),
-   api.query('market.overview',{...overview,market:'spot',coins:names})]);
- expect(peak()).toBeLessThanOrEqual(4);expect(b.items).toHaveLength(10);
- expect(r.items.map((i:any)=>i.symbol)).toEqual(['BTCUSDT','SOLUSDT']);
- expect(r.missing.map((i:any)=>i.coin)).toEqual(['ETH','BAD']);
- expect(r.note).toContain('ETH');
- await expect(api.query('market.overview',{...overview,coins:['ETH']})).rejects.toThrow('币安合约现在访问不到');
-});
-for(const code of [-2015,-1022,50101,50105,50113,50114]){
- it('新建和已保存连接分别提示并可恢复 '+code,async()=>{
-  const input=code>0?okx:spot,url=code>0?ORIGINS.okx.global+'/api/v5/public/time':ORIGINS.binance.spot.test+'/api/v3/time';
-  let reject=true;
-  const net=new Network(input,async()=>Response.json({code},{status:code===50114?403:code>0?401:400}),new Limiter());
-  const store={collect:async()=>synthetic,get:async()=>synthetic,put:vi.fn(),remove:vi.fn(),stop:vi.fn()};
-  const svc=new TradingService({load:blank,save:vi.fn(),audit:vi.fn()},store,()=>({
-   permissions:async()=>{if(reject)await net.request(url,'GET');return perm},
-   snapshot:async()=>snap(),close:async()=>{}
-  }));
-  const expected='Key、Secret 或口令可能填错，也可能是 IP 限制或权限不对，请核对';
-  const e=await svc.validate(input).catch(safeError);
-  expect(e).toMatchObject({message:expected,retryable:true});expect(store.put).not.toHaveBeenCalled();
-  reject=false;const draft=await svc.validate(input);await svc.save(draft!.id);
-  reject=true;const c=(await svc.refresh(undefined,'timer')).connections[0];
-  expect(c.state).toBe('degraded');expect(c.error?.message).toContain(expected);expect(store.remove).not.toHaveBeenCalled();
-  reject=false;expect((await svc.refresh(undefined,'timer')).connections[0].state).toBe('connected');
- });
+ return f
 }
+it('P1 fee paid out of inventory is not sellable, even with pre-existing coins',async()=>{
+ const f=spot(),place=f.api.place
+ f.state.qty='0.5'
+ f.api.place=async(g,r,s)=>{
+  const result=await place(g,r,s)
+  if(r.intent.purpose==='open'){
+   f.state.qty=new D(f.state.qty).sub('0.002').toFixed()
+   return {...result,fee:'0.02',baseFee:'0.002'}
+  }
+  return result
+ }
+ await f.broker.submit(f.intent)
+ expect(f.calls[1].intent.qty).toBe('1.998')
+ expect(await f.broker.reconcile('s1')).toBe(true)
+ await f.broker.submit({...f.intent,round:3})
+ expect(f.calls.at(-1)?.intent.qty).toBe('3.996')
+})
+it('P1 actual inventory caps protection and rounds down',async()=>{
+ const f=spot()
+ f.api.position=async()=>'1.9987'
+ await f.broker.submit(f.intent)
+ expect(f.calls[1].intent.qty).toBe('1.998')
+})
+it('P2 cancel locked spot protection before replacement, restore on failure',async()=>{
+ const f=spot()
+ await f.broker.submit(f.intent)
+ await f.broker.submit({...f.intent,round:1})
+ expect(f.calls.map(r=>r.intent.purpose)).toEqual(['open','protect','open','cancel','protect'])
+ expect(f.calls[4].intent.qty).toBe('4')
+ f.state.reject=3
+ await f.broker.submit({...f.intent,round:2})
+ expect(f.calls.at(-1)?.intent).toMatchObject({qty:'4',purpose:'protect'})
+ expect(f.remote.get(f.calls.at(-1)!.id)?.state).toBe('pending')
+ expect(f.notes.join()).toContain('紧急')
+})
+for(const scenario of ['full','partial','reject'])it('P2 release spot lock before sale and re-protect '+scenario,async()=>{
+ const f=spot()
+ await f.broker.submit(f.intent)
+ const place=f.api.place
+ f.state.partial=scenario==='partial'
+ f.api.place=async(g,r,s)=>r.intent.purpose==='reduce'&&scenario==='reject'?initial('rejected'):place(g,r,s)
+ const result=await f.broker.submit({...f.intent,side:'sell',purpose:'reduce'})
+ expect(f.calls[2]?.intent.purpose).toBe('cancel')
+ expect(result.state).toBe(scenario==='full'?'filled':scenario==='partial'?'partial':'rejected')
+ const remaining=f.calls.filter(c=>c.intent.purpose==='protect'&&f.remote.get(c.id)?.state==='pending')
+ expect(remaining.map(r=>r.intent.qty)).toEqual(scenario==='full'?[]:[scenario==='partial'?'1':'2'])
+})
+it('P3 urgent exit quantizes the three 1/2/5 percent prices',async()=>{
+ const f=fixture('okx');f.state.reject=3
+ const snap=f.api.snapshot,place=f.api.place,prices:string[]=[]
+ let n=0
+ f.api.snapshot=async g=>({...await snap(g),price:n++?'9.98765':'10'})
+ f.api.place=async(g,r,s)=>{
+  if(r.intent.purpose==='reduce'){
+   prices.push(r.intent.price)
+   if(prices.length<3)return initial('rejected')
+  }
+  return place(g,r,s)
+ }
+ await f.broker.submit(f.intent)
+ expect(prices).toEqual(['9.88','9.78','9.48'])
+ expect(f.state.qty).toBe('0')
+})
+it('P4 round both protection prices before confirmation, never widen loss',()=>{
+ expect(reviewLevels('buy','0.05','8.123','11.123')).toEqual({stop:'8.15',takeProfit:'11.1'})
+ expect(reviewLevels('sell','0.05','11.123','8.123')).toEqual({stop:'11.1',takeProfit:'8.15'})
+})
+it('P4 invalid tick blocks the opening before submitting',async()=>{
+ const f=fixture('binance',':memory:',true);f.broker.db.limits('crypto',[500,2000,200,3,10])
+ f.broker.confirm({...f.grant,stop:'8.123'})
+ await expect(f.broker.submit(f.intent)).rejects.toThrow(/精度/)
+ expect(f.calls).toHaveLength(0)
+})
+it('P9 isolated margin is a prerequisite, once per grant',async()=>{
+ const f=fixture('binance')
+ const actions:string[]=[]
+ const place=f.api.place
+ Object.assign(f.api,{isolate:async()=>{actions.push('isolate')}})
+ f.api.place=async(g,r,s)=>{actions.push(r.intent.purpose);return place(g,r,s)}
+ await f.broker.submit(f.intent);await f.broker.submit({...f.intent,round:1})
+ expect(actions[0]).toBe('isolate')
+ expect(actions.filter(x=>x==='isolate')).toHaveLength(1)
+})
+it('P9 no opening if leverage setup is refused',async()=>{
+ const f=fixture('binance')
+ Object.assign(f.api,{isolate:async()=>{throw Error('逐仓设置失败')}})
+ await expect(f.broker.submit(f.intent)).rejects.toThrow()
+ expect(f.calls).toHaveLength(0)
+})
+it('P10 independent lanes across accounts, risk reduction before pending increases',async()=>{
+ const f=fixture('binance'),h=fixture('okx')
+ let release!:()=>void,started!:()=>void
+ const hold=new Promise<void>(r=>release=r), entered=new Promise<void>(r=>started=r)
+ const slow={...f.api,place:async(...args:Parameters<typeof f.api.place>)=>{started();await hold;return f.api.place(...args)}}
+ const b=new TradeBroker(f.broker.db,{...f.host,venue:g=>g.platform==='binance'?slow:h.api},true)
+ b.confirm({...h.grant,strategy:'s2'})
+ const a=b.submit(f.intent)
+ await entered
+ const c=b.submit({...h.intent,strategy:'s2'})
+ const ready=await Promise.race([c.then(()=>true),new Promise(r=>setTimeout(()=>r(false),350))])
+ const next=b.submit({...f.intent,round:1})
+ const sell=b.submit({...f.intent,purpose:'reduce',side:'sell',qty:'1'})
+ release()
+ await Promise.all([a,c,next,sell])
+ expect(ready).toBe(true)
+ expect(f.calls.filter(x=>x.intent.purpose!=='protect'&&x.intent.purpose!=='cancel').map(x=>x.intent.purpose)).toEqual(['open','reduce','open'])
+})
+it('P12 and P13 extra inventory respected, ended strategy cannot block reuse',async()=>{
+ const f=spot();f.state.qty='0.5'
+ await f.broker.submit(f.intent)
+ expect(await f.broker.reconcile('s1')).toBe(true)
+ await f.broker.submit({...f.intent,purpose:'reduce',side:'sell'})
+ expect(f.state.qty).toBe('0.5')
+ f.broker.confirm({...f.grant,strategy:'s2'})
+ await f.broker.submit({...f.intent,strategy:'s2'})
+ expect(await f.broker.reconcile('s1')).toBe(true)
+ expect((await f.broker.submit({...f.intent,strategy:'s2',round:2})).state).toBe('filled')
+})
+it('P14 late fee on partial fill is idempotent and IOC remainder is not manual cancellation',async()=>{
+ const f=fixture('hyperliquid');f.state.partial=true
+ const p=f.api.place
+ f.api.place=async(g,row,s)=>({...await p(g,row,s),fee:'0'})
+ await f.broker.submit(f.intent)
+ const id=f.calls[0].id
+ f.remote.set(id,{state:'partial',filled:'1',avg:'10',fee:'0.0045'})
+ expect(await f.broker.reconcile('s1')).toBe(true)
+ await f.broker.reconcile('s1')
+ f.remote.set(id,{state:'cancelled',filled:'1',avg:'10',fee:'0'})
+ expect(await f.broker.reconcile('s1')).toBe(true)
+ expect(f.broker.db.find(id)?.response).toMatchObject({state:'cancelled',fee:'0.0045'})
+ expect(f.broker.db.db.prepare('SELECT loss FROM daily').get()?.loss).toBe('0.0045')
+ expect(f.broker.db.getGrant('s1').stopped).toBe(false)
+})
+
+import {Book} from '../src/strategy/book.js'
+import {Strategy} from '../src/strategy/engine.js'
+it('P15 only explicitly chosen Futu shares get a confirmation draft, never A shares',async()=>{
+ const b=new Book(':memory:')
+ try{
+  const s=new Strategy(b,async()=>({at:Date.now(),mark:'100',source:'富途'}) as any,undefined,(async()=>({bids:[],asks:[]})) as any)
+  const req={session:'abc',lines:['用富途买 1 股 AAPL，限价 100，止损 95'],args:{symbol:'AAPL',market:'us_stock',kind:'single',orderType:'limit',action:'buy',limitPrice:100,stopLossPrice:95,amount:100,executionPlatform:'futu'}}
+  const result:any=await s.request('draft_order',req)
+  expect(result.draftId).toBeTruthy()
+  expect(b.get(result.draftId)).toMatchObject({state:'待确认',executionPlatform:'futu',fields:{symbol:'US.AAPL'}})
+  expect(b.list('strategies')).toHaveLength(0)
+  await expect(s.make('order',{...req.args,market:'cn_stock',symbol:'600000.SH'},'abc',req.lines)).rejects.toThrow(/A 股/)
+ }finally{b.close()}
+})

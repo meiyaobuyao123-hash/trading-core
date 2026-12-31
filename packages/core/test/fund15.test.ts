@@ -24,3 +24,29 @@ it('signed agreement only once, no repeated subscription',async()=>{
  expect(requests).toEqual(['/openapi/record/trade','/openapi/ai/buy'])
  f.broker.db.close();api.destroy()
 })
+
+for(const kind of ['redeem','revoke'] as const)it('P8 '+kind+' uses verified platform shares and original order, not a local purchase',async()=>{
+ const f=fixture('fund',':memory:',true)
+ const serial='12345',calls:string[]=[]
+ const facts={...info,amount:'2',kind,serial}
+ const api=new Fund({time:f.host.time,snapshot:f.api.snapshot,position:f.api.position,target:id=>f.broker.db.find(id)!},Buffer.from('fixture'),facts,async r=>{
+  const path=new URL(r.url).pathname
+  calls.push(path.split('/').at(-1)!)
+  return {status:200,headers:new Headers(),body:{code:0,data:{appSheetSerialNo:serial,transActionAccountId:info.account,canRevoke:true,bankCard:true,businessCode:'022'}}}
+ })
+ const db=f.broker.db
+ try{
+  const {TradeBroker}=await import('../src/trade/broker.js')
+  const broker=new TradeBroker(db,{...f.host,venue:()=>api},true)
+  db.limits('fund',[1000,5000,0,1,0])
+  const purpose=kind==='redeem'?'reduce' as const:'cancel' as const
+  broker.confirm({...f.grant,kind,side:'sell',purpose:[purpose]})
+  const i={...f.intent,side:'sell' as const,purpose,...(kind==='revoke'?{target:serial}:{})}
+  if(kind==='redeem')await expect(broker.submit({...i,qty:'3'})).rejects.toThrow()
+  else await expect(broker.submit({...i,target:'999'})).rejects.toThrow()
+  expect(calls).toEqual([])
+  await broker.submit(i)
+  expect(calls).toEqual(kind==='redeem'?['redeem']:['detail','revoke'])
+  await expect(broker.submit({...i,round:2})).rejects.toThrow()
+ }finally{db.close();api.destroy()}
+})

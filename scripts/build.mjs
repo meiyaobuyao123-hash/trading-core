@@ -41,9 +41,9 @@ if (process.platform === 'darwin') {
   const helper=path.join(root,'dist/trade-helper')
   if(process.env.MA_PERSONAL_BUILD==='1'&&!process.env.MONEYAGENT_SALE&&process.env.LIVE_TRADING==='1'){
     const trusted=path.join(root,'.build/pinned/trade-helper')
-    if(await hash(path.join(root,'native/trade-helper.swift'))!=='fa828c6470919618ab78be826838f133d0cd1e66ee591d92f0237b57b9e1df7a'||await hash(trusted)!=='4aa51b9e6492d2364eaebdd406107657d720bcbfd941c8ff306fd5f036a98c62')throw Error('交易助手身份未核实')
+    if(await hash(path.join(root,'native/trade-helper.swift'))!=='8174f6d2793bd857168cf5d316d939603693dcebdce121baac949b5244533cde'||await hash(trusted)!=='1feeb1d545ad79a8d56460698981c5fe20045f23e0f218c9c983f34b48df204d')throw Error('交易助手身份未核实')
     await copyFile(trusted,helper)
-    if(await hash(helper)!=='4aa51b9e6492d2364eaebdd406107657d720bcbfd941c8ff306fd5f036a98c62')throw Error('交易助手复制失败')
+    if(await hash(helper)!=='1feeb1d545ad79a8d56460698981c5fe20045f23e0f218c9c983f34b48df204d')throw Error('交易助手复制失败')
   }else await (await import('node:fs/promises')).rm(helper,{force:true})
   const pin=path.join(root,'.build/pinned/provider-helper');
   const dest=path.join(root,'dist/provider-helper');

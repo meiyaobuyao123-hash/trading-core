@@ -44,6 +44,12 @@ export class Ledger{
   return {g:JSON.parse(String(r.body)) as Grant,stopped:!!r.stopped}
  }
  grants(){return this.db.prepare('SELECT body FROM grants').all().map(x=>JSON.parse(String(x.body)) as Grant)}
+ ended(id:string){return this.get<boolean>('end/'+id)===true}
+ end(id:string,now:number){
+  if(this.ended(id))return
+  this.transaction(()=>{this.set('end/'+id,true);this.stop(id);this.event(now,id,'ended')})
+ }
+ active(){return this.grants().filter(g=>!this.ended(g.strategy))}
  stop(id:string){this.db.prepare('UPDATE grants SET stopped=1 WHERE id=?').run(id)}
  limits(k:Group,v:readonly number[]){
   ensure(Object.hasOwn(ceilings,k)&&Array.isArray(v)&&v.length===5&&v.every((n,j)=>Number.isFinite(n)&&n<=ceilings[k][j]&&(ceilings[k][j]?n>0:n===0)&&(j<3||Number.isInteger(n))),'限额无效')

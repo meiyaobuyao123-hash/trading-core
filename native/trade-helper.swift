@@ -40,14 +40,23 @@ func trustedParent() -> Data {
 }
 let fingerprint=trustedParent()
 func item(_ account:String)->[String:Any] {
-    [kSecClass as String:kSecClassGenericPassword,
+    var q:[String:Any] = [kSecClass as String:kSecClassGenericPassword,
      kSecAttrService as String:ident+".trade",
      kSecAttrAccount as String:account,
-     kSecAttrSynchronizable as String:false,
-     kSecUseDataProtectionKeychain as String:true]
+     kSecAttrSynchronizable as String:false]
+    #if !PERSONAL
+    q[kSecUseDataProtectionKeychain as String]=true
+    #endif
+    return q
+}
+func selector(_ name:String)->[String:Any] {
+    var q=item(name)
+    q[kSecUseAuthenticationUI as String]=kSecUseAuthenticationUIFail
+    return q
 }
 func read(_ name:String)->Data? {
     var q=item(name),result:CFTypeRef?
+    q[kSecUseAuthenticationUI as String]=kSecUseAuthenticationUIFail
     q[kSecReturnData as String]=true
     let status=SecItemCopyMatching(q as CFDictionary,&result)
     if status == errSecItemNotFound { return nil }
@@ -57,6 +66,15 @@ func read(_ name:String)->Data? {
 func add(_ name:String,_ bytes:Data){
     var q=item(name)
     q[kSecAttrAccessible as String]=kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+    #if PERSONAL
+    // Restrict the login keychain ACL to this exact pinned executable.
+    var me:SecTrustedApplication?
+    var access:SecAccess?
+    guard SecTrustedApplicationCreateFromPath(nil,&me)==errSecSuccess, let me,
+          SecAccessCreate("MoneyAgent 交易" as CFString,[me] as CFArray,&access)==errSecSuccess,
+          let access else {fail(70)}
+    q[kSecAttrAccess as String]=access
+    #endif
     q[kSecValueData as String]=bytes
     guard SecItemAdd(q as CFDictionary,nil)==errSecSuccess else { fail(70) }
 }
@@ -77,7 +95,7 @@ if pinned != fingerprint {
     guard trustedParent()==fingerprint else {fail(77)}
     if pinned == nil { add("parent-v1",fingerprint) }
     else {
-        guard SecItemUpdate(item("parent-v1") as CFDictionary,[kSecValueData as String:fingerprint] as CFDictionary)==errSecSuccess else { fail(70) }
+        guard SecItemUpdate(selector("parent-v1") as CFDictionary,[kSecValueData as String:fingerprint] as CFDictionary)==errSecSuccess else { fail(70) }
     }
 }
 let slot=venue+"."+environment
@@ -89,6 +107,17 @@ func secure(_ title:String)->String {
     let value=field.stringValue
     guard !value.isEmpty, value.utf8.count<=4096, !value.contains(where:{$0.isNewline}) else {fail()}
     return value
+}
+func walletRegistration(){
+    // Only the derived address comes back. The private material never enters a UI field.
+    var poller=pollfd(fd:4,events:Int16(POLLIN),revents:0)
+    var bytes=[UInt8](repeating:0,count:42)
+    guard poll(&poller,1,15000)>0,Darwin.read(4,&bytes,42)==42,
+          let address=String(bytes:bytes,encoding:.ascii),
+          address.range(of:"^0x[0-9a-fA-F]{40}$",options:.regularExpression) != nil else {fail(71)}
+    let field=NSTextView(frame:NSRect(x:0,y:0,width:420,height:45))
+    field.isEditable=false;field.isSelectable=true;field.string=address
+    ask(label,"在平台 API 页面授权此地址，核对环境与主账户。","已授权",field)
 }
 func decision(_ value:UInt8){
     var poller=pollfd(fd:4,events:Int16(POLLIN),revents:0), byte:UInt8=0
@@ -103,7 +132,7 @@ func run(){
     if operation=="forget" {
         decision(2)
         ask("停用 "+label,"删除后本机不能再撤单。请先核对仍在的止损和持仓，并到平台撤销对应的授权。","删除本机交易凭证")
-        guard SecItemDelete(item(slot) as CFDictionary)==errSecSuccess else { fail(70) }
+        guard SecItemDelete(selector(slot) as CFDictionary)==errSecSuccess else { fail(70) }
         return
     }
     if operation=="load" {
@@ -114,6 +143,7 @@ func run(){
     }
     guard read(slot)==nil else {fail(73)}
     var values=[String:String]()
+    var presentWallet=false
     switch venue {
     case "binance":
         if environment=="live" {
@@ -128,7 +158,11 @@ func run(){
         values["api"]=secure("对应的 API Key")
     case "hyperliquid":
         values["owner"]=secure("主账户公开地址")
-        values["wallet"]=secure("仅粘贴在官方 API 页面生成的 API 钱包私钥。不要输入主钱包私钥。")
+        var bytes=Data(count:32)
+        guard bytes.withUnsafeMutableBytes({SecRandomCopyBytes(kSecRandomDefault,32,$0.baseAddress!)})==errSecSuccess else {fail(70)}
+        values["seed"]=bytes.base64EncodedString()
+        bytes.resetBytes(in:0..<bytes.count)
+        presentWallet=true
     case "okx":
         values["api"]=secure("API Key")
         values["secret"]=secure("Secret")
@@ -139,6 +173,7 @@ func run(){
     values.removeAll()
     defer{data.resetBytes(in:0..<data.count)}
     deliver(&data)
+    if presentWallet {walletRegistration()}
     decision(1)
     add(slot,data)
 }

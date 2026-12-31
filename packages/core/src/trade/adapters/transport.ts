@@ -42,6 +42,7 @@ export interface Context {
  time():number
  snapshot(g:Grant):Promise<Rules>
  position(g:Grant):Promise<string>
+ feeRate?(unit:string):Promise<string>
  target(id:string):Order
 }
 export abstract class BoundVenue implements Venue{

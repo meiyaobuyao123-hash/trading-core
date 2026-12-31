@@ -59,12 +59,13 @@ export class Session{
   this.polling=true
   let pending=false,ok=true
   try{
-   for(const g of this.db.grants()){
+   const jobs:Promise<void>[]=[]
+   for(const g of this.db.active()){
     if(!this.channels.has(binding(g)))continue
     if(this.db.get('local/'+g.strategy)||this.db.rows(g.strategy).some(x=>!closed(x.response.state)))pending=true
-    try{if(!await this.broker.reconcile(g.strategy))ok=false}
-    catch{ok=false;this.notify(g.strategy,'平台未能核对，请处理')}
+    jobs.push(this.broker.reconcile(g.strategy).then(result=>{if(!result)ok=false},()=>{ok=false;this.notify(g.strategy,'平台未能核对，请处理')}))
    }
+   await Promise.all(jobs)
    this.checked=Date.now();this.next=this.checked+(pending?2000:30000);this.stale=!ok;return ok
   }finally{this.polling=false}
  }

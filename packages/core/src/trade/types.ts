@@ -5,12 +5,14 @@ import {ensure} from '../market/metrics.js'
 import {venues,type Environment,type Market,type Platform,type Group} from './limits.js'
 export * from './limits.js'
 export type Activity='open'|'reduce'|'protect'|'cancel'
-export type Grant={
+export type OrderType='market'|'limit'|'stop'|'takeProfit'|'trailing'
+type Terms={orderType?:OrderType;tif?:'IOC'|'GTC'}
+export type Grant=Terms & {
  strategy:string;version:number;hash:string;platform:Platform;environment:Environment;
  account:string;market:Market;symbol:string;side:'buy'|'sell';capital:string;single:string;
- leverage:number;stop?:string;deviation:string;expires:number;purpose:Activity[];kind:string
+ leverage:number;stop?:string;takeProfit?:string;deviation:string;expires:number;purpose:Activity[];kind:string
 }
-export type Intent=Pick<Grant,'strategy'|'version'|'symbol'|'side'> & {
+export type Intent=Pick<Grant,'strategy'|'version'|'symbol'|'side'> & Terms & {
  purpose:Activity;qty:string;price:string;level:number;round:number;attempt:number;target?:string
 }
 export type Rules={
@@ -19,13 +21,16 @@ export type Rules={
  minimum:string;available:string;volume?:string;authorized:boolean;expires?:number;reserved?:boolean
 }
 export type Phase='recorded'|'sent'|'pending'|'partial'|'filled'|'rejected'|'cancelled'|'expired'|'unknown'
-export type Receipt={state:Phase;filled:string;avg:string;fee:string;external?:string;reason?:'funds'|'auth'|'rate'|'rule'}
-export type Order={id:string;cloid:string;intent:Intent;stamp:number;nonce:number;response:Receipt}
+export type Receipt={state:Phase;filled:string;avg:string;fee:string;baseFee?:string;feeCurrency?:string;childId?:string;liquidated?:boolean;external?:string;reason?:'funds'|'auth'|'rate'|'rule'}
+export type Order={requestedQty?:string;id:string;cloid:string;intent:Intent;stamp:number;nonce:number;response:Receipt}
 export interface Venue {
+ verifyFundExit?(g:Grant,i:Intent):void
  snapshot(g:Grant):Promise<Rules>
  place(g:Grant,row:Order,signal:AbortSignal):Promise<Receipt>
  lookup(g:Grant,row:Order):Promise<Receipt|null>
  position(g:Grant):Promise<string>
+ isolate?(g:Grant):Promise<void>
+ leverage?(g:Grant,nonce:number):Promise<void>
  inventory?(g:Grant):Promise<string[]>
  cancelOrphan?(g:Grant,id:string):Promise<void>
 }
@@ -39,7 +44,10 @@ export function shape(value:object,allowed:string){
  ensure(value&&!Array.isArray(value)&&typeof value==='object'&&Object.keys(value).every(k=>allowed.split(' ').includes(k)),'未授权字段')
 }
 export function validateGrant(g:Grant,now:number){
- shape(g,'strategy version hash platform environment account market symbol side capital single leverage stop deviation expires purpose kind')
+ shape(g,'strategy version hash platform environment account market symbol side capital single leverage stop deviation expires purpose kind orderType tif takeProfit')
+ if(g.orderType!==undefined)ensure(['market','limit'].includes(g.orderType)&&g.tif===(g.orderType==='market'?'IOC':'GTC'),'订单类型和期限不匹配')
+ else ensure(g.tif===undefined,'缺少订单类型')
+ if(g.takeProfit!==undefined)number(g.takeProfit)
  ensure(venues.includes(g.platform)&&['demo','live'].includes(g.environment)&&['buy','sell'].includes(g.side),'环境或方向无效')
  ensure(typeof g.strategy==='string'&&typeof g.account==='string'&&typeof g.hash==='string'&&/^[A-Za-z0-9_-]{1,64}$/.test(g.strategy)&&/^[0-9a-f]{64}$/.test(g.hash)&&/^[0-9a-f]{32}$/.test(g.account),'授权信息无效')
  ensure(typeof g.symbol==='string'&&/^[A-Z0-9@._-]{1,32}$/.test(g.symbol)&&typeof g.kind==='string'&&/^[a-z_]{1,24}$/.test(g.kind),'草稿无效')
@@ -59,13 +67,24 @@ export function identifiers(g:Grant,i:Intent){
 }
 export const initial=(state:Phase):Receipt=>({state,filled:'0',avg:'0',fee:'0'})
 export const closed=(s:Phase)=>['filled','rejected','cancelled','expired'].includes(s)
+export function reviewLevels(side:Grant['side'],tick:string,stop:string,takeProfit?:string){
+ const round=(v:string,up:boolean)=>number(v).div(number(tick)).toDP(0,up?D.ROUND_UP:D.ROUND_DOWN).mul(tick).toFixed()
+ return {stop:round(stop,side==='buy'),...(takeProfit?{takeProfit:round(takeProfit,side==='sell')}:{})}
+}
+export const resting=(g:Grant,i:Intent)=>i.tif==='GTC'||i.orderType==='limit'||i.orderType==='takeProfit'||(!i.orderType&&g.kind==='grid')
 export function checkIntent(g:Grant,i:Intent){
- shape(i,'strategy version symbol side purpose qty price level round attempt target')
+ shape(i,'strategy version symbol side purpose qty price level round attempt target orderType tif')
  ensure(g.version===i.version&&g.strategy===i.strategy&&g.symbol===i.symbol&&g.purpose.includes(i.purpose),'请求不在授权范围')
- ensure(i.side===(i.purpose==='open'||i.purpose==='cancel'?g.side:g.side==='buy'?'sell':'buy'),'方向越权')
+ ensure(i.side===(g.market==='fund'||i.purpose==='open'||i.purpose==='cancel'?g.side:g.side==='buy'?'sell':'buy'),'方向越权')
  ensure([i.round,i.level,i.attempt].every(n=>Number.isSafeInteger(n)&&n>=0&&n<=1e9),'意图编号无效')
  number(i.qty);number(i.price)
+ if(i.orderType!==undefined){
+  ensure(['market','limit','takeProfit','stop','trailing'].includes(i.orderType)&&i.tif===(i.orderType==='market'?'IOC':'GTC'),'订单类型和期限不匹配')
+  ensure(i.purpose==='open'?['market','limit'].includes(i.orderType):i.purpose==='protect'?i.orderType==='stop':i.purpose==='reduce'&&['market','limit','takeProfit'].includes(i.orderType),'未经批准的订单类型')
+  if(i.orderType==='takeProfit')ensure(i.price===g.takeProfit,'止盈价未经确认')
+ }else ensure(i.tif===undefined,'缺少订单类型')
+ if(i.purpose==='open'&&g.orderType)ensure(i.orderType===g.orderType&&i.tif===g.tif,'订单类型越权')
  if(i.purpose==='protect')ensure(i.price===g.stop,'止损价未经确认')
- if(i.purpose==='cancel')ensure(typeof i.target==='string'&&/^ma[a-f0-9]{28}$/.test(i.target),'必须指定本策略订单')
+ if(i.purpose==='cancel')ensure(typeof i.target==='string'&&(g.market==='fund'?/^\d{1,36}$/:/^ma[a-f0-9]{28}$/).test(i.target),'必须指定本策略订单')
  else ensure(i.target===undefined,'目标无效')
 }

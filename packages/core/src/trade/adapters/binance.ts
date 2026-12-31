@@ -1,7 +1,7 @@
 import {createHmac,createPrivateKey,sign} from 'node:crypto'
 import Decimal from 'decimal.js'
 import {ensure} from '../../market/metrics.js'
-import {initial,number,type Grant,type Order,type Receipt} from '../types.js'
+import {initial,resting,number,type Grant,type Order,type Receipt} from '../types.js'
 import {BoundVenue,route,quantize,receipt,type Context,type Wire,type Request} from './transport.js'
 const access=[
  'GET /sapi/v1/account/apiRestrictions',
@@ -83,11 +83,50 @@ export class Binance extends BoundVenue{
    ensure(Array.isArray(list)&&(path.includes('Risk')?list.every(x=>new Decimal(x.positionAmt).isZero()):list.length===0),'已有持仓或挂单')
   }
   await this.request('POST','/fapi/v1/marginType',{symbol,marginType:'ISOLATED'})
-  await this.request('POST','/fapi/v1/leverage',{symbol,leverage:String(g.leverage)})
+  const applied=await this.request('POST','/fapi/v1/leverage',{symbol,leverage:String(g.leverage)})
+  ensure(applied.symbol===symbol&&Number(applied.leverage)===g.leverage,'杠杆未确认')
+ }
+ private async withFills(g:Grant,r:Receipt,id:string,signal?:AbortSignal){
+  if(!number(r.filled,true).gt(0))return r
+  const rows=await this.request('GET',g.market==='spot'?'/api/v3/myTrades':'/fapi/v1/userTrades',{symbol:this.c.pair,orderId:id},signal,true)
+  ensure(Array.isArray(rows),'未取得成交明细')
+  let fee=new Decimal(0),baseFee=new Decimal(0),filled=new Decimal(0)
+  const seen=new Set<string>(),ccys=new Set<string>()
+  for(const t of rows){
+   if(String(t.orderId)!==id)continue
+   ensure(t.id!=null,'成交编号不明')
+   if(seen.has(String(t.id)))continue
+   seen.add(String(t.id))
+   const n=number(t.commission,true)
+   filled=filled.add(number(t.qty))
+   if(!n.gt(0))continue
+   const unit=String(t.commissionAsset)
+   ccys.add(unit)
+   if(unit==='USDT')fee=fee.plus(n)
+   else if(unit===g.symbol&&g.market==='spot'){
+    baseFee=baseFee.plus(n);fee=fee.plus(n.mul(number(t.price)))
+   }else{
+    ensure(this.ctx.feeRate,'手续费需要同平台换算')
+    fee=fee.plus(n.mul(number(await this.ctx.feeRate(unit))))
+   }
+  }
+  ensure(filled.eq(r.filled),'成交明细尚未到齐')
+  return {...r,fee:fee.toFixed(),...(baseFee.gt(0)?{baseFee:baseFee.toFixed()}:{}),...(ccys.size?{feeCurrency:[...ccys].join('_')}:{} )}
+ }
+ private async decode(g:Grant,x:any,algo:boolean,signal?:AbortSignal):Promise<Receipt>{
+  if(algo&&x.algoStatus==='FINISHED'){
+   const id=String(x.actualOrderId)
+   ensure(/^[1-9][0-9]*$/.test(id)&&x.algoId!=null,'缺少实际订单号')
+   const child=await this.request('GET','/fapi/v1/order',{symbol:this.c.pair,orderId:id},signal,true)
+   ensure(String(child.orderId)===id,'成交编号不一致')
+   const r=await this.withFills(g,this.parse(child,false),id,signal)
+   return {...r,external:String(x.algoId),childId:id}
+  }
+  const r=this.parse(x,algo)
+  return this.withFills(g,r,String(r.external),signal)
  }
  private parse(x:any,algo:boolean):Receipt{
   const state=algo?x.algoStatus:x.status,id=algo?x.algoId:x.orderId
-  if(algo&&state==='FINISHED')throw Error('等待核对实际成交')
   if(algo&&state==='NEW')return receipt('pending',id,'0','0')
   const qty=number(x.executedQty??'0',true)
   const avg=qty.gt(0)?(x.avgPrice??number(x.cummulativeQuoteQty).div(qty).toDP(18).toFixed()):'0'
@@ -102,7 +141,7 @@ export class Binance extends BoundVenue{
   const params:Params={symbol:this.c.pair,[algo?'clientAlgoId':'origClientOrderId']:target.id}
   const x=await this.request('GET',g.market==='spot'?'/api/v3/order':algo?'/fapi/v1/algoOrder':'/fapi/v1/order',params,undefined,true)
   if(!x)return null
-  const out=this.parse(x,algo)
+  const out=await this.decode(g,x,algo)
   return target===row?out:initial(out.state==='cancelled'?'cancelled':'unknown')
  }
  async place(g:Grant,row:Order,signal:AbortSignal){
@@ -129,10 +168,10 @@ export class Binance extends BoundVenue{
     args.type='STOP_LOSS_LIMIT';args.timeInForce='GTC'
     args.price=quantize(number(i.price).mul('0.98').toFixed(),this.c.grid)
    }
-  }else if(i.purpose==='reduce')args.type='MARKET'
-  else Object.assign(args,{type:'LIMIT',timeInForce:g.kind==='grid'?'GTC':'IOC',price:i.price})
+  }else if(i.purpose==='reduce'&&!resting(g,i))args.type='MARKET'
+  else Object.assign(args,{type:'LIMIT',timeInForce:resting(g,i)?'GTC':'IOC',price:i.price})
   const r=await this.request('POST',base,{...args,newOrderRespType:'RESULT'},signal,i.purpose!=='open')
-  return this.parse(r,false)
+  return this.decode(g,r,false,signal)
  }
  destroy(){this.c.secret.fill(0);this.c.api='';this.ready=false}
 }

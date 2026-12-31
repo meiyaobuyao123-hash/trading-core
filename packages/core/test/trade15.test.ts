@@ -24,6 +24,12 @@ for(const platform of venues)describe(platform,()=>{
  it('02 partial, cancel, retain protection',async()=>{
   const {broker,intent,state,calls}=setup();state.partial=true
   await broker.submit(intent)
+  if(fund){
+   // A local cancellation is no longer a valid fund instruction. P8 covers platform-confirmed cancellation.
+   await expect(broker.submit({...intent,purpose:'cancel',target:calls[0].id})).rejects.toThrow(/指定/)
+   expect(broker.db.find(calls[0].id)?.response.state).toBe('partial')
+   return
+  }
   await broker.submit({...intent,purpose:'cancel',target:calls[0].id})
   expect(broker.db.find(calls[0].id)?.response.state).toBe('cancelled')
   if(!fund)expect(calls.filter(x=>x.intent.purpose==='protect').map(x=>x.intent.qty)).toEqual(['1'])
@@ -87,7 +93,8 @@ for(const platform of venues)describe(platform,()=>{
   const {broker,intent,state,calls}=setup();state.partial=true
   await broker.submit(intent);state.limit=true
   if(!fund)expect((await broker.submit({...intent,round:2})).reason).toBe('rate')
-  expect((await broker.submit({...intent,purpose:'cancel',target:calls[0].id})).state).toBe('cancelled')
+  if(fund)await expect(broker.submit({...intent,purpose:'cancel',target:calls[0].id})).rejects.toThrow(/指定/)
+  else expect((await broker.submit({...intent,purpose:'cancel',target:calls[0].id})).state).toBe('cancelled')
  })
  it('14 clock skew',async()=>{
   const {broker,intent,state,notes}=setup();state.offset=11000;await expect(broker.submit(intent)).rejects.toThrow(/时钟/)
@@ -143,7 +150,10 @@ it('loss block frozen until Beijing midnight, orders can still reduce',async()=>
  expect(broker.db.get('loss/'+day(state.now)+'/crypto')).toBe(true)
  await expect(broker.submit({...intent,round:1})).rejects.toThrow()
  expect((await broker.submit({...intent,purpose:'reduce',side:'sell'})).state).toBe('filled')
- state.now+=86400000;expect((await broker.submit({...intent,round:2})).state).toBe('filled')
+ state.now+=86400000
+ await expect(broker.submit({...intent,round:2})).rejects.toThrow(/已结束/)
+ broker.confirm({...broker.db.getGrant('s1').g,strategy:'s2'})
+ expect((await broker.submit({...intent,strategy:'s2',round:2})).state).toBe('filled')
  broker.db.close()
 })
 it('500 seeded fault sequences with ledger reopen',async()=>{

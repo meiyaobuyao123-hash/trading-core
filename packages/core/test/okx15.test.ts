@@ -17,7 +17,8 @@ for(const market of ['spot','perp'] as const)it('OKX '+market+' validates each r
    expect(h['x-simulated-trading']).toBe('1')
    expect(h['OK-ACCESS-SIGN']===createHmac('sha256',secret).update(h['OK-ACCESS-TIMESTAMP']+r.method+p+u.search+(r.body||'')).digest('base64')).toBe(true)
    let x
-   if(r.method==='POST'){
+   if(p.endsWith('set-leverage'))x={mgnMode:'isolated',lever:'1'}
+   else if(r.method==='POST'){
     expect(h.expTime).toBe(String(f.state.now+15000))
     sent.push(JSON.parse(r.body!))
     x={sCode:sent.length===1?'51000':'0',ordId:'33',algoId:'34'}

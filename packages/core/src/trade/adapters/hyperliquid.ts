@@ -3,7 +3,7 @@ import {keccak_256 as hash} from '@noble/hashes/sha3.js'
 import {secp256k1} from '@noble/curves/secp256k1.js'
 import D from 'decimal.js'
 import {ensure} from '../../market/metrics.js'
-import {type Grant,type Order,type Receipt,number,initial} from '../types.js'
+import {type Grant,type Order,type Receipt,number,initial,resting} from '../types.js'
 import {BoundVenue,route,receipt,type Context,type Wire} from './transport.js'
 const endpoints=['POST /info','POST /exchange']
 const types=['order','cancel','cancelByCloid','updateLeverage','trailingStop','twapOrder','twapCancel']
@@ -88,13 +88,17 @@ export class Hyperliquid extends BoundVenue{
   ensure(!sl||!spot,'现货止损由本机监控')
   ensure(validPrice(i.price,this.pair.szDecimals,spot)&&number(i.qty).dp()<=this.pair.szDecimals,'精度错误')
   const order={a:this.asset,b:i.side==='buy',p:number(i.price).toFixed(),s:number(i.qty).toFixed(),r:!spot&&i.purpose!=='open',
-   t:sl?{trigger:{isMarket:true,triggerPx:number(i.price).toFixed(),tpsl:'sl'}}:{limit:{tif:g.kind==='grid'?'Gtc':'Ioc'}},c:row.cloid}
+   t:sl?{trigger:{isMarket:true,triggerPx:number(i.price).toFixed(),tpsl:'sl'}}:{limit:{tif:resting(g,i)?'Gtc':'Ioc'}},c:row.cloid}
   const r=await this.exchange({type:'order',orders:[order],grouping:'na'},row.nonce,signal)
   const state=r.response?.data?.statuses?.[0]
   if(r.status==='err'||state?.error)return initial('rejected')
   ensure(r.status==='ok')
   if(state?.resting)return receipt('pending',state.resting.oid,'0','0')
-  if(state?.filled)return receipt(new D(state.filled.totalSz).eq(i.qty)?'filled':'partial',state.filled.oid,state.filled.totalSz,state.filled.avgPx)
+  if(state?.filled){
+   const actual=await this.lookup(g,row)
+   ensure(actual&&actual.external===String(state.filled.oid)&&new D(actual.filled).gte(state.filled.totalSz),'成交明细待核实')
+   return actual
+  }
   const confirmed=await this.lookup(g,row)
   ensure(confirmed,'委托未确认')
   return confirmed
@@ -108,10 +112,24 @@ export class Hyperliquid extends BoundVenue{
   const status=r.order.status
   if(row.intent.purpose==='cancel')return initial(status==='canceled'?'cancelled':'unknown')
   const fills=(await this.info('userFills')).filter((f:any)=>String(f.oid)===String(order.oid))
-  let qty=new D(0),cost=new D(0),fee=new D(0)
-  for(const f of fills){qty=qty.add(number(f.sz));cost=cost.add(number(f.sz).mul(number(f.px)));fee=fee.add(number(f.fee,true))}
-  const phase=status==='filled'?'filled':status==='canceled'?'cancelled':status==='rejected'?'rejected':['open','triggered'].includes(status)?qty.gt(0)?'partial':'pending':'unknown'
-  return receipt(phase,order.oid,qty.toFixed(),qty.isZero()?'0':cost.div(qty).toDP(18).toFixed(),fee.toFixed())
+  let qty=new D(0),cost=new D(0),fee=new D(0),deducted=new D(0)
+  const units=new Set<string>(),seen=new Set<string>()
+  for(const f of fills){
+   if(f.tid!=null){if(seen.has(String(f.tid)))continue;seen.add(String(f.tid))}
+   const px=number(f.px),size=number(f.sz),n=number(f.fee,true),unit=String(f.feeToken||'USDC')
+   qty=qty.add(size);cost=cost.add(size.mul(px));units.add(unit)
+   if(g.market==='spot'&&unit===g.symbol){
+    if(row.intent.side==='buy')deducted=deducted.plus(n)
+    fee=fee.add(n.mul(px))
+   }else if(unit==='USDC')fee=fee.add(n)
+   else{
+    ensure(this.ctx.feeRate,'手续费需要换算')
+    fee=fee.plus(n.mul(number(await this.ctx.feeRate(unit))))
+   }
+  }
+  const phase=status==='filled'?'filled':/canceled$/i.test(status)?'cancelled':/rejected$/i.test(status)?'rejected':['open','triggered'].includes(status)?qty.gt(0)?'partial':'pending':'unknown'
+  return {...receipt(phase,order.oid,qty.toFixed(),qty.isZero()?'0':cost.div(qty).toDP(18).toFixed(),fee.toFixed()),
+   ...(status==='liquidatedCanceled'?{liquidated:true}:{}),...(units.size?{feeCurrency:[...units].join('_')}:{}),...(deducted.gt(0)?{baseFee:deducted.toFixed()}:{})}
  }
  destroy(){this.key.fill(0);this.authorized=false}
 }

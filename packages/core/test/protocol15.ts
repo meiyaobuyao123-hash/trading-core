@@ -71,6 +71,7 @@ const mockHL=(book:Book,owner:string,agent:string):Wire=>async r=>{
  }
  if(u.pathname!=='/exchange'||!b.signature)return book.bad()
  if(book.f.state.limit&&b.action.orders?.[0]?.b)return reply({status:'err',response:'Too many requests'},429)
+ if(b.action.type==='updateLeverage'){assert.equal(b.action.isCross,false);return reply({status:'ok'})}
  const ack=(value:unknown)=>reply({status:'ok',response:{data:{statuses:[value]}}})
  if(b.action.type==='cancelByCloid'){
   book.cancel(b.action.cancels[0].cloid)
@@ -87,6 +88,13 @@ const mockBinance=(book:Book):Wire=>async r=>{
  if(path==='/sapi/v1/account/apiRestrictions')return reply({enableReading:true,enableSpotAndMarginTrading:true,enableFutures:true,enableWithdrawals:false,enableInternalTransfer:false,permitsUniversalTransfer:false,enableMargin:false})
  if(path==='/fapi/v1/positionSide/dual')return reply({dualSidePosition:false})
  if(path==='/fapi/v1/multiAssetsMargin')return reply({multiAssetsMargin:false})
+ if(['/fapi/v1/openOrders','/fapi/v1/openAlgoOrders','/fapi/v3/positionRisk'].includes(path))return reply([])
+ if(path==='/fapi/v1/marginType'){assert.equal(q.marginType,'ISOLATED');return reply({code:200})}
+ if(path==='/fapi/v1/leverage')return reply({symbol:q.symbol,leverage:+q.leverage})
+ if(path==='/fapi/v1/userTrades'){
+  const a=book.all.find(v=>v.no===+q.orderId)
+  return reply(a?[{orderId:a.no,id:a.no,qty:String(a.fill),price:String(a.price),commissionAsset:'USDT',commission:'0.0001'}]:[])
+ }
  if(path==='/api/v3/order/test')return reply({})
  if(!['/fapi/v1/order','/fapi/v1/algoOrder'].includes(path))return book.bad()
  assert.equal(q.symbol,'ETHUSDT')
@@ -104,6 +112,7 @@ const mockBinance=(book:Book):Wire=>async r=>{
 const mockOkx=(book:Book):Wire=>async r=>{
  const url=new URL(r.url),path=url.pathname
  const ok=(data:unknown)=>reply({code:'0',data:[data]})
+ if(path==='/api/v5/account/set-leverage')return ok({mgnMode:'isolated',lever:'1'})
  if(path==='/api/v5/account/config')return ok({perm:'read_only,trade',acctLv:'2',posMode:'net_mode'})
  if(path==='/api/v5/account/balance')return ok({totalEq:'1000'})
  if(path==='/api/v5/account/trade-fee')return ok({taker:'-0.0005'})

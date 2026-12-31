@@ -1,6 +1,6 @@
 import D from 'decimal.js'
 import {ensure} from '../market/metrics.js'
-import {type Grant,type Intent,type Venue,type Rules,type Receipt,type Order,day,number,initial,closed,identifiers,checkIntent,group,shape} from './types.js'
+import {type Grant,type Intent,type Venue,type Rules,type Receipt,type Order,day,number,initial,closed,resting,identifiers,checkIntent,group,shape} from './types.js'
 import {Ledger} from './ledger.js'
 
 export interface Host {
@@ -15,19 +15,54 @@ const uncertain=(r:Order)=>['recorded','sent','unknown'].includes(r.response.sta
 const binding=(g:Pick<Grant,'platform'|'environment'|'account'>)=>[g.platform,g.environment,g.account].join('/')
 const exposure=(g:Grant)=>binding(g)+'/'+g.market+'/'+g.symbol
 const safe=(s:unknown)=>s instanceof Error&&/^[\u4e00-\u9fff，。；、：0-9 ]+$/.test(s.message)?s.message:'交易服务异常'
+const lockedStops=(g:Grant)=>g.market==='spot'||g.platform==='futu'
+const floor=(n:D,tick:string)=>n.div(number(tick)).floor().mul(tick)
+class Lane {
+ private busy=false
+ private pending:{priority:number;run:()=>Promise<void>}[]=[]
+ push<T>(priority:number,f:()=>Promise<T>){
+  return new Promise<T>((resolve,reject)=>{
+   this.pending.push({priority,run:async()=>{try{resolve(await f())}catch(e){reject(e)}}})
+   if(!this.busy)void this.drain()
+  })
+ }
+ private async drain(){
+  this.busy=true
+  try{
+   while(this.pending.length){
+    this.pending.sort((a,b)=>a.priority-b.priority)
+    await this.pending.shift()!.run()
+   }
+  }finally{this.busy=false}
+ }
+}
 export class TradeBroker{
  private readonly firstBreach=new Map<string,{at:number;wall:number}>()
- private chain:Promise<unknown>=Promise.resolve()
+ private lanes=new Map<string,Lane>()
  constructor(readonly db:Ledger,private readonly host:Host,private readonly live=false){}
- private serial<T>(fn:()=>Promise<T>){
-  const result=this.chain.then(fn,fn);this.chain=result.catch(()=>{});return result
+ private serial<T>(key:string,priority:number,fn:()=>Promise<T>){
+  let lane=this.lanes.get(key)
+  if(!lane){lane=new Lane();this.lanes.set(key,lane)}
+  return lane.push(priority,fn)
+ }
+ private nonce(g:Grant){
+  const key='nonce/'+binding(g)
+  const nonce=Math.max(this.host.time(),(this.db.get<number>(key)??0)+1)
+  this.db.set(key,nonce);return nonce
+ }
+ private async margin(g:Grant,api:Venue){
+  if(g.market!=='perp'||this.db.get('isolated/'+g.strategy))return
+  if(api.isolate)await api.isolate(g)
+  else if(api.leverage)await api.leverage(g,this.nonce(g))
+  else throw Error('无法确认逐仓和杠杆')
+  this.db.set('isolated/'+g.strategy,true)
  }
  // Never exposed to the strategy pipe. Confirmations enter via the native host only.
  confirm(g:Grant){
   ensure(this.host.active()&&this.host.enabled(g)&&(g.environment==='demo'||this.live),'未开通交易')
   ensure(!this.db.get('halt')&&!this.db.get('stop/'+binding(g)),'已停用')
   if(g.environment==='live')ensure(this.db.get('limits/'+group(g)),'未保存限额')
-  ensure(!this.db.grants().some(other=>exposure(other)===exposure(g)&&(!this.db.getGrant(other.strategy).stopped||this.position(other).qty.gt(0)||this.db.rows(other.strategy).some(r=>!closed(r.response.state)))),'已有策略占用该标的')
+  ensure(!this.db.active().some(other=>exposure(other)===exposure(g)&&(!this.db.getGrant(other.strategy).stopped||this.position(other).qty.gt(0)||this.db.rows(other.strategy).some(r=>!closed(r.response.state)))),'已有策略占用该标的')
   this.db.grant(g,this.host.time())
  }
  private position(g:Grant){
@@ -37,7 +72,9 @@ export class TradeBroker{
    if(i.purpose==='cancel')continue
    const size=number(r.filled,true)
    if(i.purpose==='open'){
-    qty=qty.plus(size);cost=cost.add(size.mul(r.avg))
+    const net=size.sub(r.baseFee??'0')
+    ensure(net.gte(0),'手续费超过成交量')
+    qty=qty.plus(net);cost=cost.add(net.mul(r.avg))
     if(!closed(r.state))reserved=reserved.add(new D(i.qty).sub(size).mul(i.price))
    }else{
     if(size.gt(0)){
@@ -64,11 +101,13 @@ export class TradeBroker{
   const px=number(i.price),qty=number(i.qty),notional=qty.mul(px)
   ensure(px.div(number(s.price)).sub(1).abs().lte(g.deviation),'价格偏离过大')
   if(g.stop)ensure(g.side==='buy'?number(g.stop).lt(px):number(g.stop).gt(px),'止损价已穿过')
+  if(g.stop)ensure(number(g.stop).mod(number(s.tick)).isZero(),'止损价精度错误')
+  if(g.takeProfit)ensure(number(g.takeProfit).mod(number(s.tick)).isZero()&&(g.side==='buy'?new D(g.takeProfit).gt(px):new D(g.takeProfit).lt(px)),'止盈价精度或方向错误')
   ensure(!s.reserved&&number(s.available,true).gte(notional.div(g.leverage)),'余额不足或标的已占用')
   if(s.volume!==undefined)ensure(number(s.volume,true).gte(1e7),'成交额不足')
   const own=this.position(g),bucket=group(g)
   ensure(own.cost.add(own.reserved).add(notional).lte(number(g.capital).mul(g.leverage))&&notional.lte(g.single),'超出启动授权')
-  const grants=this.db.grants().filter(h=>h.environment===g.environment)
+  const grants=this.db.active().filter(h=>h.environment===g.environment)
   for(const h of grants.filter(h=>exposure(h)===exposure(g))){
    ensure(!this.db.rows(h.strategy).some(uncertain),'存在结果不明的订单')
   }
@@ -91,27 +130,40 @@ export class TradeBroker{
   }
  }
  private receive(g:Grant,row:Order,next:Receipt){
-  shape(next,'state filled avg fee external reason')
+  shape(next,'state filled avg fee external reason baseFee feeCurrency childId liquidated')
   ensure(['pending','partial','filled','rejected','cancelled','expired','unknown'].includes(next.state),'回执异常')
   ensure(next.external===undefined||/^[a-zA-Z0-9_-]{1,80}$/.test(next.external),'回执编号无效')
   ensure(next.reason===undefined||['auth','funds','rate','rule'].includes(next.reason),'未知原因')
-  const prev=row.response,f=number(next.filled,true),delta=f.sub(prev.filled),fee=number(next.fee,true).sub(prev.fee),avg=number(next.avg,true)
+  const prev=row.response,f=number(next.filled,true),delta=f.sub(prev.filled),avg=number(next.avg,true)
+  if(next.childId!==undefined)ensure(/^[0-9]+$/.test(next.childId),'成交订单编号无效')
+  if(next.feeCurrency!==undefined)ensure(/^[A-Z0-9._-]{1,24}$/.test(next.feeCurrency),'手续费币种无效')
+  if(closed(prev.state)||delta.lt(0)||(prev.state==='partial'&&next.state==='pending'))return prev
+  const baseFee=D.max(number(prev.baseFee??'0',true),number(next.baseFee??'0',true))
+  if(baseFee.gt(0))ensure(g.market==='spot'&&row.intent.purpose==='open'&&baseFee.lt(f),'扣费数量无效')
+  const fee=D.max('0',number(next.fee,true).sub(prev.fee))
+  next={...next,fee:fee.add(prev.fee).toFixed(),...(baseFee.gt(0)?{baseFee:baseFee.toFixed()}:{}),
+    ...(prev.feeCurrency&&!next.feeCurrency?{feeCurrency:prev.feeCurrency}:{})}
   ensure(f.lte(row.intent.qty)&&(!f.gt(0)||avg.gt(0)),'成交数据异常')
-  if(closed(prev.state)||delta.lt(0)||fee.lt(0)||(prev.state==='partial'&&next.state==='pending'))return prev
   if(next.state==='filled')ensure(f.eq(row.intent.qty),'成交数量不明')
   if(next.state==='partial')ensure(f.gt(0)&&f.lt(row.intent.qty),'部分成交数量异常')
   if(next.state==='rejected')ensure(f.isZero(),'成交状态冲突')
-  if(!delta.gt(0)&&(!avg.eq(prev.avg)||fee.gt(0)))throw Error('成交记录需要核实')
+  if(!delta.gt(0)&&!avg.eq(prev.avg))throw Error('成交记录需要核实')
   if(prev.external&&!next.external)next={...next,external:prev.external}
   if(prev.external&&next.external)ensure(prev.external===next.external,'订单号不匹配')
   const now=this.host.time()
   this.db.transaction(()=>{
-   if(delta.gt(0)){
+   if(delta.gt(0)||fee.gt(0)){
     const cost=f.mul(avg).minus(new D(prev.filled).mul(prev.avg))
-    ensure(cost.gt(0),'成交额错误')
-    this.db.db.prepare('INSERT INTO fills VALUES(?,?,?,?,?,?)').run(row.id,f.toString(),delta.toString(),cost.toString(),fee.toString(),now)
+    if(delta.gt(0)){
+     ensure(cost.gt(0),'成交额错误')
+     this.db.db.prepare('INSERT INTO fills VALUES(?,?,?,?,?,?)').run(row.id,f.toString(),delta.toString(),cost.toString(),fee.toString(),now)
+    }else{
+     const old=this.db.db.prepare('SELECT fee FROM fills WHERE id=? AND cumulative=?').get(row.id,f.toString())
+     ensure(old,'缺少手续费对应的成交')
+     this.db.db.prepare('UPDATE fills SET fee=? WHERE id=? AND cumulative=?').run(new D(String(old.fee)).add(fee).toFixed(),row.id,f.toString())
+    }
     let loss=fee
-    if(row.intent.purpose!=='open'){
+    if(delta.gt(0)&&row.intent.purpose!=='open'){
      const p=this.position(g);ensure(p.qty.gte(delta),'平仓超出持仓')
      loss=loss.add(p.cost.div(p.qty).mul(delta).sub(cost).mul(g.side==='buy'?1:-1))
     }
@@ -125,17 +177,20 @@ export class TradeBroker{
    this.db.write({...row,response:next});this.db.event(now,row.id,next.state)
   })
   row.response=next
+  if(next.liquidated){this.db.stop(g.strategy);this.host.notify(g.strategy,'紧急：平台报告强平，请核对持仓')}
   if(delta.gt(0)||next.state==='rejected')this.host.notify(g.strategy,[g.platform,g.symbol,next.state==='rejected'?'被拒绝':'成交',next.filled,next.avg].join(' '))
   return next
  }
- private async send(i:Intent,protect=true,deadline=Infinity):Promise<Receipt>{
+ private async send(i:Intent,protect=true,deadline=Infinity,internal=false):Promise<Receipt>{
   const {g,stopped}=this.db.getGrant(i.strategy)
   checkIntent(g,i)
+  const requestedQty=i.qty
   const ids=identifiers(g,i), prior=this.db.find(ids.id)
   if(prior){
-   ensure(Object.entries(prior.intent).every(([k,v])=>i[k as keyof Intent]===v)&&Object.keys(prior.intent).length===Object.keys(i).length,'重复编号内容不符')
+   ensure(Object.entries(prior.intent).every(([k,v])=>i[k as keyof Intent]===(k==='qty'&&prior.requestedQty?prior.requestedQty:v))&&Object.keys(i).every(k=>Object.hasOwn(prior.intent,k)||i[k as keyof Intent]===undefined),'重复编号内容不符')
    return prior.response
   }
+  ensure(!this.db.ended(g.strategy),'策略已结束')
   ensure(g.environment==='demo'||this.live,'版本不支持实盘')
   const api=this.host.venue(g),s=await api.snapshot(g),now=this.host.time()
   ensure(now<deadline,'已超时')
@@ -147,7 +202,7 @@ export class TradeBroker{
   }
   const all=this.db.rows(g.strategy)
   if(g.platform==='futu'){
-   const count=this.db.grants().filter(h=>binding(h)===binding(g)).flatMap(h=>this.db.rows(h.strategy)).filter(r=>r.stamp>now-30000).length
+   const count=this.db.active().filter(h=>binding(h)===binding(g)).flatMap(h=>this.db.rows(h.strategy)).filter(r=>r.stamp>now-30000).length
    ensure(count<(i.purpose==='open'?10:15),'账户写入限速')
   }
   if(i.purpose==='open'){
@@ -160,17 +215,39 @@ export class TradeBroker{
     ensure(p&&p.response.state==='expired'&&p.response.filled==='0'&&this.db.get('absent/'+p.id),'尚未确认上一单不存在')
    }
    this.risk(g,i,s,now)
+   await this.margin(g,api)
+   this.risk(g,i,s,this.host.time())
+   ensure(!this.db.getGrant(g.strategy).stopped,'策略已停止')
+  }else if(g.market==='fund'){
+   ensure(!stopped&&this.host.active()&&this.host.enabled(g)&&g.expires>now&&s.authorized&&!all.length&&api.verifyFundExit,'该笔基金委托尚未确认')
+   api.verifyFundExit(g,i)
   }else if(i.purpose==='cancel'){
    const target=this.db.find(i.target!)
    ensure(target?.intent.strategy===g.strategy&&!closed(target.response.state)&&target.intent.purpose!=='cancel','不能撤销这张单')
-   ensure(target.intent.purpose!=='protect'||this.position(g).qty.eq(0)||all.some(r=>r.id!==target.id&&r.intent.purpose==='protect'&&r.response.state==='pending'&&number(r.intent.qty).eq(this.position(g).qty)),'仍需止损保护')
+   ensure(internal||target.intent.purpose!=='protect'||this.position(g).qty.eq(0)||all.some(r=>r.id!==target.id&&r.intent.purpose==='protect'&&r.response.state==='pending'&&number(r.intent.qty).eq(this.position(g).qty)),'仍需止损保护')
   }else{
    const p=this.position(g)
-   ensure(qty.lte(p.qty.sub(i.purpose==='reduce'?p.reducing:0)),'只能减少本策略仓位')
-   ensure(qty.lte(number(await api.position(g),true)),'平台仓位不足')
+   if(i.purpose==='reduce'&&lockedStops(g)&&protect){
+    const maxQty=floor(D.min(p.qty,number(await api.position(g),true)),s.step)
+    ensure(maxQty.gt(0),'实际可卖数量不足')
+    ensure(qty.lte(p.qty.add(this.db.rows(g.strategy).reduce((a,r)=>a.add(r.response.baseFee||'0'),new D(0)))),'只能减少本策略仓位')
+    if(qty.gt(maxQty)){
+     // Retain the caller's original quantity for duplicate-intent checks.
+     i={...i,qty:maxQty.toFixed()}
+    }
+   }
+   ensure(number(i.qty).lte(p.qty.sub(i.purpose==='reduce'?p.reducing:0)),'只能减少本策略仓位')
+   ensure(number(i.qty).lte(number(await api.position(g),true)),'平台仓位不足')
+   if(i.purpose==='reduce'&&protect&&lockedStops(g)){
+    const until=this.host.time()+5000
+    try{
+     for(const stop of all.filter(x=>x.intent.purpose==='protect'&&!closed(x.response.state)))await this.drop(g,stop,until)
+    }catch(e){await this.protect(g);throw e}
+    deadline=Math.min(deadline,until-2000)
+   }
   }
   const nonceKey='nonce/'+binding(g)
-  const row:Order={...ids,intent:i,stamp:now,nonce:Math.max(now,(this.db.get<number>(nonceKey)??0)+1),response:initial('recorded')}
+  const row:Order={...ids,...(requestedQty===i.qty?{}:{requestedQty}),intent:i,stamp:now,nonce:Math.max(now,(this.db.get<number>(nonceKey)??0)+1),response:initial('recorded')}
   this.db.transaction(()=>{this.db.set(nonceKey,row.nonce);this.db.write(row);this.db.event(now,row.id,'recorded')})
   row.response=initial('sent');this.db.write(row)
   const ms=Math.min(10000,deadline-this.host.time())
@@ -182,43 +259,120 @@ export class TradeBroker{
   }catch{
    row.response=initial('unknown');this.db.write(row);this.db.event(now,row.id,'unknown')
   }finally{clearTimeout(timeout)}
+  if(g.market==='fund')return row.response
   if(i.purpose==='cancel'&&row.response.state==='cancelled'){
    const target=this.db.find(i.target!)!, latest=await api.lookup(g,target)
    if(latest){this.receive(g,target,latest);if(protect)await this.protect(g)}
   }
-  if(protect&&number(row.response.filled,true).gt(0))await this.protect(g)
+  if(protect&&(number(row.response.filled,true).gt(0)||i.purpose==='reduce')){
+   if(i.purpose==='reduce'&&uncertain(row)){
+    this.db.stop(g.strategy)
+    this.host.notify(g.strategy,'紧急：减仓结果未确认，正在核实剩余持仓')
+    this.db.set('review/'+exposure(g),true)
+    return row.response
+   }
+   await this.protect(g)
+   this.finish(g)
+  }
   return row.response
+ }
+ private finish(g:Grant){
+  const rows=this.db.rows(g.strategy)
+  if(!rows.length||rows.some(x=>!closed(x.response.state))||!this.position(g).qty.isZero())return
+  if(this.db.getGrant(g.strategy).stopped||rows.some(x=>x.intent.purpose==='protect'&&+x.response.filled>0)||
+    rows.some(x=>x.intent.purpose==='reduce'&&+x.response.filled>0&&!resting(g,x.intent))){
+   this.db.end(g.strategy,this.host.time())
+  }
+ }
+ private async drop(g:Grant,stop:Order,until:number){
+  const r=await this.send({...stop.intent,purpose:'cancel',target:stop.id,side:g.side,round:this.db.rows(g.strategy).length,
+   orderType:undefined,tif:undefined,level:0,attempt:0},false,until,true)
+  ensure(r.state==='cancelled'&&this.db.find(stop.id)?.response.state==='cancelled','止损撤销未确认')
+ }
+ private async flatten(g:Grant,requested:D){
+  const api=this.host.venue(g),side=g.side==='buy'?'sell':'buy'
+  for(const percent of [1,2,5]){
+   const p=this.position(g),s=await api.snapshot(g)
+   const qty=floor(D.min(p.qty.sub(p.reducing),requested,number(await api.position(g),true)),s.step)
+   if(!qty.gt(0))return p.qty.isZero()
+   const units=number(s.price).mul(side==='sell'?100-percent:100+percent).div(100).div(number(s.tick))
+   const price=(side==='sell'?units.floor():units.ceil()).mul(s.tick).toFixed()
+   const r=await this.send({strategy:g.strategy,symbol:g.symbol,version:g.version,side,purpose:'reduce',orderType:'market',tif:'IOC',
+    level:0,round:this.db.rows(g.strategy).length,attempt:0,price,qty:qty.toFixed()},false)
+   requested=requested.sub(r.filled)
+   if(requested.lte(0))return true
+   if(!closed(r.state))return false
+  }
+  this.host.notify(g.strategy,'紧急：平仓未完成，需要你处理')
+  return false
  }
  private async protect(g:Grant){
   if(g.market==='fund'||!g.stop)return
   const rows=this.db.rows(g.strategy)
-  const open=rows.filter(r=>r.intent.purpose==='protect'&&r.response.state==='pending')
-  const qty=this.position(g).qty
-  if(rows.some(r=>r.intent.purpose!=='open'&&uncertain(r)))return
-  const n=rows.length,deadline=this.host.time()+5000
-  const make=(purpose:Intent['purpose'],level:number):Intent=>({strategy:g.strategy,symbol:g.symbol,version:g.version,purpose,level,round:n,attempt:0,side:purpose==='cancel'?g.side:g.side==='buy'?'sell':'buy',qty:qty.toFixed(),price:g.stop!})
-  if(qty.eq(0)&&this.db.get('local/'+g.strategy))this.db.set('local/'+g.strategy,false)
-  if(qty.gt(0)&&!open.some(r=>qty.eq(r.intent.qty))){
-   if(g.platform==='hyperliquid'&&g.market==='spot'||g.platform==='futu'&&g.environment==='demo'){
-    this.db.set('local/'+g.strategy,true);return
+  const open=rows.filter(r=>r.intent.purpose==='protect'&&['pending','partial'].includes(r.response.state))
+  if(rows.some(r=>['protect','reduce','cancel'].includes(r.intent.purpose)&&uncertain(r))){
+   this.db.stop(g.strategy);this.host.notify(g.strategy,'紧急：止损状态未确认，请立即核对');return
+  }
+  const api=this.host.venue(g),deadline=this.host.time()+5000
+  const s=await api.snapshot(g)
+  const own=this.position(g)
+  const qty=floor(D.min(own.qty,number(await api.position(g),true)),s.step)
+  const left=(r:Order)=>number(r.intent.qty).sub(r.response.filled)
+  if(qty.isZero()){
+   if(own.qty.gt(0)){
+    this.db.stop(g.strategy);this.host.notify(g.strategy,'紧急：可保护数量不足，请核对');return
    }
-   let ok=false
-   for(let k=0;k<3&&this.host.time()<deadline;k++){
-    try{
-     const r=await this.send(make('protect',k),false,Math.min(deadline,this.host.time()+1500))
-     if(r.state==='pending'||r.state==='filled'){ok=true;break}
-     if(r.state==='unknown')break
-    }catch{break}
-   }
-   if(!ok){
-    this.db.stop(g.strategy);this.host.notify(g.strategy,'紧急：止损未确认，请立即核对')
-    if(g.platform==='futu'){this.db.set('local/'+g.strategy,true);return}
-    const remaining=D.max(0,qty.sub(open.reduce((a,x)=>a.add(x.intent.qty),new D(0))))
-    if(remaining.gt(0))await this.send({...make('reduce',0),qty:remaining.toFixed(),price:(await this.host.venue(g).snapshot(g)).price},false)
-    return
+   for(const old of open)await this.drop(g,old,deadline)
+   this.db.set('local/'+g.strategy,false)
+   return
+  }
+  if(g.platform==='hyperliquid'&&g.market==='spot'||g.platform==='futu'&&g.environment==='demo'){
+   this.db.set('local/'+g.strategy,true);return
+  }
+  const matching=open.find(r=>left(r).eq(qty)&&r.intent.price===g.stop)
+  if(matching){
+   for(const old of open)if(old!==matching)await this.drop(g,old,deadline)
+   return
+  }
+  const replace=lockedStops(g)
+  let removed=new D(0)
+  if(replace){
+   for(const old of open){
+    try{await this.drop(g,old,deadline);removed=removed.plus(left(old))}
+    catch{this.db.stop(g.strategy);this.host.notify(g.strategy,'紧急：旧止损未确认撤销，请核对');return}
    }
   }
-  for(const [k,r] of open.entries())if(!qty.eq(r.intent.qty))await this.send({...make('cancel',k),target:r.id,qty:r.intent.qty},false)
+  const put=async(size:D,level:number,ms:number)=>{
+   const i:Intent={strategy:g.strategy,version:g.version,symbol:g.symbol,side:g.side==='buy'?'sell':'buy',purpose:'protect',
+    qty:size.toFixed(),price:g.stop!,level,round:this.db.rows(g.strategy).length,attempt:0,orderType:'stop',tif:'GTC'}
+   return this.send(i,false,Math.min(deadline,this.host.time()+ms))
+  }
+  for(let attempt=0;attempt<3&&this.host.time()<deadline;attempt++){
+   try{
+    const r=await put(qty,attempt,removed.gt(0)?1000:1500)
+    if(['pending','filled'].includes(r.state)){
+     if(!replace)for(const old of open)await this.drop(g,old,deadline)
+     return
+    }
+    if(!closed(r.state)){
+     this.db.stop(g.strategy);this.host.notify(g.strategy,'紧急：止损结果待核实，禁止重复提交');return
+    }
+   }catch{break}
+  }
+  this.db.stop(g.strategy)
+  if(removed.gt(0)){
+   try{
+    const r=await put(D.min(qty,removed),3,1500)
+    if(r.state==='pending'||r.state==='filled'){
+     this.host.notify(g.strategy,'紧急：已恢复旧数量的止损，新增部分需要你处理');return
+    }
+    if(!closed(r.state)){this.host.notify(g.strategy,'紧急：旧止损恢复待确认');return}
+   }catch{}
+  }
+  this.host.notify(g.strategy,'紧急：止损未确认，请立即核对')
+  if(g.platform==='futu'){this.db.set('local/'+g.strategy,true);return}
+  const uncovered=replace?qty:qty.sub(open.reduce((a,r)=>a.add(left(r)),new D(0)))
+  if(uncovered.gt(0))await this.flatten(g,uncovered)
  }
  private async cancelOpening(g:Grant){
   for(const row of this.db.rows(g.strategy)){
@@ -228,15 +382,15 @@ export class TradeBroker{
  }
  private async checkLoss(g:Grant){
   if(g.environment==='live'&&this.db.get('loss/'+day(this.host.time())+'/'+group(g))){
-   for(const h of this.db.grants().filter(h=>group(h)===group(g)&&h.environment==='live'))await this.cancelOpening(h)
+   for(const h of this.db.active().filter(h=>group(h)===group(g)&&h.environment==='live'))await this.cancelOpening(h)
   }
  }
  disable(g:Pick<Grant,'platform'|'environment'|'account'>){
   const key='stop/'+binding(g)
   this.db.set(key,true)
-  return this.serial(async()=>{
+  return this.serial(key,0,async()=>{
    const remaining=[]
-   for(const h of this.db.grants().filter(h=>binding(h)===binding(g))){
+   for(const h of this.db.active().filter(h=>binding(h)===binding(g))){
     this.db.stop(h.strategy)
     await this.cancelOpening(h)
     const orders=this.db.rows(h.strategy).filter(r=>!closed(r.response.state))
@@ -255,9 +409,10 @@ export class TradeBroker{
   }
   return false
  }
- submit(intent:Intent){
+ async submit(intent:Intent){
   const i=structuredClone(intent)
-  return this.serial(async()=>{
+  const key=binding(this.db.getGrant(i.strategy).g)
+  return this.serial(key,i.purpose==='open'?2:0,async()=>{
    try{
     const r=await this.send(i)
     await this.checkLoss(this.db.getGrant(i.strategy).g)
@@ -266,8 +421,10 @@ export class TradeBroker{
    catch(err){this.db.event(this.host.time(),'intent','denied');throw Error(safe(err))}
   })
  }
- reconcile(id:string){
-  return this.serial(async()=>{
+ async reconcile(id:string){
+  if(this.db.ended(id))return true
+  return this.serial(binding(this.db.getGrant(id).g),1,async()=>{
+   if(this.db.ended(id))return true
    const {g}=this.db.getGrant(id),api=this.host.venue(g)
    const key='review/'+exposure(g)
    this.db.set(key,true)
@@ -284,7 +441,7 @@ export class TradeBroker{
     const reply=await api.lookup(g,r)
     if(reply){
      this.receive(g,r,reply)
-     if(r.intent.purpose==='open'&&reply.state==='cancelled'&&!this.db.rows(id).some(x=>x.intent.target===r.id)){
+     if(r.intent.purpose==='open'&&(g.market==='fund'||g.platform==='futu'||resting(g,r.intent))&&reply.state==='cancelled'&&!this.db.rows(id).some(x=>x.intent.target===r.id)){
       this.db.stop(id);manual=true;this.host.notify(id,'订单已在平台撤销，请核对')
      }
     }
@@ -292,7 +449,10 @@ export class TradeBroker{
      this.receive(g,r,initial('expired'));this.db.set('absent/'+r.id,true)
     }else if(!reply){this.host.notify(id,'结果不明，请到平台核对');return false}
    }
-   if(!this.position(g).qty.eq(await api.position(g))){this.host.notify(id,'持仓不一致，请核对');return false}
+   const total=this.db.active().filter(h=>exposure(h)===exposure(g)).reduce((a,h)=>a.add(this.position(h).qty),new D(0))
+   const held=number(await api.position(g),true)
+   const matched=g.market==='spot'?held.gte(total):g.market==='perp'&&!held.eq(total)?held.sub(total).abs().lte(number((await api.snapshot(g)).step))&&(!total.gt(0)||held.gt(0)):held.eq(total)
+   if(!matched){this.host.notify(id,'持仓不一致，请核对');return false}
    if(!this.db.get('local/'+id))await this.protect(g)
    if(this.db.get('local/'+id)&&g.stop){
     const s=await api.snapshot(g)
@@ -316,16 +476,15 @@ export class TradeBroker{
     if(confirmed){
      this.db.stop(id)
      await this.cancelOpening(g)
-     const r=await this.send({strategy:g.strategy,version:g.version,symbol:g.symbol,side:'sell',purpose:'reduce',qty:qty.toFixed(),
-      level:0,round:this.db.rows(id).length,attempt:0,price:s.price},false)
-     this.host.notify(id,r.state==='filled'?'本机止损成交':'本机止损待核对')
-     if(r.state!=='filled')return false
+     const done=await this.flatten(g,qty)
+     this.host.notify(id,done?'本机止损成交':'本机止损待核对')
+     if(!done)return false
      this.db.set('local/'+id,false)
     }
    }
    await this.checkLoss(g)
    if(manual||this.db.rows(id).some(uncertain))return false
-   this.db.set(key,false);return true
+   this.db.set(key,false);this.finish(g);return true
   })
  }
 }
