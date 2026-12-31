@@ -241,8 +241,8 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
         const rows=await client('status')
         const bound=rows.some((r:{environments:string[]})=>r.environments.includes('demo'))
         // Keep the last known order records accessible even after a channel is disabled.
-        const history=!bound&&page!=='assets'?await client('history'):null
-        if(active)readyDemo(bound||!!history?.strategies?.length||!!history?.halt)
+        const platformArchive=!bound&&page!=='assets'?await client('history'):null
+        if(active)readyDemo(bound||!!platformArchive?.strategies?.length||!!platformArchive?.halt)
       }catch{/* Preserve the last view during an interruption. */}
     }
     void check()
