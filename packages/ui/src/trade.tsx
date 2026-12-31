@@ -9,7 +9,7 @@ type Report={state:string;symbol:string;quantity:string;price:string;stop?:strin
 export type TradeClient=(op:'status'|'authorize'|'limits'|'check'|'test'|'confirm'|'disable'|'orders',params?:unknown)=>Promise<any>
 const detail={hyperliquid:'永续与现货，API 钱包',binance:'现货与 U 本位合约，本机密钥',okx:'现货与 USDT 永续',futu:'港股与美股，登录 OpenD 后使用',fund:'场外基金申购与赎回'}
 const tips={hyperliquid:'到官方 API 页面创建专用钱包。不要使用主钱包私钥。现货由本机监控止损，Mac 必须保持运行。',binance:'先开通合约账户，再登记本机公钥。请确认单向持仓、单币种保证金。现货止损使用最新成交价。',okx:'在全球站创建读取和交易权限，使用买卖模式。未绑定 IP 的密钥可能因闲置失效。',futu:'在 OpenD 选择本机密钥并重启。交易密码只在 OpenD 输入，用完请锁定。模拟止损由本机执行。',fund:'请在同花顺 App 扫码。每一笔申购、赎回都需单独确认。'}
-const names=['单笔金额','总投入','单日亏损','杠杆倍数','同时运行策略数']
+const tradeLimitLabels=['单笔金额','总投入','单日亏损','杠杆倍数','同时运行策略数']
 const units={crypto:'USDC / USDT',US:'美元',HK:'港元',fund:'人民币'}
 const blank=()=>venues.map(platform=>({platform,ready:[],environments:[]} as State))
 const mode=(e:Environment)=>e==='live'?'实盘，使用真实资金':'平台模拟'
@@ -18,26 +18,26 @@ function Limits({groups,save,busy}:{groups:Group[],save:(v:unknown)=>void,busy:b
  const valid=vals.every((row,i)=>row.every((x,j)=>/^\d+(\.\d+)?$/.test(x)&&+x<=ceilings[groups[i]][j]&&(+x>0||!ceilings[groups[i]][j])&&(j<3||Number.isInteger(+x))))
  return <>{groups.map((k,i)=><fieldset key={k}><legend>{units[k]}</legend>
  {k==='crypto'&&<p>USDC 和 USDT 按 1 比 1 计入同一个限额。</p>}
- {names.map((label,j)=>ceilings[k][j]&&(j!==3||k==='crypto')?<label key={j}>{label}<input inputMode="decimal" value={vals[i][j]} onChange={ev=>set(vals.map((row,n)=>n===i?row.map((v,m)=>j===m?ev.target.value:v):row))}/><small>这一版最高 {ceilings[k][j]}</small></label>:null)}</fieldset>)}
+ {tradeLimitLabels.map((label,j)=>ceilings[k][j]&&(j!==3||k==='crypto')?<label key={j}>{label}<input inputMode="decimal" value={vals[i][j]} onChange={ev=>set(vals.map((row,n)=>n===i?row.map((v,m)=>j===m?ev.target.value:v):row))}/><small>这一版最高 {ceilings[k][j]}</small></label>:null)}</fieldset>)}
  <button className="tc-primary" disabled={busy||!valid} onClick={()=>save(groups.map((group,i)=>({group,limits:vals[i].map(Number)})))}>保存限额</button></>
 }
 export function TradeSettings({client}:{client:TradeClient}){
  const [rows,setRows]=useState<State[]>(blank),[platform,select]=useState<Platform>(),[env,environment]=useState<Environment>('demo')
- const [step,go]=useState(0),[busy,working]=useState(false),[error,message]=useState(''),[review,preview]=useState<Review>()
+ const [step,go]=useState(0),[busy,working]=useState(false),[error,setTradeMessage]=useState(''),[review,preview]=useState<Review>()
  const guard=useRef(false)
- const refresh=()=>client('status').then(x=>setRows(x as State[])).catch(()=>message('交易状态未能核对，开通已暂停。'))
+ const refresh=()=>client('status').then(x=>setRows(x as State[])).catch(()=>setTradeMessage('交易状态未能核对，开通已暂停。'))
  useEffect(()=>{void refresh()},[client])
  const selected=rows.find(x=>x.platform===platform)
  async function run(op:Parameters<TradeClient>[0],body?:unknown){
   if(guard.current)return
-  guard.current=true;working(true);message('')
+  guard.current=true;working(true);setTradeMessage('')
   try{
    const result=await client(op,{platform,environment:env,body})
-   if(!result?.ok){message('没有完成，请核对平台状态。');return}
+   if(!result?.ok){setTradeMessage('没有完成，请核对平台状态。');return}
    if(op==='disable'||result.done){select(undefined);await refresh()}
    else if(result.review)preview(result.review)
    else go(step+1)
-  }catch{message('操作未确认，请先核对，避免重复操作。')}
+  }catch{setTradeMessage('操作未确认，请先核对，避免重复操作。')}
   finally{working(false);guard.current=false}
  }
  const count=rows.filter(x=>x.environments.length).length
@@ -45,7 +45,7 @@ export function TradeSettings({client}:{client:TradeClient}){
  <header><h2>交易</h2><span>已开通 {count} / 5 个平台</span>{!!count&&<button disabled={busy} onClick={()=>{if(confirm('停止全部新订单，撤销开仓挂单并保留止损。删除凭证后本机不能再撤单。'))void run('disable','all')}}>停用全部交易</button>}</header>
  <article>{rows.map(row=><main key={row.platform}><Mark id={row.platform}/><span><b>{sources[row.platform].name}</b><small>{detail[row.platform]}</small></span>
  <span>{row.environments.length?row.environments.map(mode).join('、'):'未开通'}</span>
- {row.ready.length||row.environments.length?<button onClick={()=>{select(row.platform);go(0);environment(row.ready[0]??row.environments[0]);message('')}}> {row.environments.length?'管理':'开通'} </button>:<small>后续版本提供</small>}</main>)}
+ {row.ready.length||row.environments.length?<button onClick={()=>{select(row.platform);go(0);environment(row.ready[0]??row.environments[0]);setTradeMessage('')}}> {row.environments.length?'管理':'开通'} </button>:<small>后续版本提供</small>}</main>)}
  <main><Mark id="ths"/><span><b>同花顺 A 股</b><small>没有面向个人的下单接口，仅提供行情与提醒</small></span><span>仅行情</span></main></article>
  <p>停用后停止新订单，撤销会增加持仓的挂单，保留已挂的止损。删除凭证后本机不能再撤单。</p>
  {error&&<p role="alert">{error}</p>}

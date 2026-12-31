@@ -45,6 +45,8 @@
     "draft_alert",
     "draft_dca",
     "draft_discard",
+    "draft_fund_redeem",
+    "draft_fund_subscribe",
     "draft_grid",
     "draft_order",
     "draft_recurring",
@@ -74,6 +76,8 @@
     "strategy_pause",
     "strategy_status",
     "strategy_stop",
+    "trade_orders",
+    "trade_status",
     "web_fetch",
     "web_search"
   ]
