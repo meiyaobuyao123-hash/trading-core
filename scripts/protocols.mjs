@@ -32,3 +32,15 @@ save('readonly.json',data);
 save('codec.cjs',"const pb=require('./light.cjs'); pb.util.Long=require('./long.cjs'); pb.configure(); module.exports=pb.Root.fromJSON(require('./readonly.json'));");
 save('codec.d.cts','declare const root:{lookupType(name:string):any}; export = root;');
 save('NOTICE.txt','futu-api 10.14.7408 · ISC · Futu OpenAPI\nPermission to use, copy, modify, and/or distribute this software for any purpose with or without fee is hereby granted, provided that the above copyright notice and this permission notice appear in all copies. The software is provided as is without warranty.\n'+pb('LICENSE')+'\n'+lng('LICENSE'));
+
+// The read-only client's root remains immutable. This separate dictionary must never be imported there.
+const orders=new protobuf.Root()
+for(const name of ['Common','Qot_Common','Trd_Common','InitConnect','KeepAlive','GetGlobalState','Trd_GetAccList','Trd_GetFunds','Trd_GetPositionList','Trd_GetOrderList','Trd_PlaceOrder','Trd_ModifyOrder']){
+ protobuf.parse(ft('proto/'+name+'.proto').toString(),orders,{keepCase:true})
+}
+orders.resolveAll()
+const orderData=JSON.stringify(orders.toJSON())
+if(sha(orderData)!=='bc82df65f7f6b360e949de5b0241a2fa8076f87164d950e19f82053eb272bf3b')throw Error('交易协议清单发生变化')
+save('order.json',orderData)
+save('order.cjs',"const pb=require('./light.cjs'); pb.util.Long=require('./long.cjs'); pb.configure(); module.exports=pb.Root.fromJSON(require('./order.json'));")
+save('order.d.cts','declare const root:{lookupType(name:string):any}; export = root;')

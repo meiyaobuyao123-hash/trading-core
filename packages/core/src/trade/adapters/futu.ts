@@ -14,11 +14,20 @@ export function stockPreview(p:{price:string;qty?:number;budget?:string;lot:numb
   profit:p.target?number(p.target).sub(price).mul(qty).toFixed(2):undefined,
   distance:p.mark?price.div(number(p.mark)).sub(1).mul(100).toFixed(2):undefined}
 }
-type OpenD={
+// Trd_Common.OrderStatus. Never infer a fill from a successful RPC.
+export function orderPhase(status:number,age:number,filled:number):Receipt['state']{
+ if(!Number.isSafeInteger(status))return 'unknown'
+ if([0,1,2].includes(status))return age>=0&&age<=10000?'pending':'unknown'
+ if([12,13].includes(status))return filled>0?'partial':'pending'
+ const phases:Record<number,Receipt['state']>={3:'rejected',5:'pending',10:'partial',11:'filled',14:'cancelled',15:'cancelled',21:'rejected',22:'expired',23:'expired'}
+ return phases[status]??'unknown'
+}
+export type OpenD={
  encrypted:boolean;plainRefused:boolean;unlocked:boolean;live:boolean;account:string;market:'HK'|'US';lot:number;
  instrument:'equity'|'etf';regular():boolean;packet():{connID:string;serialNo:number}
  rpc(code:2202|2205|2201,request:object,signal:AbortSignal):Promise<{retType:number;s2c?:any;errCode?:number}>
 }
+export class FillReversed extends Error{}
 export class Futu implements Venue{
  private header
  constructor(private ctx:Context,private d:OpenD){
@@ -43,10 +52,15 @@ export class Futu implements Venue{
   const list=r.s2c.orderList.filter((x:any)=>x.remark===(row.intent.target||row.id))
   if(!list.length)return null
   ensure(list.length===1,'订单备注重复')
-  const x=list[0],map:Record<number,Receipt['state']>={3:'rejected',5:'pending',10:'partial',11:'filled',14:'cancelled',15:'cancelled',21:'rejected'}
-  ensure(x.code===g.symbol.split('.')[1]&&map[x.orderStatus],'委托状态待核对')
-  if(row.intent.purpose==='cancel')return initial(map[x.orderStatus]==='cancelled'?'cancelled':'unknown')
-  return receipt(map[x.orderStatus],String(x.orderID),String(x.fillQty??0),String(x.fillAvgPrice??0))
+  const x=list[0]
+  ensure(x.code===g.symbol.split('.')[1]&&/^\d+$/.test(String(x.orderID)),'委托不匹配')
+  const qty=x.fillQty??0
+  const phase=orderPhase(x.orderStatus,this.ctx.time()-row.stamp,qty)
+  if(x.orderStatus===24)throw new FillReversed('成交已被取消，请立即核对实际持仓')
+  if(row.intent.purpose==='cancel')return initial(phase==='cancelled'||phase==='expired'?'cancelled':phase==='pending'||phase==='partial'?'pending':'unknown')
+  if(phase==='unknown')return null
+  ensure(number(String(qty),true).lte(row.intent.qty)&&(!qty||number(String(x.fillAvgPrice)).gt(0)), '成交数量或均价不符')
+  return receipt(phase,String(x.orderID),String(qty),String(x.fillAvgPrice??0))
  }
  async place(g:Grant,row:Order,signal:AbortSignal){
   this.check(g)
@@ -56,7 +70,7 @@ export class Futu implements Venue{
   if(i.purpose==='cancel'){
    const t=this.ctx.target(i.target!)
    ensure(t.id===i.target&&t.intent.strategy===g.strategy&&t.response.external&&/^\d+$/.test(t.response.external))
-   const r=await this.d.rpc(2205,{...base,orderID:t.response.external,modifyOrderOp:2},signal)
+   const r=await this.d.rpc(2205,{...base,orderID:t.response.external,modifyOrderOp:2,forAll:false},signal)
    ensure(r.retType===0,'请在平台确认委托状态')
   }else{
    ensure(this.d.regular()&&number(i.qty).mod(this.d.lot).eq(0),'非盘中或数量不符合整手要求')

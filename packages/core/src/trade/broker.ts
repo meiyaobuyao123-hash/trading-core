@@ -1,3 +1,4 @@
+import {FillReversed} from './adapters/futu.js'
 import D from 'decimal.js'
 import {ensure} from '../market/metrics.js'
 import {type Grant,type Intent,type Venue,type Rules,type Receipt,type Order,day,number,initial,closed,resting,identifiers,checkIntent,group,shape} from './types.js'
@@ -206,7 +207,9 @@ export class TradeBroker{
   }
   const all=this.db.rows(g.strategy)
   if(g.platform==='futu'){
-   const count=this.db.active().filter(h=>binding(h)===binding(g)).flatMap(h=>this.db.rows(h.strategy)).filter(r=>r.stamp>now-30000).length
+   const count=Number(this.db.db.prepare(`SELECT count(*) AS n FROM orders o JOIN grants g ON g.id=o.strategy
+   WHERE o.stamp>? AND json_extract(g.body,'$.platform')=? AND json_extract(g.body,'$.environment')=?
+   AND json_extract(g.body,'$.account')=?`).get(now-30000,g.platform,g.environment,g.account)?.n)
    ensure(count<(i.purpose==='open'?10:15),'账户写入限速')
   }
   if(i.purpose==='open'){
@@ -312,7 +315,7 @@ export class TradeBroker{
  }
  private async flatten(g:Grant,requested:D){
   const api=this.host.venue(g),side=g.side==='buy'?'sell':'buy'
-  for(const percent of [1,2,5]){
+  for(const percent of (g.platform==='futu'?[0.5]:[1,2,5])){
    const p=this.position(g),s=await api.snapshot(g)
    const qty=floor(D.min(p.qty.sub(p.reducing),requested,number(await api.position(g),true)),s.step)
    if(!qty.gt(0))return p.qty.isZero()||this.settleRemainder(g,s.step)
@@ -422,7 +425,7 @@ export class TradeBroker{
     this.db.db.prepare('UPDATE grants SET body=? WHERE id=? AND body=?').run(JSON.stringify({...g,stop:value}),id,JSON.stringify(g))
     ensure(this.db.getGrant(id).g.stop===value,'保护已变化')
     await this.protect({...g,stop:value})
-    ensure((g.market==='spot'&&g.platform==='hyperliquid'&&this.db.get('local/'+id))||this.db.rows(id).some(r=>r.intent.purpose==='protect'&&r.intent.price===value&&r.response.state==='pending'),'止损更改未确认')
+    ensure(((g.market==='spot'&&g.platform==='hyperliquid'||g.platform==='futu'&&g.environment==='demo')&&this.db.get('local/'+id))||this.db.rows(id).some(r=>r.intent.purpose==='protect'&&r.intent.price===value&&r.response.state==='pending'),'止损更改未确认')
    }else if(op==='cancel'){
     const row=this.db.find(value!)
     ensure(row&&row.intent.strategy===id&&row.intent.purpose==='open'&&!closed(row.response.state),'只能撤销本策略开仓单')
@@ -539,7 +542,13 @@ export class TradeBroker{
    }
    let manual=false
    for(const r of this.db.rows(id).filter(r=>!closed(r.response.state))){
-    const reply=await api.lookup(g,r)
+    const reply=await api.lookup(g,r).catch(error=>{
+     if(g.platform==='futu'&&error instanceof FillReversed){
+      this.db.stop(id);this.db.event(this.host.time(),id,'reversed')
+      this.host.notify(id,'紧急：成交已被交易所取消，请核对持仓和委托')
+     }
+     throw error
+    })
     if(reply){
      this.receive(g,r,reply)
      if(r.intent.purpose==='open'&&(g.market==='fund'||g.platform==='futu'||resting(g,r.intent))&&reply.state==='cancelled'&&!this.db.rows(id).some(x=>x.intent.target===r.id)){
@@ -563,9 +572,9 @@ export class TradeBroker{
     const age=this.host.time()-s.at
     ensure(age>=0&&age<=10000,'保护行情过期')
     const breached=qty.gt(0)&&s.tradable&&number(s.price).lte(g.stop)
-    const take=g.platform==='hyperliquid'&&g.market==='spot'&&qty.gt(0)&&s.tradable&&g.takeProfit!=null&&number(s.price).gte(g.takeProfit)
+    const take=(g.platform==='hyperliquid'&&g.market==='spot'||g.platform==='futu'&&g.environment==='demo')&&qty.gt(0)&&s.tradable&&g.takeProfit!=null&&number(s.price).gte(g.takeProfit)
     let confirmed=breached||take
-    if(g.platform==='futu'){
+    if(g.platform==='futu'&&!take){
      const first=this.firstBreach.get(id),now=this.host.time()
      if(!breached)this.firstBreach.delete(id)
      else if(!first||now-first.wall>5000||now<first.wall||s.at<first.at){
