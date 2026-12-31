@@ -38,6 +38,13 @@ if (process.platform === 'darwin') {
   await mkdir(path.join(root, '.build/clang'), { recursive: true });
   // 个人版沿用已发布的钥匙串访问者，禁止构建时自动生成新身份。
   const hash=async p=>createHash('sha256').update(await readFile(p)).digest('hex');
+  const helper=path.join(root,'dist/trade-helper')
+  if(process.env.MA_PERSONAL_BUILD==='1'&&!process.env.MONEYAGENT_SALE&&process.env.LIVE_TRADING==='1'){
+    const trusted=path.join(root,'.build/pinned/trade-helper')
+    if(await hash(path.join(root,'native/trade-helper.swift'))!=='fa828c6470919618ab78be826838f133d0cd1e66ee591d92f0237b57b9e1df7a'||await hash(trusted)!=='4aa51b9e6492d2364eaebdd406107657d720bcbfd941c8ff306fd5f036a98c62')throw Error('交易助手身份未核实')
+    await copyFile(trusted,helper)
+    if(await hash(helper)!=='4aa51b9e6492d2364eaebdd406107657d720bcbfd941c8ff306fd5f036a98c62')throw Error('交易助手复制失败')
+  }else await (await import('node:fs/promises')).rm(helper,{force:true})
   const pin=path.join(root,'.build/pinned/provider-helper');
   const dest=path.join(root,'dist/provider-helper');
   const want='1c7a30c0175e336a393681436a7f4bd6696d25a84ceb269ff7adbae61a808691';

@@ -1,0 +1,71 @@
+import {chromium} from '@playwright/test'
+import {build} from 'esbuild'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import {join} from 'node:path'
+const output=process.argv[2],images=process.argv[3]
+fs.mkdirSync(output,{recursive:true})
+const icons={}
+for(const name of fs.readdirSync('packages/ui/src/platform')){
+ if(/\.png$/.test(name))icons[name.split('.')[0]]='data:image/png;base64,'+fs.readFileSync('packages/ui/src/platform/'+name).toString('base64')
+}
+const app=await build({bundle:true,platform:'browser',format:'iife',write:false,define:{MA_PLATFORM_ICONS:JSON.stringify(icons)},stdin:{resolveDir:process.cwd(),loader:'tsx',contents:`
+ import React from 'react'
+ import {createRoot} from 'react-dom/client'
+ import {TradeSettings,OrderReview,OrderStatus} from './packages/ui/src/trade'
+ const root=createRoot(document.querySelector('#app'))
+ window.calls=[]
+ const client=async(op,request)=>{
+  window.calls.push(op)
+  if(op==='status')return ['hyperliquid','binance','okx','futu','fund'].map(platform=>({platform,ready:window.ready&&platform==='futu'?['demo','live']:[],environments:[]}))
+  if(op==='confirm')return {state:'filled',symbol:'ETH',quantity:'2',price:'10'}
+  return {ok:true}
+ }
+ window.render=(n,ready=false)=>{
+ window.ready=ready
+ root.render(n<=33?<TradeSettings key={n} client={client}/>:n===34?
+ <OrderReview client={client} review={{platform:'hyperliquid',symbol:'ETH',environment:'live',summary:'买入',cost:'20 USDC',loss:'4 USDC',stop:'交易所止损 · 8 USDC',hash:'sample'}}/>:
+ <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:12}}>{['pending','partial','filled','rejected','cancelled','expired','unknown','mismatch'].map(state=><OrderStatus key={state} report={{state,symbol:'ETH',quantity:'2',price:'10'}}/>)}</div>)
+ }
+ `}})
+const browser=await chromium.launch({executablePath:process.env.MA_TEST_CHROMIUM,channel:'chromium',headless:true,chromiumSandbox:true,args:['--use-mock-keychain','--no-proxy-server','--disable-sync','--disable-component-update','--disable-background-networking']})
+try{
+ const page=await browser.newPage({viewport:{width:1440,height:900}})
+ page.setDefaultTimeout(5000)
+ await page.route('**/*',r=>r.abort())
+ await page.setContent('<!doctype html><html lang="zh"><main class="tc-shell"><div id="app" style="width:960px;margin:50px auto;grid-column:1/-1;overflow:auto"></div></main></html>')
+ await page.addStyleTag({path:'packages/ui/src/style.css'})
+ await page.addScriptTag({content:app.outputFiles[0].text})
+ const btn=name=>page.getByRole('button',{name,exact:true})
+ const capture=async n=>{
+  const bytes=await page.screenshot({path:join(output,n+'-test.png')})
+  if(!images)return
+  const design=fs.readFileSync(join(images,fs.readdirSync(images).find(x=>x.startsWith('客户端_'+n+'_')&&x.endsWith('.png'))))
+  const pair=await page.evaluate(async pics=>{
+   const canvas=document.createElement('canvas');canvas.width=2880;canvas.height=900
+   const c=canvas.getContext('2d');c.fillStyle='white';c.fillRect(0,0,2880,900)
+   for(let i=0;i<2;i++){const a=new Image();a.src='data:image/png;base64,'+pics[i];await a.decode()
+    const k=Math.min(1440/a.width,900/a.height);c.drawImage(a,1440*i,0,a.width*k,a.height*k)}
+   return canvas.toDataURL().split(',')[1]
+  },[design.toString('base64'),bytes.toString('base64')])
+  fs.writeFileSync(join(output,n+'-pair.png'),Buffer.from(pair,'base64'))
+ }
+ await page.evaluate(()=>window.render(32));await page.getByText('已开通 0 / 5 个平台').waitFor()
+ assert.equal(await page.getByText('后续版本提供').count(),5);assert.equal(await btn('开通').count(),0);await capture(32)
+ await page.evaluate(()=>window.render(33,true));await btn('开通').click();await btn('平台模拟').click()
+ await btn('打开系统安全窗口').click();await btn('检查权限和账户模式').click()
+ await btn('保存限额').waitFor();assert.equal(await page.locator('fieldset').count(),2)
+ const input=page.getByRole('group',{name:'美元'}).getByLabel('单笔金额',{exact:false})
+ assert.equal(await input.inputValue(),'300')
+ await input.fill('1001')
+ await page.locator('dialog button.tc-primary:disabled').waitFor()
+ assert(await btn('保存限额').isDisabled())
+ await input.fill('300');await page.locator('dialog button.tc-primary:enabled').waitFor()
+ await capture(33);await btn('保存限额').click();await btn('试挂最小限价单并撤销').waitFor()
+ await page.evaluate(()=>window.render(34));await btn('确认下单').waitFor();await capture(34)
+ await btn('确认下单').evaluate(b=>{b.click();b.click()});await page.getByText('已成交').waitFor()
+ assert.equal(await page.evaluate(()=>window.calls.filter(x=>x==='confirm').length),1)
+ await page.evaluate(()=>window.render(35));await page.getByText('持仓不一致，请处理').waitFor()
+ assert.equal(await page.getByRole('status').count(),8);await capture(35)
+ console.log('5 closed platforms, 2 limit groups, duplicate confirmation guarded, 8 states, synthetic screenshots 32–35')
+}finally{await browser.close()}

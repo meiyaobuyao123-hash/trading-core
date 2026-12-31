@@ -1,3 +1,4 @@
+import {TradeSettings,type TradeClient} from './trade.js'
 import {Connections,Mark} from './connections.js'
 import type {SourceId} from '../../core/src/registry.js'
 import {Lines} from './charts.js';
@@ -19,6 +20,7 @@ type Bridge = Omit<TradingBridge, 'appearance'|'refresh'> & {
 };
 export interface AgentRect { x:number; y:number; width:number; height:number }
 export interface ShellOptions {
+  trade?:TradeClient;
   authorization?:LicenseClient;
   testNotification?:()=>Promise<void>;
   onAgentLayout?: (rect:AgentRect, visible:boolean) => void;
@@ -231,7 +233,7 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
   const pane = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLElement | null>(null);
   const [online,setOnline] = useState(navigator.onLine);
-  const [section,setSection] = useState(options.portal?.ths?'数据源':options.portal?'网页版':'刷新');
+  const [section,setSection] = useState(options.trade?'交易':options.portal?.ths?'数据源':options.portal?'网页版':'刷新');
   const [webState,setWebState]=useState('starting');
   const [replacing,setReplacing]=useState(false);
   useEffect(()=>{
@@ -447,8 +449,9 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
           {!paperAssets&&useOther&&<EquityView data={portfolio} env={environment}/>}
           {!loading && !paperAssets && !useOther && page==='assets' && !!visible.length && <Assets active={active} snapshots={snapshots} now={now}/>}
           {page==='settings' && <div className="tc-preferences" data-view={section}><aside>
-            {[...(options.portal?.strategy?['限额','通用']:[]),...(options.portal?.ths?['数据源','网页版','刷新','模型']:options.portal?['网页版','刷新','模型']:['刷新','模型']),...(options.authorization?['授权','关于']:[])].map(v=><button key={v} aria-pressed={section===v} onClick={()=>{setSection(v);const target=document.getElementById('pref-'+v);target?.focus({preventScroll:true});target?.scrollIntoView({block:'start'});}}>{v}</button>)}
+            {[...(options.trade?['交易']:[]),...(options.portal?.strategy?['限额','通用']:[]),...(options.portal?.ths?['数据源','网页版','刷新','模型']:options.portal?['网页版','刷新','模型']:['刷新','模型']),...(options.authorization?['授权','关于']:[])].map(v=><button key={v} aria-pressed={section===v} onClick={()=>{setSection(v);const target=document.getElementById('pref-'+v);target?.focus({preventScroll:true});target?.scrollIntoView({block:'start'});}}>{v}</button>)}
           </aside><div>
+            {options.trade&&<TradeSettings client={options.trade}/>}
             <section tabIndex={-1} id="pref-通用"><h2>通用</h2><div className="kv7"><span>时区</span><strong>{Intl.DateTimeFormat().resolvedOptions().timeZone}</strong></div><div className="kv7"><span>提醒方式</span><strong>右上角通知与记录</strong></div><div className="kv7"><span>策略运行方式</span><strong>仅模拟盘</strong></div><p>交易所连接与模型设置独立管理。</p></section>
             {options.authorization&&<LicensePanel call={options.authorization} web={!!options.portal?.handoff}/>}
             {options.portal?.ths && <ThsSection call={options.portal.ths}/>}

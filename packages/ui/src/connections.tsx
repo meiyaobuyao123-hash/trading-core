@@ -73,7 +73,7 @@ export function Connections({category="全部",options,portfolio,active,start,ma
  <p>{sources[id].ability}</p>
  <button className={connected(id)?'':'v74-guide'} onClick={e=>open(id,e.currentTarget)}>{connected(id)?'管理':sources[id].mode}</button></section>)}</div></>}
  <header><h3>{assets?'连接账户后查看资产':'账户与资产'}</h3></header>
- <div className="v73-box">{rows.map(id=><div className="v73-account" key={id}><Mark id={id}/><div><b>{sources[id].name}</b><small>{id==='hyperliquid'?'余额、持仓与挂单':sources[id].ability}</small></div>
+ <div className="v73-box">{rows.map(id=><div className="v73-account" key={id}><Mark id={id}/><div><b>{sources[id].name}</b><small>{id==='hyperliquid'?'余额、持仓与挂单':sources[id].ability}{options.trade&&' · 下单需另行开通'}</small></div>
  <small>{portfolio.error&&['futu','fund'].includes(id)?'状态未更新':connected(id)?'已连接':'未连接'}</small>
  <button className={connected(id)?'':'v74-guide'} onClick={e=>{const a=active.find(c=>c.venue===id);if(a)manage(a.id);else open(id,e.currentTarget)}}>{connected(id)?'管理':sources[id].mode}</button></div>)}</div>
  {!browser&&!!accounts.length&&snap.access&&<section className="v73-box" id="account-share"><h3>允许 Agent 查看余额与持仓</h3><p>问到资产时，这些数据会发送给 DeepSeek。</p>

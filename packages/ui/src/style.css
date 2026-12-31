@@ -547,3 +547,18 @@ body,h1,h2,h3,p,ol{margin:0}
 
 .ma-cards .ma-source-choice{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:12px 0}
 .ma-cards .ma-source-choice select{min-width:0;max-width:100%}
+
+.tc-shell .trade15 header,.tc-shell .trade15 main{display:grid;align-items:center;grid-template-columns:42px 1fr auto 105px;gap:12px;padding:16px 12px;border-bottom:1px solid var(--tc-line-soft)}
+.tc-shell .trade15 header{grid-template-columns:1fr auto auto;background:#141c30;color:white;border-radius:16px;margin:0 0 16px;padding:24px}
+.tc-shell .trade15 main small{display:block;margin-top:4px;color:var(--tc-muted)}
+.tc-shell .trade15 article,.tc-shell .trade15-card{background:white;border:1px solid var(--tc-line-soft);border-radius:18px}
+.tc-shell .trade15 dialog{position:fixed;inset:0;padding:28px;max-height:84vh;overflow:auto;width:min(530px,85vw);border:1px solid var(--tc-line-soft);border-radius:20px;color:#161922;box-shadow:0 0 0 100vmax #18213140;z-index:70}
+.tc-shell .trade15 dialog button{float:none;margin:8px 8px 0 0}
+.tc-shell .trade15 fieldset{border:0;margin:12px 0}
+.tc-shell .trade15 label{display:grid;grid-template-columns:1fr 120px 1fr;gap:12px;margin:8px 0;align-items:center}
+.tc-shell .trade15 input{width:100%}
+.tc-shell .trade15-card{padding:24px;max-width:560px;line-height:1.6;font-variant-numeric:tabular-nums}
+.tc-shell .trade15-card dl{display:grid;grid-template-columns:1fr 1fr}
+.tc-shell .trade15-card dd{text-align:right}
+.tc-shell .trade15-card .live{color:#b52323}
+.tc-shell .trade15-card a{margin-right:12px}

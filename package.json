@@ -36,6 +36,7 @@
     "packages/ui/src",
     "native/exchange-helper.swift",
     "native/data-helper.swift",
+    "native/trade-helper.swift",
     "native/provider-helper.swift",
     "integrations",
     "scripts/protocols.mjs",
@@ -53,6 +54,9 @@
     "test:security": "node scripts/security.mjs"
   },
   "dependencies": {
+    "@msgpack/msgpack": "3.1.2",
+    "@noble/curves": "2.2.0",
+    "@noble/hashes": "2.2.0",
     "ccxt": "4.5.93",
     "decimal.js": "10.6.0",
     "react": "19.3.1",
