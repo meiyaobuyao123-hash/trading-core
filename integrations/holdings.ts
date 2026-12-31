@@ -90,6 +90,6 @@ export class Holdings{
    case 'view':break;
    default:throw Error('操作无效')
    }
-   return {opend:{...this.assets,configured:!!this.prefs.get('opend')},fund:this.fundState}
+   return {opend:{...this.assets,items:this.assets.items,configured:!!this.prefs.get('opend')},fund:this.fundState}
  }
 }

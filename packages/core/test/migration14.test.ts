@@ -58,7 +58,7 @@ it('切换来源重新报价，错源、断线不能成交，启动后不跟默�
    return {mark:'95000',at:Date.now(),size:4,source:bad?'hyperliquid':f.source,identity:'spot/btc',symbol:'BTCUSDT',kind:'crypto',step:'0.1',minimum:'10'}
  })
  try{
- const a=await s.make('grid',{market:'spot',symbol:'BTC',lower:90000,upper:105000,amount:1000,grids:4},'only',['BTC 网格 本金 1000 美元'])
+ const a:any=await s.make('grid',{market:'spot',symbol:'BTC',lower:90000,upper:105000,amount:1000,grids:4},'only',['BTC 网格 本金 1000 美元'])
  const b:any=await s.control({op:'toggleSource',id:a.id,rev:a.rev})
  expect(b.fields.source).toBe('binance')
  expect(b.preview.source).toBe('binance')

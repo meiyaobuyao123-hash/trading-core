@@ -88,7 +88,7 @@ export class Service {
  }
  unavailable(){this.info={state:'offline'}}
  connected(){return !!this.api}
- status(){
+ status():Row & {connected:boolean}{
    if(this.info.state==='daily'&&this.limits.blockedDay&&this.limits.blockedDay!==dateBJ(Date.now())){
      this.limits.blockedDay='';
      this.info={state:this.api?'ready':'empty'};

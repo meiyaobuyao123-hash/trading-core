@@ -16,6 +16,6 @@ export const sources:Record<SourceId,Registration>={
  fund:{name:'同花顺基金',mode:'扫码连接',fields:[],checks:['扫码授权','读取持仓'],ability:'场外基金持仓与净值',group:'account',examples:['我持有哪些基金？','查看基金净值','昨日基金盈亏多少？'],sale:true}
 }
 export const namesFor:Record<Group,string>={ths:'同花顺',ht:'HyperTracker',futu:'富途',account:'账户'}
-export const platformIds=Object.keys(sources) as SourceId[]
+export const platformIds=/* @__PURE__ */ Object.keys(sources) as SourceId[]
 export const baseTools=["ask_user_question", "draft_alert", "draft_dca", "draft_discard", "draft_grid", "draft_order", "draft_recurring", "draft_rule", "draft_update", "journal_add", "journal_close", "journal_list", "market_candles", "market_funding_history", "market_options", "market_orderbook", "market_overview", "market_positioning", "market_rank", "market_search", "market_session", "strategy_change", "strategy_pause", "strategy_status", "strategy_stop", "web_fetch", "web_search", "data_sources"]
 
