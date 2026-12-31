@@ -143,7 +143,7 @@ it('exclusive ledger, 0600, durable intent survives process reopen',async()=>{
   restarted.db.close()
  }finally{rmSync(dir,{recursive:true})}
 })
-it('loss block frozen until Beijing midnight, orders can still reduce',async()=>{
+it('loss block frozen until machine-local midnight, orders can still reduce',async()=>{
  const {broker,intent,state}=fixture('hyperliquid')
  broker.db.limits('crypto',[50,200,0.001,1,3])
  await broker.submit(intent)

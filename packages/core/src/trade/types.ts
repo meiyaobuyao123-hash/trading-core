@@ -35,7 +35,8 @@ export interface Venue {
  cancelOrphan?(g:Grant,id:string):Promise<void>
 }
 export const group=(g:Grant):Group=>g.market==='spot'||g.market==='perp'?'crypto':g.market
-export const day=(ms:number)=>{
+export const day=(ms:number,bucket?:Group)=>{
+ if(bucket==='US')return new Intl.DateTimeFormat('sv-SE',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).format(ms)
  const d=new Date(ms)
  return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')
 }

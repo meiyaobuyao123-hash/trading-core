@@ -166,3 +166,26 @@ it('P15 only explicitly chosen Futu shares get a confirmation draft, never A sha
   await expect(s.make('order',{...req.args,market:'cn_stock',symbol:'600000.SH'},'abc',req.lines)).rejects.toThrow(/A 股/)
  }finally{b.close()}
 })
+
+it('错9 marks changes once across local midnight and cancels the mark at settlement',async()=>{
+ const {broker,grant,intent,rules,state}=fixture('binance')
+ broker.db.limits('crypto',[50,200,1,1,3])
+ await broker.submit(intent)
+ const {day}=await import('../src/trade/types.js')
+ const key=()=> 'loss/'+day(state.now)+'/crypto'
+ const loss=()=>Number(broker.db.db.prepare("SELECT loss FROM daily WHERE day=? AND bucket='crypto/live'").get(day(state.now))?.loss??0)
+ rules.price='9.4'
+ await broker.reconcile(grant.strategy)
+ expect(loss()).toBeCloseTo(1.21)
+ expect(broker.db.get(key())).toBe(true)
+ await broker.reconcile(grant.strategy)
+ expect(loss()).toBeCloseTo(1.21)
+ state.now+=86400000
+ rules.price='9.2'
+ await broker.reconcile(grant.strategy)
+ expect(loss()).toBeCloseTo(.4)
+ expect(broker.db.get(key())).not.toBe(true)
+ await broker.submit({...intent,side:'sell',purpose:'reduce',price:'9.2'})
+ expect(loss()).toBeCloseTo(.41)
+ broker.db.close()
+})

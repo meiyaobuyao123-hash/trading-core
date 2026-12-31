@@ -93,7 +93,7 @@ export class TradeBroker{
   ensure(s.authorized&&s.tradable,'交易权限或标的异常')
   if(s.expires!=null){
    ensure(s.expires-now>86400000,'授权不足一天')
-   if(s.expires-now<=7*86400000&&!this.db.get(day(now)+binding(g))){this.db.set(day(now)+binding(g),true);this.host.notify(g.strategy,'交易授权将在七天内到期')}
+   if(s.expires-now<=7*86400000&&!this.db.get(day(now,group(g))+binding(g))){this.db.set(day(now,group(g))+binding(g),true);this.host.notify(g.strategy,'交易授权将在七天内到期')}
   }
   ensure(Number.isSafeInteger(s.at)&&now>=s.at&&now-s.at<=10000&&Number.isSafeInteger(s.rulesAt)&&s.rulesAt<=now&&now-s.rulesAt<3600000,'行情或规则过期')
   ensure(Number.isSafeInteger(s.serverTime)&&Math.abs(now-s.serverTime)<=10000,'时钟偏差超过十秒')
@@ -121,8 +121,8 @@ export class TradeBroker{
    if(group(h)===bucket)gross=gross.add(used.div(h.leverage))
    if(running&&(group(h)===bucket||(['HK','US'].includes(group(h))&&['HK','US'].includes(bucket))))count++
   }
-  const daily=this.db.db.prepare('SELECT loss FROM daily WHERE day=? AND bucket=?').get(day(now),bucket+'/'+g.environment)
-  const paused=this.db.get('loss/'+day(now)+'/'+bucket)
+  const daily=this.db.db.prepare('SELECT loss FROM daily WHERE day=? AND bucket=?').get(day(now,group(g)),bucket+'/'+g.environment)
+  const paused=this.db.get('loss/'+day(now,group(g))+'/'+bucket)
   if(paused||notional.gt(single)||gross.add(notional.div(g.leverage)).gt(total)||g.leverage>leverage||
    (max&&count>max)||(loss&&new D(String(daily?.loss??0)).gte(loss))){
    if(g.environment==='demo')this.host.notify(g.strategy,'按你的实盘限额会被拒绝')
@@ -167,14 +167,18 @@ export class TradeBroker{
      const p=this.position(g);ensure(p.qty.gte(delta),'平仓超出持仓')
      loss=loss.add(p.cost.div(p.qty).mul(delta).sub(cost).mul(g.side==='buy'?1:-1))
     }
-    const args=[day(now),group(g)+'/'+g.environment]
+    const args=[day(now,group(g)),group(g)+'/'+g.environment]
     const last=this.db.db.prepare('SELECT loss FROM daily WHERE day=? AND bucket=?').get(...args)
     const sum=new D(String(last?.loss??0)).add(loss)
     this.db.db.prepare('INSERT OR REPLACE INTO daily VALUES(?,?,?)').run(...args,sum.toString())
-    const limit=this.db.get<number[]>('limits/'+group(g))?.[2]
-    if(g.environment==='live'&&limit&&sum.gte(limit))this.db.set('loss/'+day(now)+'/'+group(g),true)
    }
    this.db.write({...row,response:next});this.db.event(now,row.id,next.state)
+   if(delta.gt(0)&&row.intent.purpose!=='open')this.markLoss(g,avg.toFixed())
+   const bucket=group(g),today=day(now,bucket),limit=this.db.get<number[]>('limits/'+bucket)?.[2]
+   if(g.environment==='live'&&limit){
+    const total=this.db.db.prepare('SELECT loss FROM daily WHERE day=? AND bucket=?').get(today,bucket+'/'+g.environment)
+    if(new D(String(total?.loss??0)).gte(limit))this.db.set('loss/'+today+'/'+bucket,true)
+   }
   })
   row.response=next
   if(next.liquidated){this.db.stop(g.strategy);this.host.notify(g.strategy,'紧急：平台报告强平，请核对持仓')}
@@ -436,8 +440,32 @@ export class TradeBroker{
    await this.send({...row.intent,orderType:undefined,tif:undefined,purpose:'cancel',level:0,round:this.db.rows(g.strategy).length,attempt:0,target:row.id})
   }
  }
+ // Daily loss = fees - realised P&L - change in open P&L since the last mark.
+ // The cumulative mark and day delta are updated together, including on final settlement.
+ private markLoss(g:Grant,price?:string){
+  const pos=this.position(g)
+  const key='floating/'+g.strategy
+  const prior=this.db.get<string>(key)
+  if(!prior&&!pos.qty.gt(0))return
+  if(pos.qty.gt(0)&&!price)return
+  const current=!pos.qty.gt(0)?new D(0):pos.qty.mul(number(price)).sub(pos.cost).mul(g.side==='buy'?1:-1)
+  const change=new D(prior??0).sub(current)
+  if(change.eq(0))return
+  const bucket=group(g),today=day(this.host.time(),bucket),args=[today,bucket+'/'+g.environment]
+  const row=this.db.db.prepare('SELECT loss FROM daily WHERE day=? AND bucket=?').get(...args)
+  const loss=new D(String(row?.loss??0)).add(change)
+  this.db.db.prepare('INSERT OR REPLACE INTO daily VALUES(?,?,?)').run(...args,loss.toString())
+  this.db.set(key,current.toFixed())
+  const max=this.db.get<number[]>('limits/'+bucket)?.[2]
+  if(max&&loss.gte(max)&&g.environment==='live')this.db.set('loss/'+today+'/'+bucket,true)
+ }
  private async checkLoss(g:Grant){
-  if(g.environment==='live'&&this.db.get('loss/'+day(this.host.time())+'/'+group(g))){
+  if(this.position(g).qty.gt(0)&&g.market!=='fund'){
+   const quote=await this.host.venue(g).snapshot(g),age=this.host.time()-quote.at
+   ensure(quote.account===g.account&&quote.environment===g.environment&&quote.platform===g.platform&&quote.market===g.market&&quote.symbol===g.symbol&&age>=0&&age<=10000,'浮动盈亏行情不匹配')
+   this.db.transaction(()=>this.markLoss(g,quote.price))
+  }
+  if(g.environment==='live'&&this.db.get('loss/'+day(this.host.time(),group(g))+'/'+group(g))){
    for(const h of this.db.active().filter(h=>group(h)===group(g)&&h.environment==='live'))await this.cancelOpening(h)
   }
  }
