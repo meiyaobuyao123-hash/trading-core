@@ -7,3 +7,4 @@ export { FileRepository } from './storage.js';
 export { NativeCredentials } from './native.js';
 export { respond } from './protocol.js';
 export { assertStrategySource } from './market/common.js';
+export {BoundExecution, type VenueFeed} from './strategy/venue.js';

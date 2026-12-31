@@ -61,6 +61,7 @@ async function domestic(code:string){
     channel.write(JSON.stringify({id,code})+'\n');
   })
 }
+import {executionVenue,assertQuote,assertStamp,type Stamp} from '../packages/core/src/strategy/venue.js';
 import {Feed} from '../packages/core/src/strategy/feed.js';
 const live=process.env.MONEYAGENT_STREAM==='public'?new Feed():undefined;
 async function quote(f:Fields){
@@ -70,11 +71,15 @@ async function quote(f:Fields){
   if(f.market.endsWith('_stock'))return domestic(f.symbol);
   const key=f.market+'/'+f.symbol;
   const current=live?.cached(key);
-  if(current)return current;
+  if(current){
+    assertQuote(executionVenue(f.source??'hyperliquid',f.symbol,f.market,current.coin),current as Stamp&{mark:string},Date.now());
+    return current
+  }
   const r:any=await market.query('market.overview',{source:'hyperliquid',market:f.market,coins:[f.symbol]},AbortSignal.timeout(7000));
   const row=r.items?.[0];
-  ensure(r.source==='hyperliquid'&&!r.stale&&row?.symbol===f.symbol&&Number(row.markPrice)>0&&Number.isInteger(row.szDecimals),'无法验证标记价和精度');
-  const frame={mark:row.markPrice,size:row.szDecimals,max:row.maxLeverage,at:Date.parse(r.fetchedAt),source:r.source,asset:row.asset,coin:row.coin,oi:row.openInterest,hourlyPct:row.hourlyPct,change24hPct:row.change24hPct};
+  ensure(r.source==='hyperliquid'&&r.market===f.market&&!r.stale&&row?.symbol===f.symbol&&Number(row.markPrice)>0&&Number.isInteger(row.szDecimals),'无法验证标记价和精度');
+  const frame={symbol:row.symbol,market:r.market,mark:row.markPrice,size:row.szDecimals,max:row.maxLeverage,at:Date.parse(r.fetchedAt),source:r.source,asset:row.asset,coin:row.coin,oi:row.openInterest,hourlyPct:row.hourlyPct,change24hPct:row.change24hPct};
+  assertQuote(executionVenue(r.source,f.symbol,f.market,row.coin),frame,Date.now());
   live?.listen(key,row.coin??f.symbol,frame);
   return frame;
 }
@@ -90,7 +95,10 @@ if(process.argv[2]){
        return d
      }
      ensure(t.source==='hyperliquid','盘口来源不符')
-     return market.depth(t.coin??f.symbol)
+     const binding=executionVenue(f.source??'hyperliquid',f.symbol,f.market,t.coin);
+     const depth={...await market.depth(t.coin??f.symbol),symbol:f.symbol,market:f.market};
+     assertStamp(binding,depth,Date.now());
+     return depth
    });
     sessions=new SourceSessions(engine.book);
     if(access){

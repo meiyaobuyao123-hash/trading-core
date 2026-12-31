@@ -1,4 +1,5 @@
 import type {Entitlement} from './entitlement.js';
+import {paperObservation,crossedStop} from './venue.js';
 import {rejectExternal} from './validate.js';
 import {localId,Receipts} from './replay.js';
 import D from 'decimal.js';
@@ -24,11 +25,12 @@ export function prepare(d:R,t:Frame,now:number){
  if(f.source==='binance'&&(!d.preview?.identity||d.preview.source!=='binance'))rejectExternal(f)
  rejectExternal(f.source==='binance'?{...f,source:undefined}:f);
  ensure(pairs(f.market)&&t.source===(f.source??'hyperliquid')&&num(t.mark).gt(0),'模拟盘行情来源不符');
+ const route=paperObservation(f,t);
  const setup=preview(d.kind,f,t);
  const previous=d.preview;
  if(t.source==='binance')ensure(previous?.identity===t.identity&&previous?.step===t.step&&previous?.minimum===t.minimum&&previous?.precision===t.size,'交易规格变更，需重新确认');
  ensure(previous&&previous.source===t.source,'没有符合要求的预估');
- const p:R={qty:'0',avg:'0',funding:'0',fees:'0',realized:'0',leverage:f.leverage??1,spot,
+ const p:R={route,qty:'0',avg:'0',funding:'0',fees:'0',realized:'0',leverage:f.leverage??1,spot,
    mark:t.mark,cap:previous.capital,orders:[],index:0,round:1,fails:0,starts:[],last:0,zone:zone(),initial:now,
    interval:Math.floor(now/3600000),seq:0,threshold:0};
  if(d.kind==='grid'){
@@ -126,6 +128,8 @@ export class Paper{
   const attach=['trailing','protect'].includes(f.kind)||['close','sell','reduce'].includes(f.action);
   if(attach){
    ensure(same&&same.session===d.session&&same.state==='已结束'&&!num(same.paper.qty).isZero(),'没有本会话可管理的模拟持仓，请先停止原策略并保留持仓');
+   ensure((same.fields.source??'hyperliquid')===t.source&&same.preview?.source===t.source,'持仓来源不符，不能跨平台接管');
+   paperObservation(f,t,undefined,same.paper.route);
    const src=same.paper;
    Object.assign(s,{qty:src.qty,avg:src.avg,leverage:src.leverage,cap:src.cap,attached:true,initialQty:src.qty,stop:f.kind==='protect'&&(f.stopLossPrice!=null||f.stopLossPct!=null)?null:src.stop});
    Object.assign(src,{qty:'0',avg:'0',stop:null});same.next='持仓已交接给 '+d.id;this.save(same);
@@ -284,7 +288,7 @@ export class Paper{
      }
      const maintenance=spot?null:position().abs().mul(mark).div(2*(t.max??p.leverage));
      const liquidation=maintenance&&hold(p).plus(unreal(p)).plus(pnl(p)).lte(maintenance);
-     const stop=p.stop&&mark.sub(p.stop).mul(sign).lte(0);
+     const stop=p.stop&&crossedStop(sign>0?'long':'short',mark,p.stop);
      const target=f.takeProfitPct?avg.times(num(1).add(num(f.takeProfitPct).times(sign).div(100))):f.takeProfitPrice?num(f.takeProfitPrice):null;
      const take=d.state==='运行中'&&(target&&mark.sub(target).times(sign).gt(0)||f.takeProfitAmount&&unreal(p).add(pnl(p)).gte(f.takeProfitAmount));
      if(!(take||stop||liquidation))return false;
@@ -447,10 +451,12 @@ export class Paper{
     if(now<s.threshold&&num(s.qty).isZero())continue;
     try{
      rejectExternal(f.source==='binance'?{...f,source:undefined}:f);
-     const t=await this.feed(f);
+     const t={...await this.feed(f)};
+     s.route=paperObservation(f,t,undefined,s.route);
+     ensure(num(t.mark).isFinite()&&num(t.mark).gt(0),'无效标记价');
      if(t.source==='binance')ensure(t.symbol===f.symbol+'USDT'&&t.identity&&t.identity===d.preview.identity&&t.step===d.preview.step&&t.minimum===d.preview.minimum&&t.size===d.preview.precision&&t.kind==='crypto','币安规格不符');
      ensure(t.source===d.preview.source&&t.source===(f.source??'hyperliquid')&&t.at<=Date.now()&&Date.now()-t.at<=10000,'行情不新鲜');
-     if(t.at<=s.last)continue;
+     if(t.at<=s.last || (s.lost&&t.at<=s.lost))continue;
      let rule:boolean|undefined;
      if(d.kind==='rule'&&d.state==='运行中'&&s.index<(f.times??1)){
       try{
@@ -458,6 +464,7 @@ export class Paper{
         if(c.metric==='time')return now>=Date.parse(c.time);
         const q=c.symbol&&c.symbol!==f.symbol?await this.feed({...f,symbol:c.symbol}):t;
         ensure(q.source===t.source&&Math.abs(t.at-q.at)<=10000,'条件行情无效');
+        paperObservation({...f,symbol:c.symbol??f.symbol},q);
         return this.watch.evaluate({...f,...c},q)
       }));
       if(tests.every(v=>v!==undefined))rule=f.join==='any'?tests.some(Boolean):tests.every(Boolean)
@@ -469,7 +476,8 @@ export class Paper{
      if(d.state==='运行中'||d.state==='正在停止'||s.stop||s.qty!=='0'&&!s.spot)t.depth=await this.depth(f,t);
      this.book.tx(()=>{
        if(this.book.get(d.id,'strategies').rev!==d.rev)return;
-       ensure(Date.now()-t.at<=15000,'行情已过期');
+       ensure(Date.now()-t.at<=10000,'行情已过期');
+       paperObservation(f,t,t.depth,s.route);
        if(s.lost||!this.checked.has(d.id)){
         const fills=this.book.db.prepare('SELECT detail FROM fills WHERE strategy=? ORDER BY rowid').all(d.id);
         let qty=num(s.initialQty??0),fees=num(0)

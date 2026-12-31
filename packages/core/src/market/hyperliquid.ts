@@ -49,7 +49,7 @@ export class Hyperliquid {
     ensure(r.coin===coin&&Number.isFinite(r.time)&&Math.abs(Date.now()-r.time)<10000,'盘口过期');
     const sides=r.levels.map((rows:any[])=>rows.map(v=>[v.px,v.sz]));
     book(sides[0],sides[1],r.time);
-    return {bids:sides[0],asks:sides[1]}
+    return {bids:sides[0],asks:sides[1],coin:r.coin,source:'hyperliquid',at:r.time}
   }
   async history(coin:string,interval:string,signal:AbortSignal){
     const step=interval==='1m'?60000:intervals[interval as keyof typeof intervals];
