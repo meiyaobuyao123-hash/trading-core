@@ -1,0 +1,99 @@
+import {createHash} from 'node:crypto'
+import {ensure} from '../market/metrics.js'
+import {Entitlement,type Ticket} from '../strategy/entitlement.js'
+import {TradeBroker} from './broker.js'
+import {Ledger} from './ledger.js'
+import {type Venue,type Grant,type Intent,type Group,venues,closed,shape} from './types.js'
+
+type Platform=Grant['platform']
+type Environment=Grant['environment']
+export type Identity={platform:Platform;environment:Environment;account:string}
+export type Channel=Identity & {api:Venue;destroy():void}
+const binding=(x:Identity)=>[x.platform,x.environment,x.account].join('/')
+export const draftDigest=(g:Omit<Grant,'hash'>)=>{
+ const fields=Object.entries(g).filter(([k])=>k!=='hash').sort(([a],[b])=>a<b?-1:a>b?1:0)
+ return createHash('sha256').update(JSON.stringify(fields)).digest('hex')
+}
+export class Session{
+ private licence=new Entitlement()
+ private channels=new Map<string,Channel>()
+ private broker:TradeBroker
+ private polling=false
+ private checked=0
+ private stale=true
+ private next=0
+ constructor(private db:Ledger,private live:boolean,private notify:(ref:string,message:string)=>void){
+  this.broker=new TradeBroker(db,{
+   time:Date.now,active:()=>this.licence.state()==='ACTIVE'&&!this.stale,
+   enabled:g=>this.channels.has(binding(g)),
+   venue:g=>{const c=this.channels.get(binding(g));ensure(c,'尚未开通');return c.api},
+   notify,wait:ms=>new Promise(r=>setTimeout(r,ms))
+  },live)
+ }
+ // Only a verified adapter on the separate credential pipe can install a binding.
+ attach(channel:Channel){
+  ensure(venues.includes(channel.platform)&&['live','demo'].includes(channel.environment)&&/^[0-9a-f]{32}$/.test(channel.account),'绑定无效')
+  ensure(this.live||channel.environment==='demo','当前版本不支持实盘')
+  const k=binding(channel)
+  ensure(!this.channels.has(k),'重复绑定')
+  this.channels.set(k,channel);this.stale=true
+ }
+ async poll(force=false){
+  const now=Date.now()
+  if(this.polling)return false
+  if(now-this.checked>45000||now<this.checked)this.stale=true
+  if(!force&&!this.stale&&now<this.next)return true
+  this.polling=true
+  let pending=false,ok=true
+  try{
+   for(const g of this.db.grants()){
+    if(!this.channels.has(binding(g)))continue
+    if(this.db.rows(g.strategy).some(x=>!closed(x.response.state)))pending=true
+    try{await this.broker.reconcile(g.strategy)}
+    catch{ok=false;this.notify(g.strategy,'平台未能核对，请处理')}
+   }
+   this.checked=Date.now();this.next=this.checked+(pending?3000:30000);this.stale=!ok;return ok
+  }finally{this.polling=false}
+ }
+ // Called exclusively by the intent dispatcher. There is no command selector here.
+ async intent(x:Intent){
+  if(this.stale||Date.now()-this.checked>45000)await this.poll(true)
+  const result=await this.broker.submit(x)
+  if(result.state==='unknown')void this.broker.recover(x.strategy).catch(()=>{this.stale=true})
+  this.next=0
+  return result
+ }
+ summary(){
+  return venues.map(platform=>({platform,environments:[...this.channels.values()].filter(c=>c.platform===platform&&!this.db.get('stop/'+binding(c))).map(c=>c.environment)}))
+ }
+ orders(id:string){
+  return this.db.rows(id).map(({id,intent,response,stamp})=>({id,purpose:intent.purpose,symbol:intent.symbol,at:stamp,state:response.state,filled:response.filled,average:response.avg}))
+ }
+ async control(x:{op:string;value:unknown}){
+  shape(x,'op value')
+  switch(x.op){
+   case 'ticket':this.licence.update(x.value as Ticket);return true
+   case 'status':return this.summary()
+   case 'orders':ensure(typeof x.value==='string','策略编号无效');return this.orders(x.value)
+   case 'wake':this.stale=true;return this.poll(true)
+   case 'limits':{
+    const p=x.value as {group:Group;limits:number[]}
+    shape(p,'group limits');this.db.limits(p.group,p.limits);return true
+   }
+   case 'confirm':{
+    const g=x.value as Grant
+    ensure(draftDigest(g)===g.hash,'草稿已变化')
+    this.broker.confirm(g);return true
+   }
+   case 'disable':{
+    const id=x.value as Identity
+    const c=this.channels.get(binding(id));ensure(c,'尚未开通')
+    const remaining=await this.broker.disable(c)
+    this.channels.delete(binding(id));c.destroy()
+    return remaining
+   }
+   default:throw Error('拒绝未授权操作')
+  }
+ }
+ close(){for(const c of this.channels.values())c.destroy();this.channels.clear();this.db.close()}
+}

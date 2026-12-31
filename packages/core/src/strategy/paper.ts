@@ -1,3 +1,4 @@
+import {PaperPort} from './ports.js';
 import type {Entitlement} from './entitlement.js';
 import {paperObservation,crossedStop} from './venue.js';
 import {rejectExternal} from './validate.js';
@@ -213,6 +214,7 @@ export class Paper{
      p.orders=[];d.state='已结束';d.next=text;this.alert(d,text)
    };
    let depth=t.depth&&{bids:t.depth.bids.map(x=>[...x]),asks:t.depth.asks.map(x=>[...x])};
+   const port=new PaperPort(this.exchange,depth);
    const position=()=>num(p.qty);
    // Keep the VWAP of this order separate from prior spot dust in the account.
    let filledValue=num(0);
@@ -222,29 +224,13 @@ export class Paper{
     ensure(wanted.gt(0),'可成交数量不足');
     if(t.source==='binance'&&!exitOnly)ensure(wanted.mul(limit??mark).gte(t.minimum!),'名义金额低于币安最小金额');
     const fee=num(limit?d.preview.makerFeePct:d.preview.takerFeePct).div(100);
-    if(!limit)ensure(depth,'盘口中断');
-    const hits=limit?[{size:wanted,price:limit}]:this.exchange.simulate(dir,wanted,mark,depth!,slip);
     let count=num(0);
-    for(const h of hits){
-     if(priceBound&&h.price.sub(priceBound).mul(dir).gt(0))break;
-     let room=num(p.cap).mul(p.leverage).minus(position().abs().mul(p.avg));
-     const opposing=position().mul(dir).lt(0);
-     const capacity=opposing?position().abs().add(num(p.cap).mul(p.leverage).div(h.price)):D.max(0,room.div(h.price));
-     const allowed=D.min(capacity,h.size).toDP(n,D.ROUND_DOWN);
-     if(limit)ensure(allowed.gte(h.size),'模拟单会超出确认本金');
-     if(allowed.isZero())break;
-     h.size=allowed;
-     ensure(!this.access||this.access.permits(position().toNumber(),dir,h.size.toNumber()),'授权到期，仅可减少原有模拟仓位');
-     if(exitOnly)ensure(opposing&&h.size.lte(position().abs()),"保护操作不能增加仓位");
-     const fill=allocate(p,dir,h.size,h.price,fee);
-     filledValue=filledValue.add(h.price.mul(h.size));
-     this.events(d,reason,fill,now,exitOnly);count=count.plus(h.size);
-     if(!limit){
-       const levels=dir>0?depth!.asks:depth!.bids;
-       const level=levels[0];level[1]=num(level[1]).minus(h.size).toString();
-       if(num(level[1]).isZero())levels.shift();else break
-     }
-    }
+    port.match({side:dir,size:wanted,mark,leverage:p.leverage,fee,scale:n,slip,limit,bound:priceBound,exitOnly},p,
+     qty=>!this.access||this.access.permits(position().toNumber(),dir,qty),
+     (price,size,fill)=>{
+      filledValue=filledValue.add(price.mul(size));
+      this.events(d,reason,fill,now,exitOnly);count=count.plus(size);
+     });
     if(count.gt(0)){p.fails=0;p.lastFill=now}
     else if(!priceBound&&++p.fails>=5){d.state='已暂停';d.next='连续 5 次模拟未成交，请检查深度';this.alert(d,d.next)}
     if(!priceBound&&count.lt(wanted))this.alert(d,'市场深度不足，模拟成交 '+count.toString()+'，计划 '+wanted);
