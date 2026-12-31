@@ -4,6 +4,7 @@ import {Socket} from 'node:net'
 import {Session} from '../packages/core/src/trade/session.js'
 import {Ledger} from '../packages/core/src/trade/ledger.js'
 import {shape,LIVE_REVIEWED} from '../packages/core/src/trade/types.js'
+import {address} from '../packages/core/src/trade/adapters/hyperliquid.js'
 import {DesktopTrading} from '../packages/core/src/trade/desktop.js'
 import {direct,type Wire} from '../packages/core/src/trade/adapters/transport.js'
 import {ensure} from '../packages/core/src/market/metrics.js'
@@ -24,11 +25,11 @@ if(typeof LOCAL_BINANCE_FIXTURE!=='undefined'){
  ensure(/^http:\/\/127\.0\.0\.1:[1-9]\d{3,4}$/.test(base))
  wire=(r,s)=>{
   const u=new URL(r.url)
-  ensure(u.origin==='https://demo-fapi.binance.com'||u.origin==='https://demo-api.binance.com'||u.origin==='https://www.okx.com')
+  ensure(u.origin==='https://demo-fapi.binance.com'||u.origin==='https://demo-api.binance.com'||u.origin==='https://www.okx.com'||u.origin==='https://api.hyperliquid-testnet.xyz')
   return direct({...r,url:base+u.pathname+u.search},s)
  }
 }
-const connections={binance:new DesktopTrading(app,db,wire),okx:new DesktopTrading(app,db,wire,'okx')}
+const connections={binance:new DesktopTrading(app,db,wire),okx:new DesktopTrading(app,db,wire,'okx'),hyperliquid:new DesktopTrading(app,db,wire,'hyperliquid')}
 let exchange=false
 async function receive(desktop:DesktopTrading,restore:boolean){
  ensure(vault&&!exchange,'正在处理凭证')
@@ -48,6 +49,11 @@ async function receive(desktop:DesktopTrading,restore:boolean){
   })
   try{
    const value=JSON.parse(data.toString())
+   if(!restore&&desktop===connections.hyperliquid){
+    const bytes=Buffer.from(value.seed,'base64')
+    try{ensure(bytes.length===32);const publicId=address(bytes);ensure(writeSync(15,publicId)===42)}
+    finally{bytes.fill(0)}
+   }
    const result=await desktop.credentials(value,restore)
    if(!restore)writeSync(15,Buffer.of(1))
    return result
@@ -72,7 +78,7 @@ async function dispatch(line:string){
   else{
    ensure(demo&&x.op==='desktop')
    const {op,body,platform='binance'}=x.value
-   ensure(platform==='binance'||platform==='okx')
+   ensure(platform==='binance'||platform==='okx'||platform==='hyperliquid')
    const desktop=connections[platform as keyof typeof connections]
    if(op==='load'||op==='authorize')data=await receive(desktop,op==='load')
    else{

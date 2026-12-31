@@ -113,7 +113,7 @@ export function PlatformOrder({client,draft,rev,spot,requested,source}:{client:T
   <b>{name}{!requested&&!choice?'（默认）':''} · {spot?'现货':'U 本位合约'}</b> <strong className="demo">平台模拟</strong>
   {channels.length>1&&<select aria-label="下单平台" disabled={busy} value={platform} onChange={e=>{choose(e.target.value as Platform);review(undefined);note('请重新核对')}}>{channels.map(p=><option key={p} value={p}>{sources[p].name}</option>)}</select>}
   {card&&<><h3>{card.symbol} · {card.summary}</h3><p>价格 {card.price} · 名义 {card.cost}</p>
-   <p>止损在{name}，{card.stop}。预计损失 {card.loss}。</p><p>{card.maximum}</p>
+   <p>{spot&&platform==='hyperliquid'?'止损在本机':'止损在'+name}，{card.stop}。预计损失 {card.loss}。</p><p>{card.maximum}</p>
    {card.takeProfit&&<p>止盈 {card.takeProfit}</p>}{card.warning&&<p>{card.warning}</p>}</>}
   <p role="status">{tradeNotice}</p>
   <button className="tc-primary" disabled={busy} onClick={()=>void run(card?'submit':'preview')}>{card?'确认在'+name+'模拟下单':'核对平台模拟单'}</button>
@@ -138,6 +138,7 @@ export function PlatformRecords({client,events}:{client:TradeClient;events:boole
   {warning&&<p role="alert">{warning}</p>}
   {data.strategies.map((s:any)=><details key={s.id} id={'order-'+s.id} open>
    <summary>{s.symbol} · {sources[s.platform as Platform].name}{s.market==='spot'?'现货':'合约'} · {s.state} · 止损 {s.stop}</summary>
+   {s.local&&<p role="alert">本机监控止损，退出软件、休眠或断网时没有保护。</p>}
    {s.remainder&&<p>未卖出的零头 {s.remainder} {s.symbol} 低于交易步长，仍在平台账户。</p>}
    {s.orders.map((r:any)=><p key={r.id}>{({open:'开仓',cancel:'撤单',protect:'止损',reduce:'减仓'} as Record<string,string>)[r.purpose]} · {labels[r.state]}　{r.filled} @ {r.average}　手续费 {r.fee} USDT{r.baseFee&&'（已折算，实际扣 '+r.baseFee+' '+s.symbol+'）'}
     {r.purpose==='open'&&['pending','partial'].includes(r.state)&&!events&&<button disabled={busy} onClick={()=>void control('manage',{strategy:s.id,op:'cancel',value:r.id},'撤销这笔挂单？')}>撤单</button>}</p>)}

@@ -91,7 +91,7 @@ export class Session{
  }
  summary(){
   return venues.map(platform=>{
-   const supported=this.demo&&['binance','okx'].includes(platform)
+   const supported=this.demo&&['binance','okx','hyperliquid'].includes(platform)
    const phase=this.db.get<{phase:string}>('connection/'+platform+'/demo')?.phase
    const bound=[...this.channels.values()].filter(c=>c.platform===platform&&!this.db.get('stop/'+binding(c)))
    return {platform,...(supported&&['verified','deleting'].includes(phase??'')?{phase}:{}),
@@ -122,7 +122,7 @@ export class Session{
    case 'halt':return this.broker.halt()
    case 'resume':ensure(this.valid()&&await this.poll(true),'请先核对');this.db.set('halt',false);return true
    case 'history':return {unverified:this.unavailable.size>0,halt:this.db.get('halt')===true,strategies:this.db.grants().reverse().slice(0,40).map(g=>({
-    id:g.strategy,platform:g.platform,market:g.market,remainder:this.db.get('dust/'+g.strategy),environment:g.environment,symbol:g.symbol,stop:g.stop,takeProfit:g.takeProfit,
+    id:g.strategy,platform:g.platform,market:g.market,local:!!this.db.get('local/'+g.strategy),remainder:this.db.get('dust/'+g.strategy),environment:g.environment,symbol:g.symbol,stop:g.stop,takeProfit:g.takeProfit,
     state:this.db.ended(g.strategy)?'已结束':this.db.getGrant(g.strategy).stopped?'已停止':'运行中',orders:this.orders(g.strategy)
    }))}
    case 'wake':this.stale=true;return this.poll(true)

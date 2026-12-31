@@ -4,7 +4,7 @@ import {secp256k1} from '@noble/curves/secp256k1.js'
 import D from 'decimal.js'
 import {ensure} from '../../market/metrics.js'
 import {type Grant,type Order,type Receipt,number,initial,resting} from '../types.js'
-import {BoundVenue,route,receipt,type Context,type Wire} from './transport.js'
+import {AccountUnavailable,BoundVenue,route,receipt,type Context,type Wire} from './transport.js'
 const endpoints=['POST /info','POST /exchange']
 const types=['order','cancel','cancelByCloid','updateLeverage','trailingStop','twapOrder','twapCancel']
 const infoTypes=['orderStatus','userRole','extraAgents','userFees','clearinghouseState','spotClearinghouseState','openOrders','userFills','metaAndAssetCtxs','spotMetaAndAssetCtxs','l2Book']
@@ -37,6 +37,7 @@ export class Hyperliquid extends BoundVenue{
  private async call(path:string,data:object,signal=AbortSignal.timeout(9000)){
   const url=route(this.live?'https://api.hyperliquid.xyz':'https://api.hyperliquid-testnet.xyz',path,'POST',endpoints)
   const r=await this.wire({url,headers:{'Content-Type':'application/json'},method:'POST',body:JSON.stringify(data)},signal)
+  if(r.status===401||r.status===403)throw new AccountUnavailable()
   ensure(r.status===200,'平台请求失败')
   return r.body
  }
@@ -64,7 +65,7 @@ export class Hyperliquid extends BoundVenue{
   ensure(g.platform==='hyperliquid'&&g.symbol===this.pair.symbol&&(g.market==='spot')===(this.asset>=10000)&&this.live===(g.environment==='live'),'市场不匹配')
  }
  private async exchange(action:{type:string;[k:string]:unknown},nonce:number,signal:AbortSignal){
-  ensure(this.authorized&&types.includes(action.type),'未授权动作')
+  ensure(this.authorized&&this.ctx.time()<this.until&&types.includes(action.type),'未授权动作')
   const expiresAfter=nonce+15000
   const sig=secp256k1.sign(agentDigest(actionHash(action,nonce,expiresAfter),this.live),this.key,{prehash:false,format:'recovered'})
   const signature={r:hex(sig.subarray(1,33)),s:hex(sig.subarray(33)),v:27+sig[0]}
@@ -118,7 +119,7 @@ export class Hyperliquid extends BoundVenue{
    if(f.tid!=null){if(seen.has(String(f.tid)))continue;seen.add(String(f.tid))}
    const px=number(f.px),size=number(f.sz),n=number(f.fee,true),unit=String(f.feeToken||'USDC')
    qty=qty.add(size);cost=cost.add(size.mul(px));units.add(unit)
-   if(g.market==='spot'&&unit===g.symbol){
+   if(g.market==='spot'&&(unit===g.symbol||unit==='U'+g.symbol)){
     if(row.intent.side==='buy')deducted=deducted.plus(n)
     fee=fee.add(n.mul(px))
    }else if(unit==='USDC')fee=fee.add(n)
@@ -127,7 +128,7 @@ export class Hyperliquid extends BoundVenue{
     fee=fee.plus(n.mul(number(await this.ctx.feeRate(unit))))
    }
   }
-  const phase=status==='filled'?'filled':/canceled$/i.test(status)?'cancelled':/rejected$/i.test(status)?'rejected':['open','triggered'].includes(status)?qty.gt(0)?'partial':'pending':'unknown'
+  const phase=status==='filled'?'filled':status==='canceled'&&row.intent.tif==='IOC'&&qty.gt(0)?'expired':/canceled$/i.test(status)?'cancelled':/rejected$/i.test(status)?'rejected':['open','triggered'].includes(status)?qty.gt(0)?'partial':'pending':'unknown'
   return {...receipt(phase,order.oid,qty.toFixed(),qty.isZero()?'0':cost.div(qty).toDP(18).toFixed(),fee.toFixed()),
    ...(status==='liquidatedCanceled'?{liquidated:true}:{}),...(units.size?{feeCurrency:[...units].join('_')}:{}),...(deducted.gt(0)?{baseFee:deducted.toFixed()}:{})}
  }

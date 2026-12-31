@@ -3,7 +3,9 @@ from pathlib import Path
 import sys
 from decimal import Decimal
 spot='--spot' in sys.argv
-platform_name='okx' if '--okx' in sys.argv else 'binance'
+hl='--hyperliquid' in sys.argv
+local=hl and spot
+platform_name='hyperliquid' if hl else 'okx' if '--okx' in sys.argv else 'binance'
 okx=platform_name=='okx'
 import os,json,subprocess as sp,tempfile,time,shutil,select,contextlib
 os.umask(0o077)
@@ -49,7 +51,7 @@ const wallMillis=Date.now, outbound=globalThis.fetch
 Date.now=()=>wallMillis()+Number(qaRead(%s,'utf8'))
 globalThis.fetch=async(u,o)=>{
  if(new URL(u).hostname!=='127.0.0.1')throw Error('unexpected destination')
- if(['/fapi/v1/order','/api/v3/order','/api/v5/trade/order'].includes(new URL(u).pathname)&&o.method==='POST'&&qaExists(%s)){
+ if(((new URL(u).pathname==='/exchange'&&JSON.parse(o.body).action.type==='order')||['/fapi/v1/order','/api/v3/order','/api/v5/trade/order'].includes(new URL(u).pathname))&&o.method==='POST'&&qaExists(%s)){
   qaWrite(%s,'blocked')
   await new Promise(()=>{})
  }
@@ -94,6 +96,7 @@ globalThis.fetch=async(u,o)=>{
     def bind(restore=False):
         os.write(writer,json.dumps(platform('fixture')).encode()+b'\n')
         assert call('load' if restore else 'authorize')['ok']
+        if hl and not restore:assert os.read(reader,42).startswith(b'0x')
         if not restore:assert os.read(reader,1)==bytes([1])
     start()
     assert call('binding')=='none'
@@ -147,33 +150,43 @@ globalThis.fetch=async(u,o)=>{
     first=place('bb',take=True)
     assert first['state']=='filled' and float(first['fee'])>0
     sample=platform()
-    assert sample['protected']==[protected_qty(first)] and sample['open']==(0 if okx else 1)
+    def guarded(r):
+        if local:return row()['local'] and not platform()['protected'] and Decimal(platform()['spot']['coin'])>=Decimal('2.5')+Decimal(protected_qty(r))
+        return platform()['protected']==[protected_qty(r)]
+    assert guarded(first) and sample['open']==(0 if okx or local else 1)
     issued=[e for e in sample['events'] if e['method']=='POST' and e.get('type')]
     if okx and spot:
         assert sample['spot']['active']==1 and issued[-1]['type']=='oco'
-    if spot:assert Decimal(sample['spot']['locked'])==Decimal(protected_qty(first))
+    if spot and not local:assert Decimal(sample['spot']['locked'])==Decimal(protected_qty(first))
     if okx:assert issued[-1]['type']=='oco' and 0<=issued[-1]['when']-issued[-2]['when']<=5000
+    elif hl and not spot:
+        orders=[x for x in issued if x['type'] in ('limit','trigger')]
+        assert orders[-2]['type']=='trigger' and 0<=orders[-2]['when']-orders[-3]['when']<=5000
     elif not spot:assert issued[-2]['type']=='STOP_MARKET' and 0<=issued[-2]['when']-issued[-3]['when']<=5000
     assert manage('bb','changeStop','2425')
-    assert row()['stop']=='2425' and platform()['protected']==[protected_qty(first)]
+    assert row()['stop']=='2425' and guarded(first)
     stop();start();bind(True)
     assert call('binding')=='ready'
     assert platform()['trades']==(1 if spot else 3)
-    platform('trigger')
+    if local:platform('price',px=2424.9)
+    else:platform('trigger')
     call('wake')
+    if local:platform('price',px=2500)
     assert row()['state']=='已结束' and platform()['open']==0
     if spot:assert Decimal(row()['remainder'])==platform()['positions']['ETHUSDT'] and flat()
-    assert any(o.get('child') and o['average']=='2424.9' and float(o['fee'])>0 for o in row()['orders'])
+    assert any((o.get('child') or hl and (o['purpose']=='reduce' if local else o['purpose']=='protect')) and o['average']=='2424.9' and float(o['fee'])>0 for o in row()['orders'])
     print('PASS restart, protective replacement, conditional child fill, fee and closure',flush=True)
     if spot or okx:
         assert place('win',take=True)['state']=='filled'
-        platform('profit')
+        if local:platform('price',px=2600)
+        else:platform('profit')
         assert call('wake')
+        if local:platform('price',px=2500)
         assert row()['state']=='已结束' and flat()
-        assert any(o.get('child') and o['average']=='2600' and float(o['fee'])>0 for o in row()['orders'])
-        print('PASS OCO take profit with fee, sibling cancelled, initial balance preserved',flush=True)
+        assert any((o.get('child') or hl and (o['purpose']=='reduce' if local else o['purpose']=='protect')) and o['average']=='2600' and float(o['fee'])>0 for o in row()['orders'])
+        print('PASS local take profit without venue stop' if local else 'PASS OCO take profit with fee, sibling cancelled, initial balance preserved',flush=True)
     p=place('cc',partial=True)
-    assert p['state']=='expired' and platform()['protected']==[protected_qty(p)]
+    assert p['state']=='expired' and guarded(p)
     ticket('EXPIRED')
     expired=len(platform()['events'])
     call('preview',dict(draft='blocked',rev=1,symbol='BTC',action='open_long',amount='35',leverage=1,stop='2400',orderType='market'),True)
@@ -185,6 +198,7 @@ globalThis.fetch=async(u,o)=>{
     ticket();call('resume')
     def run_recovery():
         def methods(suffix):
+            if hl:return [e for e in platform()['events'] if e['type']==('trigger' if suffix=='/algoOrder' else 'limit')]
             if okx:return [e for e in platform()['events'] if e['method']=='POST' and e['path']=='/api/v5/trade/'+('order-algo' if suffix=='/algoOrder' else 'order')]
             return [e for e in platform()['events'] if e['method']=='POST' and (e['path'].endswith(suffix) if not spot else (e['path']=='/api/v3/order' and (e.get('type','').startswith('STOP_LOSS') if suffix=='/algoOrder' else not e.get('type','').startswith('STOP_LOSS'))))]
         def fault(name):platform('fault',kind=name)
@@ -201,26 +215,34 @@ globalThis.fetch=async(u,o)=>{
         print('CASE 03a small and insufficient balance rejected before order',flush=True)
         fault('lost')
         assert place('lost')['state']=='unknown'
-        wait(lambda:platform()['protected'])
+        wait(lambda:row()['local'] if local else platform()['protected'])
         assert len(methods('/order'))==before+1
         assert row()['orders'][0]['state']=='filled'
         print('CASE 04 missing receipt reconciled without second opening',flush=True)
         prev=len(methods('/algoOrder'))
         platform('dropStop');assert call('wake')
-        assert len(methods('/algoOrder'))==prev+1 and len(platform()['protected'])==1
-        print('CASE 11 protection repaired after external cancellation',flush=True)
+        assert (row()['local'] and len(methods('/algoOrder'))==prev and not platform()['protected']) if local else (len(methods('/algoOrder'))==prev+1 and len(platform()['protected'])==1)
+        print('CASE 11 local monitoring remained armed (no venue stop)' if local else 'CASE 11 protection repaired after external cancellation',flush=True)
         platform('pressure',enabled=True);call('wake')
         assert manage('lost','close')
         platform('pressure',enabled=False)
         assert flat()
         print('CASE 13 protective and closing requests remain available while over soft limit',flush=True)
         stop();start();bind(True)
-        fault('noStop');prev=len(methods('/algoOrder'))
-        assert place('unsafe')['state']=='filled'
-        fault('')
-        assert len(methods('/algoOrder'))==prev+3 and flat()
-        assert any('紧急' in n for n in notices)
-        print('CASE 10 only confirmed rejection repeated, unprotected exposure flattened',flush=True)
+        if local:
+            assert place('noNativeStop')['state']=='filled'
+            assert row()['local']
+            platform('price',px=2399.9);wait(lambda:call('wake'))
+            assert flat() and row()['state']=='已结束'
+            platform('price',px=2500)
+            print('CASE 10 native stop inapplicable, local breach liquidated strategy balance',flush=True)
+        else:
+            fault('noStop');prev=len(methods('/algoOrder'))
+            assert place('unsafe')['state']=='filled'
+            fault('')
+            assert len(methods('/algoOrder'))==prev+3 and flat()
+            assert any('紧急' in n for n in notices)
+            print('CASE 10 only confirmed rejection repeated, unprotected exposure flattened',flush=True)
         fault('rejectTick')
         assert place('tick')['state']=='rejected'
         print('CASE 03b rejected tick not re-sent',flush=True)
@@ -250,7 +272,7 @@ globalThis.fetch=async(u,o)=>{
         wait(lambda:platform()['trades']==before+1)
         resume_worker()
         reconcile()
-        assert row()['orders'][0]['state']=='filled' and len(platform()['protected'])==1 and platform()['trades']==before+1
+        assert row()['orders'][0]['state']=='filled' and (row()['local'] if local else len(platform()['protected'])==1) and platform()['trades']==before+1
         cleanup_order('afterwire')
         print('CASE 09 interrupted after fill before receipt, recovered exactly once and protected',flush=True)
         before=platform()['trades']
@@ -300,7 +322,7 @@ globalThis.fetch=async(u,o)=>{
         assert float(saved[0]['filled'])>0
         platform('stale');reconcile();reconcile()
         assert row()['orders']==saved
-        assert platform()['protected']==[protected_qty(saved[0])]
+        assert guarded(saved[0])
         cleanup_order('outoforder')
         print('CASE 06 partial, stale NEW, duplicate PARTIALLY_FILLED, no regression or extra stop',flush=True)
         advance(61000)
@@ -309,7 +331,7 @@ globalThis.fetch=async(u,o)=>{
         assert not call('wake')
         assert any('需要你处理' in n for n in notices)
         a=call('history')
-        assert a['unverified'] and a['strategies'][0]['symbol']=='ETH' and a['strategies'][0]['orders'][1]['state']=='pending'
+        assert a['unverified'] and a['strategies'][0]['symbol']=='ETH' and (a['strategies'][0]['local'] if local else a['strategies'][0]['orders'][1]['state']=='pending')
         before=len(methods('/order'))
         call('preview',plan('denied'),True)
         assert len(methods('/order'))==before

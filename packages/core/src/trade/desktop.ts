@@ -9,7 +9,8 @@ import type {Wire} from './adapters/transport.js'
 import {quantize} from './adapters/transport.js'
 import type {Activation} from './activation.js'
 import {okxChannel} from './adapters/okx-channel.js'
-const adapters={binance:futuresChannel,okx:okxChannel}
+import {hyperliquidChannel} from './adapters/hl-channel.js'
+const adapters={binance:futuresChannel,okx:okxChannel,hyperliquid:hyperliquidChannel}
 type Connection=ReturnType<typeof futuresChannel>
 const digest=(x:object)=>createHash('sha256').update(JSON.stringify(Object.entries(x).sort(([a],[b])=>a.localeCompare(b)))).digest('hex')
 type Plan={executionPlatform?:string;market?:'spot'|'perp';draft:string;rev:number;symbol:string;action:'open_long'|'open_short'|'buy';amount:string;leverage:number;stop:string;takeProfit?:string;orderType:'market'|'limit';price?:string}
@@ -28,7 +29,14 @@ export class DesktopTrading {
    ensure(restore?old?.account===c.channel.account:!old,'请核对原有绑定')
    if(!restore){
     ensure(this.app.valid(this.platform),'软件授权未生效')
-    await c.port.check()
+    const until=Date.now()+55000
+    for(;;){
+     try{await c.port.check();break}
+     catch(e){
+      if(this.platform!=='hyperliquid'||!(e instanceof Error)||e.message!=='钱包没有获得该账户的授权'||Date.now()>=until)throw e
+      await new Promise(done=>setTimeout(done,2000))
+     }
+    }
     this.db.set(this.slot,{account:c.channel.account,phase:'verified'})
     this.db.set('stop/'+this.platform+'/demo/'+c.channel.account,false)
     this.db.set('trial/'+this.platform+'/demo/'+c.channel.account,{phase:'start',ref:crypto.randomUUID()})
@@ -129,8 +137,10 @@ export class DesktopTrading {
   this.reviews.set(hash,{grant:g,intent,deadline:s.at+10000})
   const loss=number(price).sub(g.stop!).abs().times(qty)
   const limits=this.db.get<number[]>('limits/crypto')!
-  return {hash,platform:g.platform,environment:g.environment,symbol:g.symbol,quantity:qty,price,stop:(spot?'现货最新成交价触发 ':'平台标记价触发 ')+g.stop,
-   loss:loss.toFixed()+' USDT（不含滑点及费用）',cost:cost.toFixed()+' USDT',summary:spot?'现货买入 '+qty+'，保护数量按实际到账扣费后计算':(side==='buy'?'开多':'开空')+' '+qty+'，'+x.leverage+' 倍逐仓',
+  const unit=this.platform==='hyperliquid'?' USDC':' USDT'
+  const local=spot&&this.platform==='hyperliquid'
+  return {hash,platform:g.platform,environment:g.environment,symbol:g.symbol,quantity:qty,price,stop:(local?'本机监控，退出软件、休眠或断网时没有保护，触发价 ':spot?'现货最新成交价触发 ':'平台标记价触发 ')+g.stop,
+   loss:loss.toFixed()+unit+'（不含滑点及费用）',cost:cost.toFixed()+unit,summary:spot?'现货买入 '+qty+'，保护数量按实际到账扣费后计算':(side==='buy'?'开多':'开空')+' '+qty+'，'+x.leverage+' 倍逐仓',
    takeProfit:g.takeProfit,warning:cost.gt(limits[0])||x.leverage>limits[3]?'按你的实盘限额会被拒绝':'',maximum:spot?'极端情况下可能损失全部买入本金和费用':'极端情况下可能损失全部逐仓本金和费用'}
  }
 }

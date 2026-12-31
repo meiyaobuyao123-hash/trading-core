@@ -298,7 +298,7 @@ export class TradeBroker{
   ensure(r.state==='cancelled'&&this.db.find(stop.id)?.response.state==='cancelled','止损撤销未确认')
  }
  private settleRemainder(g:Grant,step:string){
-  if(g.market!=='spot'||!['binance','okx'].includes(g.platform))return false
+  if(g.market!=='spot'||!['binance','okx','hyperliquid'].includes(g.platform))return false
   const qty=this.position(g).qty,rows=this.db.rows(g.strategy)
   if(!qty.gt(0)||qty.gte(step)||!rows.every(r=>closed(r.response.state))||
     !rows.some(r=>['protect','reduce'].includes(r.intent.purpose)&&number(r.response.filled,true).gt(0)))return false
@@ -420,7 +420,7 @@ export class TradeBroker{
     this.db.db.prepare('UPDATE grants SET body=? WHERE id=? AND body=?').run(JSON.stringify({...g,stop:value}),id,JSON.stringify(g))
     ensure(this.db.getGrant(id).g.stop===value,'保护已变化')
     await this.protect({...g,stop:value})
-    ensure(this.db.rows(id).some(r=>r.intent.purpose==='protect'&&r.intent.price===value&&r.response.state==='pending'),'止损更改未确认')
+    ensure((g.market==='spot'&&g.platform==='hyperliquid'&&this.db.get('local/'+id))||this.db.rows(id).some(r=>r.intent.purpose==='protect'&&r.intent.price===value&&r.response.state==='pending'),'止损更改未确认')
    }else if(op==='cancel'){
     const row=this.db.find(value!)
     ensure(row&&row.intent.strategy===id&&row.intent.purpose==='open'&&!closed(row.response.state),'只能撤销本策略开仓单')
@@ -561,7 +561,8 @@ export class TradeBroker{
     const age=this.host.time()-s.at
     ensure(age>=0&&age<=10000,'保护行情过期')
     const breached=qty.gt(0)&&s.tradable&&number(s.price).lte(g.stop)
-    let confirmed=breached
+    const take=g.platform==='hyperliquid'&&g.market==='spot'&&qty.gt(0)&&s.tradable&&g.takeProfit!=null&&number(s.price).gte(g.takeProfit)
+    let confirmed=breached||take
     if(g.platform==='futu'){
      const first=this.firstBreach.get(id),now=this.host.time()
      if(!breached)this.firstBreach.delete(id)
@@ -577,9 +578,10 @@ export class TradeBroker{
      this.db.stop(id)
      await this.cancelOpening(g)
      const done=await this.flatten(g,qty)
-     this.host.notify(id,done?'本机止损成交':'本机止损待核对')
+     this.host.notify(id,take?(done?'本机止盈成交':'本机止盈待核对'):done?'本机止损成交':'本机止损待核对')
      if(!done)return false
      this.db.set('local/'+id,false)
+     this.settleRemainder(g,s.step)
     }
    }
    await this.checkLoss(g)

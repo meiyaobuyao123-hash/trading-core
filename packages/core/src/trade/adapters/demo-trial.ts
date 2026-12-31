@@ -36,14 +36,14 @@ export function demoTrial(channel:Channel,trialOrders:Map<string,Order>,currency
     return row
    }
    if(step==='post'){
-    await venue.isolate!(g)
+    if(venue.leverage)await venue.leverage(g,nextNonce());else await venue.isolate!(g)
     const qty=minimum(await venue.snapshot(g),sample.away)
     post=await put({price:sample.away,qty,orderType:'limit',tif:'GTC'},1)
     ensure(post.response.state==='pending','试挂状态异常，请核对')
     return reply(post.id,'resting')
    }
    if(step==='buy'){
-    await venue.isolate!(g)
+    if(venue.leverage)await venue.leverage(g,nextNonce());else await venue.isolate!(g)
     const buy=await put({orderType:'market',tif:'IOC'},2)
     held=buy.response.filled
     ensure(number(held).gt(0)&&['filled','cancelled','expired'].includes(buy.response.state),'试单成交未确认')

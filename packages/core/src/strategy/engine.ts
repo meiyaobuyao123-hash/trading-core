@@ -132,7 +132,7 @@ export class Strategy{
     this.access?.require('create')
     const d=this.book.get(id),f=d.fields
     ensure(liveDraft(d)&&d.rev===rev&&Date.now()-d.changed<86400000&&!d.missing?.length&&
-      d.kind==='order'&&f.kind==='single'&&['spot','perp'].includes(f.market)&&(!d.executionPlatform||['binance','okx'].includes(d.executionPlatform))&&
+      d.kind==='order'&&f.kind==='single'&&['spot','perp'].includes(f.market)&&(!d.executionPlatform||['binance','okx','hyperliquid'].includes(d.executionPlatform))&&
       (f.market==='spot'?f.action==='buy':['open_long','open_short'].includes(f.action))&&!d.replaces&&f.stopLossPrice,'请核对合约、金额和止损价')
     ensure(!f.stopLossPct&&!f.takeProfitPct&&(!f.amountType||f.amountType==='margin'||f.leverage===1),'请明确本金和保护价')
     return {draft:id,rev,...(d.executionPlatform?{executionPlatform:d.executionPlatform}:{}),market:f.market,symbol:f.symbol,action:f.action,amount:String(f.amount),leverage:f.leverage??1,
