@@ -110,7 +110,7 @@ export class Okx extends BoundVenue{
   }
   const base={instId,tdMode:perp?'isolated':'cash',side:i.side,sz:perp?contracts(i.qty,this.c):i.qty,...(perp&&i.purpose!=='open'?{reduceOnly:true}:{})}
   const sl=i.purpose==='protect'
-  const args=sl?{...base,algoClOrdId:row.id,...(g.takeProfit&&!perp?{ordType:'oco',tpTriggerPx:g.takeProfit,tpTriggerPxType:'last',tpOrdPx:'-1'}:{ordType:'conditional'}),slTriggerPx:i.price,slTriggerPxType:perp?'mark':'last',slOrdPx:'-1'}:
+  const args=sl?{...base,algoClOrdId:row.id,...(g.takeProfit?{ordType:'oco',tpTriggerPx:g.takeProfit,tpTriggerPxType:perp?'mark':'last',tpOrdPx:'-1'}:{ordType:'conditional'}),slTriggerPx:i.price,slTriggerPxType:perp?'mark':'last',slOrdPx:'-1'}:
    {...base,clOrdId:row.id,ordType:resting(g,i)?'limit':'ioc',px:i.price}
   const ack=await this.request('POST',sl?'/api/v5/trade/order-algo':'/api/v5/trade/order',args,signal,expires)
   if(ack.refused)return initial('rejected')

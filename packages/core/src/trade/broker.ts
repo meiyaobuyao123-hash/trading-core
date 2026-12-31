@@ -396,7 +396,7 @@ export class TradeBroker{
   if(uncovered.gt(0))await this.flatten(g,uncovered)
  }
  private async targets(g:Grant){
-  if(g.market!=='perp'||!g.takeProfit)return
+  if(g.market!=='perp'||!g.takeProfit||g.platform==='okx')return
   const position=this.position(g)
   const open=this.db.rows(g.strategy).filter(r=>r.intent.orderType==='takeProfit'&&!closed(r.response.state))
   if(open.some(uncertain))return

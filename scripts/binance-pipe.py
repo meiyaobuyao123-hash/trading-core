@@ -147,11 +147,13 @@ globalThis.fetch=async(u,o)=>{
     first=place('bb',take=True)
     assert first['state']=='filled' and float(first['fee'])>0
     sample=platform()
-    assert sample['protected']==[protected_qty(first)] and sample['open']==(0 if okx and spot else 1)
+    assert sample['protected']==[protected_qty(first)] and sample['open']==(0 if okx else 1)
     issued=[e for e in sample['events'] if e['method']=='POST' and e.get('type')]
     if okx and spot:
         assert sample['spot']['active']==1 and issued[-1]['type']=='oco'
-    assert (spot and Decimal(sample['spot']['locked'])==Decimal(protected_qty(first)) or not spot and issued[-2]['type']==('conditional' if okx else 'STOP_MARKET') and 0<=issued[-2]['when']-issued[-3]['when']<=5000)
+    if spot:assert Decimal(sample['spot']['locked'])==Decimal(protected_qty(first))
+    if okx:assert issued[-1]['type']=='oco' and 0<=issued[-1]['when']-issued[-2]['when']<=5000
+    elif not spot:assert issued[-2]['type']=='STOP_MARKET' and 0<=issued[-2]['when']-issued[-3]['when']<=5000
     assert manage('bb','changeStop','2425')
     assert row()['stop']=='2425' and platform()['protected']==[protected_qty(first)]
     stop();start();bind(True)
@@ -163,7 +165,7 @@ globalThis.fetch=async(u,o)=>{
     if spot:assert Decimal(row()['remainder'])==platform()['positions']['ETHUSDT'] and flat()
     assert any(o.get('child') and o['average']=='2424.9' and float(o['fee'])>0 for o in row()['orders'])
     print('PASS restart, protective replacement, conditional child fill, fee and closure',flush=True)
-    if spot:
+    if spot or okx:
         assert place('win',take=True)['state']=='filled'
         platform('profit')
         assert call('wake')
