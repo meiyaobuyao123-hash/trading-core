@@ -39,3 +39,17 @@ export function short(value:string) {
   const chars=Array.from(value);
   return chars.length>20 ? chars.slice(0,20).join('')+'…' : value;
 }
+// Values used in requests and stored receipts never pass through display formatting.
+export function displayMoney(raw:unknown){
+ if(raw==null||raw===''||!Number.isFinite(Number(raw)))return '—'
+ const n=new Decimal(String(raw))
+ return !n.isZero()&&n.abs().lt('.01')?(n.lt(0)?'>−0.01':'<0.01'):money(n.toString())
+}
+export function displayNumber(raw:unknown,kind:'price'|'size'|'pct'|'funding',step?:string){
+ if(raw==null||raw===''||!Number.isFinite(Number(raw)))return '—'
+ const n=new Decimal(String(raw))
+ if(kind==='pct'||kind==='funding')return amount(n.toFixed(kind==='pct'?2:4))+'%'
+ if(!step||!new Decimal(step).gt(0))return amount(n.toFixed())
+ const s=new Decimal(step), rounded=n.div(s).round().mul(s)
+ return amount(kind==='size'?rounded.toFixed():rounded.toFixed(s.decimalPlaces()))
+}

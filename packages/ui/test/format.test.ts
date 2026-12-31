@@ -36,3 +36,10 @@ it('truncates only beyond 20 code points',()=>{
   expect(short(name)).toBe(name);
   expect(short(name+'乙')).toBe(name+'…');
 });
+import {displayMoney,displayNumber} from '../src/format.js'
+it('统一展示非零小金额、最小单位和费率',()=>{
+ expect([0,'18.837955','0.001','-0.001','1234.001'].map(displayMoney)).toEqual(['0.00','18.84','<0.01','>−0.01','1,234.00'])
+ expect(displayNumber('1.5000','size','0.01')).toBe('1.5')
+ expect(displayNumber('123.478','price','0.05')).toBe('123.50')
+ expect(displayNumber('1','funding')).toBe('1.0000%')
+})

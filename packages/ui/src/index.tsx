@@ -34,7 +34,7 @@ const reason = {missing_price:'缺少同所换算行情', stale_price:'行情已
 const codes = {binance:'BN',okx:'OK',hyperliquid:'HL'};
 const nav = {
   agent: ['Agent','⌘1',<><path d="M4 4.5h12a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H9l-4 3v-3H4a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1zM7.5 9h.01M10 9h.01M12.5 9h.01"></path></>],
-  exchanges: ['交易所','⌘2',<><path d="M4 7h12l-3-3M16 13H4l3 3"></path></>],
+  exchanges: ['连接','⌘2',<><path d="M4 7h12l-3-3M16 13H4l3 3"></path></>],
   assets: ['资产','⌘3',<><path d="M3.5 6.5h13v9h-13zM3.5 6.5l9-3v3M13 11h.01"></path></>],
   strategies: ['策略','⌘4',<path d="M3 4h14v12H3zM6 13l3-5 3 3 3-5"/>],
   events: ['记录','⌘5',<path d="M4 3h12v14H4zM7 7h6M7 10h6M7 13h4"/>],
@@ -173,6 +173,7 @@ function ThsSection({call}:{call:NonNullable<NonNullable<ShellOptions['portal']>
    </div></section>
 }
 function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
+  const [notes,setNotes]=useState(false),[focusId,setFocusId]=useState('');
   const [page, setPage] = useState<Page>('agent'); const [environment, setEnvironment] = useState<Environment>('test');
   const [view, setView] = useState<View>(empty); const [loading, setLoading] = useState(true);
   const [error, setError] = useState(''); const [manage,setManage] = useState('');
@@ -232,12 +233,12 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
     if(options.agentPane && options.agentPane.parentElement!==host)host.append(options.agentPane);
     const measure=()=>{
       const {x,y,width,height}=host.getBoundingClientRect();
-      if(width>=1 && height>=1) options.onAgentLayout?.({x,y,width,height},page==='agent' && !modal);
+      if(width>=1 && height>=1) options.onAgentLayout?.({x,y,width,height},page==='agent' && !modal && !notes);
     };
     const observer=new ResizeObserver(measure);
     observer.observe(host); measure();
     return ()=>observer.disconnect();
-  },[page,modal,online]);
+  },[page,modal,online,notes]);
   useLayoutEffect(()=>{
     if(!modal)return;
     const dialog=document.querySelector<HTMLElement>('.tc-dialog')!;
@@ -314,7 +315,7 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
       const entry=(event as CustomEvent<EntryRequest>).detail;
       const c=view.connections.find(c=>c.id===entry.replace && c.venue===entry.venue && c.environment===entry.environment);
       if(entry.replace && !c)return;
-      start(document.querySelector<HTMLButtonElement>('.tc-rail button[aria-label="交易所"]')!,entry.venue,entry.environment,c);
+      start(document.querySelector<HTMLButtonElement>('.tc-rail button[aria-label="连接"]')!,entry.venue,entry.environment,c);
     };
     window.addEventListener('trading:connect',receive);
     return ()=>window.removeEventListener('trading:connect',receive);
@@ -343,7 +344,7 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
   return <div className="tc-shell">
     <nav className="tc-rail" aria-label="主导航" inert={modal}>
       <img className="ma-logo" width="36" height="36" alt={options.productName} src={appLogo}/>
-      {(entrances.pages as Page[]).map(id=>{
+      {( ['agent','strategies','events','exchanges','assets','settings'] as Page[]).map(id=>{
         const [title,key,icon]=nav[id];
         return <button key={id} aria-label={title} title={title+'（'+key+'）'} aria-current={id===page?'page':undefined} onClick={()=>setPage(id)}>
           <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{icon}</svg>{title}
@@ -353,7 +354,7 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
     <div className="tc-screen" inert={modal}>
       <header className="tc-heading"><h1>{nav[page][0]}</h1>
         {options.authorization&&<LicensePanel call={options.authorization} header/>}
-        {options.portal?.strategy&&<Notify call={options.portal.strategy} go={()=>setPage('events')}/>}
+        {options.portal?.strategy&&<Notify call={options.portal.strategy} open={notes} toggle={setNotes} go={id=>{setFocusId(id);setPage('strategies')}}/>}
         {showEnv && <><span data-testid="environment-bar" className={'tc-tag '+environment}>{envName(environment)}</span>
           <span className="tc-muted">{environment==='test'?'测试币，没有真实资金':'真实账户，这里只能看，不能下单'}</span></>}
       </header>
@@ -363,8 +364,8 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
         <div ref={pane} className="tc-agent" aria-hidden={page!=='agent' || modal}/>
         {page!=='agent' && <main className="tc-main" key={page}>
           {page==='events'&&options.portal?.strategy&&<PaperPanel view={page} call={options.portal.strategy} inbox={<WatchPanel page="events" call={options.portal.strategy} go={()=>setPage('agent')}/>}/>}
-          {page==='strategies'&&options.portal?.strategy&&<WatchPanel page={page} call={options.portal.strategy} summary={<PaperPanel view={page} call={options.portal.strategy}/>} go={()=>setPage('agent')}/>}
-          {page==='settings'&&<p className="tc-muted">未签名版本可能无法发送系统通知。请留意 Dock 未读角标、窗口内横幅和记录。退出后提醒暂停。</p>}
+          {page==='strategies'&&options.portal?.strategy&&<WatchPanel focusId={focusId} page={page} call={options.portal.strategy} summary={<PaperPanel view={page} call={options.portal.strategy}/>} go={()=>setPage('agent')}/>}
+          {page==='settings'&&<p className="tc-muted">未签名版本可能无法发送系统通知。请留意 右上角通知和记录。退出后提醒暂停。</p>}
           {error && !modal && <p role="alert" className="tc-error">{error}</p>}
           {showEnv && <div className="tc-toolbar">
             <div className="tc-segments" role="group" aria-label="查看环境">
@@ -442,7 +443,7 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
             <div><h3>账户数据</h3><p>前台30秒、后台120秒；可随时手动刷新。断网暂停，恢复后重新校验。</p></div></section>
             <section tabIndex={-1} id="pref-模型"><h2>模型</h2><div><button aria-label="打开原有模型设置" onClick={()=>options.openAgentSettings?.()}>去设置</button>
               <h3>模型与 Agent</h3><p>模型凭据与交易所凭据相互独立，交易所凭据不会发送给模型。</p></div></section>
-            {options.authorization&&<section id="pref-关于" tabIndex={-1}><img width="64" height="64" src={appLogo} alt="MoneyAgent"/><h2>关于 MoneyAgent</h2><p>版本 0.13.0 · 体验版</p><p>策略演练只用模拟盘，不会操作真实账户。</p></section>}
+            {options.authorization&&<section id="pref-关于" tabIndex={-1}><img width="64" height="64" src={appLogo} alt="MoneyAgent"/><h2>关于 MoneyAgent</h2><p>版本 0.14.0 · 体验版</p><p>策略演练只用模拟盘，不会操作真实账户。</p></section>}
           </div></div>}
         </main>}
       </div>
@@ -457,7 +458,7 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
       {wizard===1 && <>{extra&&<div className="ma-source-list">
         <button type="button" onClick={()=>{setWizard(0);setMore('FT')}}><b>FT</b> 富途 <span>证券 · 港股、美股。不用填 Key</span></button>
         {environment==='live'&&<button type="button" onClick={()=>{setWizard(0);setMore('TF')}}><b>TF</b> 同花顺基金 <span>场外基金 · 同花顺 App 扫码</span></button>}
-        </div>}<label>交易所<Select aria-label="交易所" value={input.venue} onChange={e => { const v=e.target.value as Venue; setInput({...input,venue:v,kind:v==='binance'?'spot':v==='okx'?'trading':'perpetual',address:undefined}); }}>
+        </div>}<label>交易所<Select aria-label="连接" value={input.venue} onChange={e => { const v=e.target.value as Venue; setInput({...input,venue:v,kind:v==='binance'?'spot':v==='okx'?'trading':'perpetual',address:undefined}); }}>
         {(Object.keys(names) as Venue[]).map(v => <option key={v} value={v}>{names[v]}</option>)}</Select></label>
         <div className="tc-pair"><label>环境<Select aria-label="连接环境" value={input.environment} onChange={e => setInput({...input,environment:e.target.value as Environment})}><option value="test">测试网 / 模拟盘</option><option value="live">实盘（仅查看）</option></Select></label>
         {input.venue==='binance' && <label>账户类型<Select aria-label="账户类型" value={input.kind} onChange={e => setInput({...input,kind:e.target.value as ConnectionInput["kind"]})}><option value="spot">币安现货</option><option value="usdm">币安 U 本位合约</option></Select></label>}
