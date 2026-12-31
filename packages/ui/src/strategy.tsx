@@ -102,6 +102,14 @@ export function Drafts({call,go,trade}:{call:StrategyControl,trade?:TradeClient,
    finally{clearTimeout(timer);active.current=false;lock(false)}
  };
  const waiting=['待确认','行情中断','缺少信息'].includes(row.state);
+ if(row.kind==='fund')return <aside className="ma-cards" aria-label="基金确认卡">
+  {tabs}<div className="ma-switch">{list.map(r=><button key={r.id} aria-pressed={r.id===row.id} onClick={()=>{choose(r.id);hint('')}}>{r.fields.symbol} · {r.state}</button>)}</div>
+  <section><small>同花顺基金 · 场外基金 · 未提交</small><h3>{f.action} {f.symbol}</h3>
+   <dl><dt>{f.action==='申购'?'申购金额':'赎回份额'}</dt><dd>{f.amount} {f.unit}</dd></dl>
+   <p>基金没有模拟账户。{f.action==='申购'?'起购金额、风险等级和协议尚未核对。':'可赎回份额与持有期尚未核对。'}费率与确认日期以平台为准。</p>
+   <button disabled title="完成代码复查后开放">{f.action==='申购'?'同意协议并申购':'确认赎回'}</button>
+   <p role="status">完成代码复查后开放</p><button disabled={busy} onClick={()=>doAction('discard')}>放弃草稿</button>
+   {note&&<p>{note}</p>}</section></aside>
  return <aside className="ma-cards" aria-label="策略卡片">
   {tabs}<div className="ma-switch">{list.map(r=><button key={r.id} aria-pressed={r.id===row.id} onClick={()=>{choose(r.id);hint('')}}>{r.fields.symbol} · {r.state}</button>)}</div>
   <section>

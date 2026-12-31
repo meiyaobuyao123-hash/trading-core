@@ -6,16 +6,19 @@ it('rejects unsuitable profile, incomplete documents and locked shares',()=>{
  for(const patch of [{verified:false},{product:'0107'},{product:'0105'},{agreements:[]},{minimum:'25'},{risk:3},{kind:'redeem' as const,canRedeem:false},{kind:'redeem' as const,available:'1'}])expect(()=>checkFund({...info,...patch},1)).toThrow()
 })
 it('refund route is derived from the original receipt only',()=>{
- const detail={appSheetSerialNo:'123',transActionAccountId:'43',canRevoke:true,bankCard:true,businessCode:'022'}
+ const detail={appSheetSerialNo:'123',transactionAccountId:'43',cancelFlag:'0',feeSource:'0',businessCode:'022'}
  expect(revokeFields(detail,'123').refundSource).toBe('1')
- expect(revokeFields({...detail,bankCard:false},'123').refundSource).toBe('0')
+ expect(revokeFields({...detail,feeSource:'1'},'123').refundSource).toBe('0')
  expect(()=>revokeFields(detail,'124')).toThrow()
+ for(const change of [{feeSource:undefined},{cancelFlag:1},{cancelFlag:null},{transactionAccountId:undefined}])
+  expect(()=>revokeFields({...detail,...change},'123')).toThrow()
+ expect(()=>revokeFields({appSheetSerialNo:'123',transActionAccountId:'43',canRevoke:true,bankCard:true,businessCode:'022'},'123')).toThrow()
 })
 it('signed agreement only once, no repeated subscription',async()=>{
  const f=fixture('fund'),requests:string[]=[]
  const api=new Fund({time:f.host.time,snapshot:f.api.snapshot,position:f.api.position,target:id=>f.broker.db.find(id)!},Buffer.from('fixture'),info,async r=>{
   requests.push(new URL(r.url).pathname)
-  return {status:200,body:{code:0,data:r.url.endsWith('/trade')?{AgreementRecord:'qa'}:{appSheetSerialNo:'001'}},headers:new Headers()}
+  return {status:200,body:{code:0,data:r.url.endsWith('/trade')?{agreementRecordId:'qa'}:{appSheetSerialNo:'001'}},headers:new Headers()}
  })
  f.host.venue=()=>api
  expect((await f.broker.submit(f.intent)).state).toBe('pending')
@@ -32,7 +35,7 @@ for(const kind of ['redeem','revoke'] as const)it('P8 '+kind+' uses verified pla
  const api=new Fund({time:f.host.time,snapshot:f.api.snapshot,position:f.api.position,target:id=>f.broker.db.find(id)!},Buffer.from('fixture'),facts,async r=>{
   const path=new URL(r.url).pathname
   calls.push(path.split('/').at(-1)!)
-  return {status:200,headers:new Headers(),body:{code:0,data:{appSheetSerialNo:serial,transActionAccountId:info.account,canRevoke:true,bankCard:true,businessCode:'022'}}}
+  return {status:200,headers:new Headers(),body:{code:0,data:{appSheetSerialNo:serial,transactionAccountId:info.account,cancelFlag:0,feeSource:'0',businessCode:'022'}}}
  })
  const db=f.broker.db
  try{

@@ -92,7 +92,13 @@ export class Strategy{
       const {session,lines,args:a}=packet;
       ensure(/^[\w-]{1,128}$/.test(session)&&session&&Array.isArray(lines)&&lines.every(x=>typeof x==='string')&&a&&typeof a==='object','会话无效');
       if(['journal_add','journal_close','journal_list'].includes(name))return this.response(await this.journal.request(name,a,session,lines.at(-1)??''));
-      if(name==='draft_fund_subscribe'||name==='draft_fund_redeem')return this.response(fundDraft(name,a,lines))
+      if(name==='draft_fund_subscribe'||name==='draft_fund_redeem'){
+        const draft=fundDraft(name,a,lines)
+        const fields={symbol:draft.fundCode,amount:draft.amount,unit:draft.unit,action:draft.action,source:'同花顺基金',market:'fund'}
+        const row={id:draft.draftId,fields,kind:'fund',session,changed:Date.now(),rev:1,state:'待确认',executionPlatform:'fund',next:'完成代码复查后开放，当前仅保留草稿。'}
+        this.book.tx(()=>this.book.save(row))
+        return this.response({...row,...draft})
+      }
       const kind=name.slice(6);
       if(name==='strategy_status'){
         const running=this.rows();const rows=[...running,...this.book.list().filter(d=>!running.some(v=>v.id===d.id))].filter(v=>v.session===session&&(!a.strategyId||v.id===a.strategyId)).slice(0,Math.min(20,a.limit??10));
@@ -113,6 +119,7 @@ export class Strategy{
           ensure(/放弃|取消|删掉|不要了|作废/.test(lines.at(-1)??''),'请先让用户明确放弃');
           return this.discard(d);
         }
+        ensure(d.kind!=='fund','请放弃后重新起草基金单据')
         ensure(a.changes&&Object.getPrototypeOf(a.changes)===Object.prototype,'请填写要修改的字段');
         for(const key of Object.keys(a.changes))ensure(!['__proto__','constructor','prototype'].includes(key),'拒绝无效字段');
         return await this.make(d.kind,{...d.raw,...a.changes,...(a.reason?{reason:a.reason}:{})},session,[...Object.values(d.quotes) as string[],...lines],d);
@@ -218,6 +225,7 @@ export class Strategy{
     const d=this.book.get(id);
     ensure(liveDraft(d)&&d.rev===rev&&Date.now()-d.changed<86400000,'草稿已更新或失效，请重新核对');
     if(op==='discard')return this.discard(d);
+    ensure(d.kind!=='fund','基金提交将在完成代码复查后开放')
     if(op==='confirm'&&d.executionPlatform==='futu')throw Error('请选择已开通的富途交易账户');
     ensure(!this.access||this.access.permitsSource(d.fields),'该行情模块未开通');
     if(op==='toggleSource'){

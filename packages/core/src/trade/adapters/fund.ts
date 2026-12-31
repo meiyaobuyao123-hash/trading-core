@@ -22,15 +22,16 @@ export function checkFund(e:Evidence,now:number){
  }else ensure(e.kind==='redeem'&&e.canRedeem&&number(e.amount).lte(number(e.available,true)),'不在可赎回期或可用份额不足')
  if(e.kind==='subscribe'||e.mode==='1'){
   const a=e.agreements
-  ensure(a.every(x=>x.title&&new URL(x.agreementUrl).protocol==='https:')&&
+  ensure(a.length<=40&&a.every(x=>{const u=new URL(x.agreementUrl);return x.title&&u.protocol==='https:'&&!u.username&&!u.password})&&
    (e.kind==='redeem'?a.length>=1:['合同','资料概要','风险揭示'].every(title=>a.some(x=>x.title.includes(title)))),'缺少协议')
  }
 }
 export function revokeFields(detail:any,serial:string){
- ensure(/^\d+$/.test(serial)&&detail.appSheetSerialNo===serial&&/^\d+$/.test(detail.transActionAccountId)&&detail.canRevoke===true,'该笔订单无法撤销')
- ensure(typeof detail.bankCard==='boolean'&&/^\d{3}$/.test(detail.businessCode),'退款路径不明')
- return {revokeAppSheetNo:serial,transActionAccountId:detail.transActionAccountId,
-  refundSource:['020','022','039'].includes(detail.businessCode)&&detail.bankCard?'1':'0'}
+ ensure(/^\d+$/.test(serial)&&detail.appSheetSerialNo===serial&&typeof detail.transactionAccountId==='string'&&/^\d+$/.test(detail.transactionAccountId)&&
+  (detail.cancelFlag==='0'||detail.cancelFlag===0),'该笔订单无法撤销')
+ ensure(['0','1','2',0,1,2].includes(detail.feeSource)&&typeof detail.businessCode==='string'&&/^\d{3}$/.test(detail.businessCode),'退款路径不明')
+ return {revokeAppSheetNo:serial,transActionAccountId:detail.transactionAccountId,
+  refundSource:['020','022','039'].includes(detail.businessCode)&&String(detail.feeSource)==='0'?'1':'0'}
 }
 export class Fund extends BoundVenue{
  private consumed=false
@@ -76,17 +77,17 @@ export class Fund extends BoundVenue{
   this.consumed=true
   if(f.kind==='revoke'){
    const detail=await this.request('detail',{appSheetSerialNo:f.serial},signal)
-   ensure(detail.transActionAccountId===f.account,'账户不匹配')
+   ensure(detail.transactionAccountId===f.account&&(!detail.fundCode||detail.fundCode===f.code),'账户不匹配')
    await this.request('revoke',revokeFields(detail,f.serial!),signal)
    return initial('unknown')
   }
   let extAttr
   if(f.kind==='subscribe'||f.mode==='1'){
    const r=await this.request('record',{agreements:f.agreements,sourceType:f.kind==='subscribe'?'BUY':'REDEEM'},signal)
-   ensure(typeof r.AgreementRecord==='string'&&r.AgreementRecord,'无法确认协议')
-   extAttr={AgreementRecord:r.AgreementRecord}
+   ensure(typeof r.agreementRecordId==='string'&&r.agreementRecordId,'无法确认协议')
+   extAttr={AgreementRecord:r.agreementRecordId}
   }
-  const out=f.kind==='subscribe'?await this.request('buy',{fundCode:f.code,money:f.amount,buyType:f.mode,transactionAccountId:f.account,extAttr},signal):
+  const out=f.kind==='subscribe'?await this.request('buy',{fundCode:f.code,money:f.amount,buyType:f.mode,transactionAccountId:f.account,tradeId:f.account,extAttr},signal):
    await this.request('redeem',{fundCode:f.code,shareVol:f.amount,redemptionType:f.mode,transActionAccountId:f.account,extAttr},signal)
   ensure(typeof out.appSheetSerialNo==='string'&&/^\d+$/.test(out.appSheetSerialNo),'请在同花顺核对')
   return {...initial('pending'),external:out.appSheetSerialNo}
