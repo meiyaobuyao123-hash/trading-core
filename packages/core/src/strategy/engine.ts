@@ -112,10 +112,11 @@ export class Strategy{
     if(op==='paper')return {curve:this.paper.curve(),balance:this.paper.balance(),limits:this.paper.preferences(),journal:this.journal.report(this.journal.rows(),{limit:20}),fills:this.paper.recent(this.paper.rows(),'fills'),events:this.paper.recent(this.paper.rows(),'events')};
     if(op==='limits')return this.paper.settings(input.value,input.approved===true);
     if(op==='resetPaper')return this.paper.reset(input.approved===true);
-    if(op==='events')return {items:this.rows().filter((r,i)=>i<100||Number(r.paper?.qty??0)!==0).map(r=>({...rowView(r),observation:watching(r)?this.watch.display(r.id):undefined})),events:this.watch.inbox()};
+    if(op==='events')return {items:this.rows().filter((r,i)=>i<100||Number(r.paper?.qty??0)!==0).map(r=>({...rowView(r),observation:watching(r)&&!r.testData?this.watch.display(r.id):undefined})),events:this.watch.inbox()};
     if(op==='seen'){this.watch.acknowledge();return {ok:true}}
     if(['pause','resume','stop','flatten','cancelPending'].includes(op)){
       const row=this.book.get(id,'strategies');
+      ensure(!row.testData,'测试数据不可执行');
       if(op==='resume')ensure(!this.access||this.access.permitsSource(row.fields),'该行情模块未开通');
       if(op==='resume'&&row.deviceReview){
         ensure((!row.paper||!row.paper.orders.length)&&!row.pending,'原设备委托尚未核对，请勿重复运行');

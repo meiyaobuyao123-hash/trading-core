@@ -12,6 +12,7 @@ execFileSync(process.execPath, [path.join(root, 'node_modules/typescript/bin/tsc
 // Declaration-only TypeScript output preserves the JSON import but omits its target.
 await copyFile(path.join(root,'packages/core/src/entrances.json'),path.join(root,'dist/types/packages/core/src/entrances.json'));
 await Promise.all([
+  build({ ...common, define:{PERSONAL_RUNTIME:'true'},entryPoints:['integrations/data-broker.ts'], outfile:'dist/data-personal.mjs',platform:'node',packages:'external'}),
   build({ ...common, entryPoints: ['integrations/data-broker.ts'], outfile: 'dist/data-broker.mjs', platform: 'node', packages:'external' }),
   build({ ...common, entryPoints: ['integrations/catalog-worker.ts'], outfile:'dist/catalog-worker.mjs', platform:'node' }),
   build({ ...common, entryPoints: ['integrations/public-broker.ts'], outfile: 'dist/public-broker.mjs', platform: 'node' }),

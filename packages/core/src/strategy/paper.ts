@@ -56,7 +56,7 @@ export class Paper{
     CREATE TABLE IF NOT EXISTS paper_curve(stamp INTEGER PRIMARY KEY,total TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS paper_settings(id INTEGER PRIMARY KEY,value TEXT);`)
  }
- rows(){return this.book.list('strategies').filter(d=>!!d.paper&&!d.archived)}
+ rows(){return this.book.list('strategies').filter(d=>!!d.paper&&!d.archived&&!d.testData)}
  private setting(n:number){return JSON.parse(String(this.book.db.prepare('SELECT value FROM paper_settings WHERE id=?').get(n)?.value??'null'))}
  private set(n:number,v:R){this.book.db.prepare('INSERT OR REPLACE INTO paper_settings VALUES(?,?)').run(n,JSON.stringify(v))}
  // Only the aggregate simulated USDC balance is sampled. No trades or market
@@ -79,7 +79,7 @@ export class Paper{
   this.nextSample=now+(rows.length?interval:60000)
  }
  curve(){
-  return this.book.db.prepare('SELECT stamp,total FROM paper_curve WHERE stamp>=? ORDER BY stamp').all(Date.now()-90*86400000)
+  return this.book.db.prepare('SELECT stamp,total FROM paper_curve WHERE stamp>=? AND stamp>COALESCE((SELECT stamp FROM migration_v9 WHERE name=\'unverifiedCurve\'),-1) ORDER BY stamp').all(Date.now()-90*86400000)
  }
  preferences(){return this.setting(1) as Limits|undefined}
  balance(){

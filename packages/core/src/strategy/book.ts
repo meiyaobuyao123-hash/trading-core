@@ -9,7 +9,7 @@ export class Book{
   readonly db:DatabaseSync;
   private folder?:string;
   private day='';
-  constructor(base:string,revision=8){
+  constructor(base:string,revision=9){
     let file=':memory:';
     if(base!==file){
       ensure(resolve(base)===base&&realpathSync(base)===base,'数据目录无效');
@@ -38,10 +38,34 @@ export class Book{
           CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY,stamp INTEGER,kind TEXT,id TEXT,detail TEXT);
           CREATE TABLE IF NOT EXISTS confirmations(id TEXT PRIMARY KEY,result TEXT);
           CREATE TABLE IF NOT EXISTS strategies(id TEXT PRIMARY KEY,rev INTEGER,value TEXT);
+          CREATE TABLE IF NOT EXISTS migration_v9(name TEXT PRIMARY KEY, stamp INTEGER);
           PRAGMA user_version=${revision};`);
+        if(revision>=9 && prior>0 && prior<9)this.upgradeSources();
       });
       this.daily();
     }catch(e){this.db.close();throw e}
+  }
+  private upgradeSources(){
+    // The paired, deterministic QA seed is the evidence. Never classify a user
+    // alert by price, threshold, symbol, or account alone.
+    const old=this.list('strategies');
+    const qa=old.filter(r=>r.session==='qa' && r.fields?.symbol==='ETH' && r.fields.market==='perp');
+    const seeds=qa.some(r=>r.id==='watch'&&r.kind==='alert'&&r.fields.value===101&&r.fields.repeat===true)
+      &&qa.some(r=>r.id==='grid'&&r.kind==='grid'&&r.fields.amount===2400&&r.fields.grids===4&&r.fields.lower===80&&r.fields.upper===120);
+    const has=(name:string)=>!!this.db.prepare("SELECT 1 FROM sqlite_master WHERE name=? AND type='table'").get(name);
+    for(const r of old){
+      if(!r.fields)continue;
+      const item=r.fields;
+      item.source??=r.preview?.source??(item.market==='cn_stock'?'同花顺':item.market?.endsWith('_stock')?'富途':'hyperliquid');
+      if(seeds && qa.includes(r) && ['watch','grid'].includes(r.id)){
+        r.testData=true;r.state='已结束';r.next='测试数据，已停止';r.autoPause=false;
+        if(has('inbox'))this.db.prepare('UPDATE inbox SET seen=1 WHERE id=?').run(r.id);
+      }
+      this.db.prepare('UPDATE strategies SET value=? WHERE id=?').run(JSON.stringify(r),r.id);
+    }
+    if(seeds&&has('paper_curve')){
+      this.db.exec("INSERT OR REPLACE INTO migration_v9 VALUES('unverifiedCurve', (SELECT COALESCE(MAX(stamp),0) FROM paper_curve))");
+    }
   }
   private copy(suffix:string){
     if(!this.folder)return;

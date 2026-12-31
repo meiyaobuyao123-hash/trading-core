@@ -46,7 +46,7 @@ lines.on('line', line => {
   if (line.length > 16_384 || stopping) return;
   let request: any; try { request = JSON.parse(line); } catch { return; }
   if(localTrial&&!['view','appearance'].includes(request?.method)){
-    process.stdout.write(JSON.stringify({id:request?.id,error:{message:'授权体验版不接入真实交易所凭据'}})+'\n');return
+    process.stdout.write(JSON.stringify({id:request?.id,error:{message:'隔离自动测试不接入账户'}})+'\n');return
   }
   if(request?.method==='externalHoldings'&&bundle==='com.wenruiwei.tradingagent.deepseek'&&/^[a-f0-9-]{36}$/.test(request.id)){
     const id=request.id;

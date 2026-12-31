@@ -61,7 +61,7 @@ export class Watch{
      private history:(f:Fields,t:Sample,minute:boolean)=>Promise<{bars:Bar[],indicators?:Fields}>=async()=>({bars:[]})){
    book.db.exec('CREATE TABLE IF NOT EXISTS alerts(id TEXT PRIMARY KEY,value TEXT); CREATE TABLE IF NOT EXISTS inbox(n INTEGER PRIMARY KEY,stamp INTEGER,id TEXT,msg TEXT,seen INTEGER DEFAULT 0,count INTEGER DEFAULT 1)');
  }
- rows(){return this.book.list('strategies').filter(watching)}
+ rows(){return this.book.list('strategies').filter(d=>!d.testData&&watching(d))}
  paperCommand?:(row:Fields,op:string)=>void;
  async evaluate(c:Fields,t:Sample){
    const first=current(c,t);
@@ -92,7 +92,7 @@ export class Watch{
    }else this.book.db.prepare('INSERT INTO inbox(stamp,id,msg) VALUES(?,?,?)').run(at,d.id,msg);
    this.book.log(d.id,'通知',msg);
  }
- inbox(){return this.book.db.prepare('SELECT * FROM inbox ORDER BY n DESC LIMIT 100').all()}
+ inbox(){return this.book.db.prepare('SELECT * FROM inbox WHERE NOT EXISTS (SELECT 1 FROM strategies s WHERE s.id=inbox.id AND json_extract(s.value,\'$.testData\')=1) ORDER BY stamp DESC,n DESC LIMIT 100').all()}
  acknowledge(){this.book.db.prepare('UPDATE inbox SET seen=1 WHERE seen=0').run()}
  activate(d:Fields,t:Sample,immediate=false){
    const f=d.fields;

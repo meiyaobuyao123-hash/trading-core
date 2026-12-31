@@ -12,7 +12,8 @@ import {validate} from '../packages/core/src/data/tools.js';
 
 const helper=fileURLToPath(new URL(import.meta.url.endsWith('/pinned/data-broker.mjs')?'../node_modules/@trading-agent/trading-core/dist/data-helper':'./data-helper',import.meta.url));
 const root=process.argv[2];
-const synthetic=process.argv[3]==='isolated';
+declare const PERSONAL_RUNTIME:boolean;
+const synthetic=!(typeof PERSONAL_RUNTIME!=='undefined'&&PERSONAL_RUNTIME)&&process.argv[3]==='isolated';
 let modules:string[]|undefined=process.env.MONEYAGENT_MODULES?JSON.parse(process.env.MONEYAGENT_MODULES):undefined
 delete process.env.MONEYAGENT_MODULES
 const permitted=(name:string)=>modules===undefined||modules.includes(name)
@@ -51,7 +52,7 @@ async function invoke(op:string,value?:string){
   };
   return Promise.race([result(),failure]);
 }
-const store:Store=synthetic?async op=>op==='read'&&typeof Reflect.get(globalThis,'__testDataFeed')==='string'?
+const store:Store=(typeof PERSONAL_RUNTIME!=='undefined'&&PERSONAL_RUNTIME)?invoke:synthetic?async op=>op==='read'&&typeof Reflect.get(globalThis,'__testDataFeed')==='string'?
   {state:'found',value:Reflect.get(globalThis,'__testDataFeed')}:{state:'missing'}:invoke;
 const service=new Service(root,store,fetch,()=>queue.clear());
 let extra:Providers|undefined;
