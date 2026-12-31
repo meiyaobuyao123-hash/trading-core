@@ -50,6 +50,7 @@ export function TradeSettings({client}:{client:TradeClient}){
  <p>停用后停止新订单，撤销会增加持仓的挂单，保留已挂的止损。删除凭证后本机不能再撤单。</p>
  {error&&<p role="alert">{error}</p>}
  {platform&&selected&&<dialog open aria-label="开通交易">
+ <div className="steps15"><b>开通交易</b>{['选择环境','授权','自动检查','设置限额','试一单'].map((v,i)=><span aria-current={step===i?'step':undefined} key={v}>{i+1}　{v}</span>)}<small>仅开通平台模拟。<br/>凭证保留在本机。</small></div><div className="onboard15">
  <h2>{sources[platform].name} · {['选择环境','授权','自动检查','设置限额','试一单'][step]}</h2>
  <p>{tips[platform]}</p>
  {step===0?<>{!LIVE_REVIEWED&&<button disabled>实盘 · 完成代码复查后开放</button>}{selected.phase&&<button disabled={busy} onClick={()=>{if(confirm('删除本机平台模拟凭证？未确认的试单请先到平台核对。'))void run('disable','demo')}}>删除平台模拟凭证</button>}
@@ -60,7 +61,7 @@ export function TradeSettings({client}:{client:TradeClient}){
  step===3?<Limits groups={platform==='fund'?['fund']:platform==='futu'?['HK','US']:['crypto']} save={data=>run('limits',data)} busy={busy}/>:
  platform==='fund'?<p>首笔申购需要你确认</p>:review?<OrderReview client={client} review={review} onDone={()=>{void refresh();preview(undefined);select(undefined)}}/>:<button disabled={busy} onClick={()=>run('test')}>试挂最小限价单并撤销</button>}
  {error&&<p role="alert">{error}</p>}
- <button disabled={busy} onClick={()=>{select(undefined);preview(undefined)}}>关闭</button></dialog>}
+ <button disabled={busy} onClick={()=>{select(undefined);preview(undefined)}}>关闭</button></div></dialog>}
  </section>
 }
 export function OrderReview({client,review,onDone}:{client:TradeClient;review:Review;onDone?:()=>void}){
@@ -75,15 +76,18 @@ export function OrderReview({client,review,onDone}:{client:TradeClient;review:Re
  }
  const fund=review.platform==='fund',complete=!fund||(review.agreements?.length===3&&review.agreements.every(s=>/^https:\/\/trade\.5ifund\.com\//.test(s)))
  return status?<OrderStatus report={status}/>:<article className="trade15-card">
- <strong className={review.environment}>{mode(review.environment)}</strong>
+ <strong className={'band15 '+review.environment}>{mode(review.environment)}</strong>
  <h2>{review.symbol} · {review.summary}</h2><p>{sources[review.platform].name}{review.isDefault?'（默认）':''}</p>
- <dl><dt>预计花费</dt><dd>{review.cost}</dd><dt>止损时预计亏损</dt><dd>{review.loss}</dd><dt>保护方式</dt><dd>{review.stop}</dd></dl>
+ <div className="k7 risk15"><span>止损时预计亏损<strong>{review.loss}</strong></span><span>预计花费<strong>{review.cost}</strong></span></div>
+ <dl><dt>下单平台</dt><dd>{sources[review.platform].name}</dd><dt>保护方式</dt><dd>{review.stop}</dd></dl>
  {fund&&complete&&review.agreements?.map((url,i)=><a key={i} href={url} target="_blank" rel="noopener noreferrer">{['基金合同','产品资料概要','风险揭示书'][i]}</a>)}
  <button className="tc-primary" disabled={!complete||!!progress||review.environment==='live'&&!LIVE_REVIEWED} onClick={confirmOrder}>{progress||(fund?'同意协议并申购':'确认下单')}</button></article>
 }
 const labels:Record<string,string>={recorded:'已记录',sent:'正在核对结果',unknown:'正在核对结果',pending:'等待成交',partial:'部分成交',filled:'已成交',rejected:'被拒绝',cancelled:'已撤销',expired:'已过期',mismatch:'持仓不一致，请处理'}
 export function OrderStatus({report:r}:{report:Report}){
- return <article role="status" className="trade15-card"><strong>{labels[r.state]??'等待核实'}</strong><h2>{r.symbol}</h2><p>成交数量 {r.quantity}　成交均价 {r.price}</p><p>{r.stop}</p></article>
+ return <article role="status" className="trade15-card"><strong className={'receipt15 '+r.state}>{labels[r.state]??'等待核实'}</strong><h2>{r.symbol}</h2>
+ <dl><dt>成交数量</dt><dd>{r.quantity}</dd><dt>成交均价</dt><dd>{r.price}</dd></dl>
+ <p>{r.stop??(['unknown','sent','mismatch'].includes(r.state)?'请核对平台记录，不要重复下单。':'请到策略页核对委托及保护状态。')}</p></article>
 }
 
 export function PlatformOrder({client,draft,rev,spot,requested,source}:{client:TradeClient;requested?:string;source?:string;spot?:boolean;draft:string;rev:number}){
@@ -102,7 +106,9 @@ export function PlatformOrder({client,draft,rev,spot,requested,source}:{client:T
   if(pending.current)return
   pending.current=true;lock(true);note('正在核对'+name+(spot?'现货':'合约'))
   try{
-   const data=await client(op,{platform,environment:'demo',draft,rev,hash:card?.hash})
+   let timer:ReturnType<typeof setTimeout>|undefined
+   if(op==='submit')timer=setTimeout(()=>note('正在核对结果，请勿重复提交'),10000)
+   const data=await client(op,{platform,environment:'demo',draft,rev,hash:card?.hash}).finally(()=>clearTimeout(timer))
    if(op==='preview'){review(data);note('报价有效期最多 10 秒。过期请重新检查。')}
    else{review(undefined);note(data.state==='scheduled'?'策略已登记，请在策略页查看运行记录':labels[data.state]??'请核对平台订单')}
   }catch(e){review(undefined);note(typeof e==='string'?e:'请检查开通状态和最新草稿，勿重复提交')}
@@ -112,7 +118,7 @@ export function PlatformOrder({client,draft,rev,spot,requested,source}:{client:T
  return <div className="trade15-card">
   <b>{name}{!requested&&!choice?'（默认）':''} · {spot?'现货':'U 本位合约'}</b> <strong className="demo">平台模拟</strong>
   {channels.length>1&&<select aria-label="下单平台" disabled={busy} value={platform} onChange={e=>{choose(e.target.value as Platform);review(undefined);note('请重新核对')}}>{channels.map(p=><option key={p} value={p}>{sources[p].name}</option>)}</select>}
-  {card&&<><h3>{card.symbol} · {card.summary}</h3><p>价格 {card.price} · 名义 {card.cost}</p>
+  {card&&<><h3>{card.symbol} · {card.summary}</h3><div className="k7 risk15"><span>止损时预计亏损<strong>{card.loss}</strong></span><span>名义金额<strong>{card.cost}</strong></span></div><p>价格 {card.price}</p>
    {card.note&&<p>{card.note}</p>}
    <p>{spot&&platform==='hyperliquid'?'止损在本机':'止损在'+name}，{card.stop}。预计损失 {card.loss}。</p><p>{card.maximum}</p>
    {card.takeProfit&&<p>止盈 {card.takeProfit}</p>}{card.warning&&<p>{card.warning}</p>}</>}
@@ -131,7 +137,7 @@ export function PlatformRecords({client,events}:{client:TradeClient;events:boole
   try{await client(op,body);await update()}catch(e){warn(typeof e==='string'?e:'请核对平台状态')}
   finally{working(false)}
  }
- if(!data?.strategies?.length&&!data?.halt)return null
+ if(!data?.strategies?.length&&!data?.halt)return <p className="tc-empty">{warning||(data?'暂无平台模拟记录':'正在读取平台委托…')}</p>
  return <section className="trade15" id="platform-orders">
   <header><b>平台模拟 · {events?'订单记录':'交易策略'}</b>
    {!events&&<button disabled={busy} onClick={()=>void control(data.halt?'resume':'halt',{},data.halt?'允许新策略开仓？不会自动重启已停止的策略。':'暂停所有新开仓、撤开仓挂单并保留保护？')}>{data.halt?'允许新开仓':'暂停全部'}</button>}</header>

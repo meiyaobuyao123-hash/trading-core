@@ -373,7 +373,7 @@ body,h1,h2,h3,p,ol{margin:0}
 .ma-settings input[type=range]{accent-color:var(--blue);padding:0}
 .tc-shell .tc-preferences .v7-lease{margin:16px 0;padding:24px}
 .tc-shell .ma-review{margin-block:12px;padding:18px;background:#fff5d9;border-radius:14px}
-@media(max-width:1239px){
+@media(max-width:1019px){
 .tc-shell .ma-list{grid-template-columns:minmax(0,1fr)}
 .tc-shell .ma-cards{width:344px}
 .ma-cards+.tc-agent{right:344px}
@@ -433,7 +433,7 @@ body,h1,h2,h3,p,ol{margin:0}
 .tc-shell .tc-preferences .v7-limit-summary>div{padding:0;border:0;overflow-wrap:anywhere;color:#dfe8ff;font-size:13px}
 .tc-shell .tc-preferences .v7-limit-summary strong{display:block;color:white;font-size:22px}
 .tc-shell .tc-preferences .v7-lease>p{color:white}.tc-shell .tc-preferences .v7-lease{min-height:108px}
-@media(max-width:1239px){
+@media(max-width:1019px){
  .tc-shell .ma-watch:has(>.ma-paper){display:flex;flex-direction:column;align-items:stretch}
  .tc-shell .ma-watch:has(>.ma-paper)>.ma-list{display:grid;grid-template-columns:minmax(0,1fr)}
  .tc-shell .ma-watch:has(>.ma-paper)>.ma-list>div,.tc-shell .ma-watch:has(>.ma-paper)>.ma-list>.v7-detail{grid-area:auto}
@@ -562,3 +562,63 @@ body,h1,h2,h3,p,ol{margin:0}
 .tc-shell .trade15-card dd{text-align:right}
 .tc-shell .trade15-card .live{color:#b52323}
 .tc-shell .trade15-card a{margin-right:12px}
+/* Portfolio: the ruler and quote belong to the selected strategy, not the account. */
+.tc-shell .portfolio15-pause{display:flex;justify-content:flex-end;margin-top:8px}
+.tc-shell .ma-list>div:has(.entry15){padding:0;overflow:hidden;border-radius:16px;background:#fff}
+.tc-shell .ma-watch .ma-list>div button.entry15{
+ position:relative;align-items:center;display:grid;gap:10px;min-height:76px;line-height:1.52;
+ padding:14px 16px;border:0;border-radius:0;box-shadow:none;background:#fff;color:#191f2b;
+ grid-template-columns:40px minmax(100px,1fr) minmax(97px,1fr) minmax(60px,1fr) minmax(65px,.7fr)}
+.tc-shell .ma-watch .ma-list.events15>div button.entry15{grid-template-columns:55px 1fr;min-height:58px}
+.tc-shell .events15 h4{margin:20px 16px 8px;color:#647284}
+.tc-shell .events15 section h4{margin-left:0}
+.tc-shell .ma-watch .ma-list>div button.entry15+.entry15{border-top:1px solid #eef0f4}
+.tc-shell .ma-watch .ma-list>div button.entry15[aria-pressed=true]{background:#f4f7ff;box-shadow:inset 3px 0 #195beb}
+.tc-shell .ma-watch .ma-list>div button.entry15:hover{background:#edf3ff}
+.tc-shell .entry15 .v7-row-price,.tc-shell .entry15 .v7-name{display:flex;flex-direction:column;text-align:left;align-items:flex-start;min-width:0}
+.tc-shell .entry15 .v7-row-price:last-child{text-align:right;align-items:flex-end}
+.entry15 .symbol15{font-size:12px;background:#edf0f6;display:grid;place-items:center;min-height:40px;border-radius:12px;font-weight:650}
+.scale15{position:relative;display:block;height:2px;background:#dfe3ec;margin:0 7px}
+.scale15:before{content:'';position:absolute;inset:-5px 0;background:repeating-linear-gradient(90deg,#b9c0cd 0 1px,transparent 1px 8px)}
+.scale15 i{position:absolute;top:-8px;width:2px;height:18px;background:#2458db}
+.scale15 i[data-role=止损]{background:#a63832}
+.scale15 i[data-role=止盈]{background:#197664}
+.scale15 i[data-role=当前]{background:#172435;z-index:1;box-shadow:0 0 0 2px white}
+.scale15 i[data-role=当前]:before{content:'';display:block;margin:-3px -3px;width:8px;height:8px;border-radius:50%;background:inherit}
+.tc-shell .equity15,.tc-shell .closed15{display:flex;align-items:center;justify-content:space-between;gap:18px;padding:24px;background:linear-gradient(175deg,#233556,#0a1120);border-radius:18px;flex-wrap:wrap;color:#dce4fa}
+.tc-shell :is(.closed15,.equity15) strong{display:block;margin-top:8px;color:white;font-size:21px}
+.tc-shell .equity15 div:first-child strong{font-size:36px}
+.tc-shell .closed15{margin-bottom:12px;flex-direction:column;align-items:start;gap:6px}
+.tc-shell .closed15 small{color:#d8e5ff}
+.tc-shell .holdings15{background:white;border-radius:18px;padding:18px;overflow:auto;margin-top:16px}
+.tc-shell .holdings15 table{width:100%;text-align:right;font-variant-numeric:tabular-nums}
+.tc-shell .holdings15 :is(td,th){padding:16px 9px;border-bottom:1px solid #edf0f4;text-align:right}
+.tc-shell .holdings15 :is(td,th):first-child{text-align:left}
+.tc-shell .v73-actions :is(button.v73-health,button.v73-bell):enabled{background:transparent;box-shadow:none;border:0}
+.tc-shell button.v73-bell b{top:0;right:1px;line-height:15px;min-width:18px;text-align:center}
+.tc-shell .v73-actions .v73-notes>button:enabled{display:flex;flex-direction:column;align-items:flex-start;border:0;border-top:1px solid #e5e9ee;padding:13px 4px;border-radius:0;box-shadow:none;background:white;line-height:1.45;overflow-wrap:anywhere}
+.tc-shell .v73-actions .v73-notes>button:enabled:hover{background:#f4f7ff}
+@media(min-width:1020px){
+ .tc-shell .ma-list:not(.ma-expanded){grid-template-columns:minmax(0,1fr) minmax(290px,29%);align-items:start}
+ .tc-shell .ma-list:not(.ma-expanded)>*{min-width:0}
+}
+@media(max-width:1019px){
+ .tc-shell .ma-watch .ma-list>div button.entry15:has(.v7-name){grid-template-columns:40px 1fr 1fr}
+ .entry15 .scale15{grid-column:2}
+}
+.tc-shell .trade15 dialog[open]{width:min(790px,89vw);padding:0;display:grid;grid-template-columns:188px minmax(0,1fr);overflow:hidden}
+.steps15{background:linear-gradient(160deg,#1f355e,#0d1526);color:white;padding:28px 16px;display:flex;flex-direction:column;gap:12px}
+.steps15 span{padding:10px 12px;border-radius:12px;color:#ced6ed}
+.steps15 span[aria-current]{color:white;background:#ffffff25}
+.steps15 small{margin-top:auto;line-height:1.7;color:#cfdbf4}
+.onboard15{max-height:83vh;overflow:auto;min-height:376px;padding:24px 30px}
+.tc-shell .trade15-card .band15{display:block;margin:-24px -24px 17px;border-radius:18px 18px 0 0;background:#234370;color:white;padding:7px 18px;font-size:13px}
+.tc-shell .trade15-card .band15.live{background:#ab2a24}
+.tc-shell .trade15-card .risk15{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap;margin:12px 0;padding:18px 20px;border-radius:14px;color:#dae4ff;font-size:13px}
+.tc-shell .trade15-card .risk15 strong{font-size:22px;display:block;color:white;overflow-wrap:anywhere}
+.tc-shell .trade15-card .risk15 span:first-child strong{color:#ffaaa2}
+.trade15-card .receipt15{float:right;display:inline-block;border-radius:12px;background:#e9f1ff;color:#1946a4;padding:3px 12px;font-size:12px}
+.receipt15.filled{color:#126647;background:#dff8eb}
+.receipt15.rejected,.receipt15.mismatch{color:#912e27;background:#ffe9e9}
+.trade15-card dl>:is(dd,dt){margin:0;padding:7px 0;border-bottom:1px solid #edf0f4}
+@media(max-width:760px){.tc-shell .trade15 dialog[open]{grid-template-columns:1fr}.steps15{display:none}.onboard15{padding:20px}}

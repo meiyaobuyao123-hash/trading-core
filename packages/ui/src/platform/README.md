@@ -10,5 +10,6 @@
 | futu.png | [平台原站](https://openapi.futunn.com/futu-api-doc/img/logo.png) | fe4cf5eb6eadba3501d2fa83cf67a7ebebb7fcfe6a3f811877337f6bac97d68d |
 | ths.png | [平台原站](https://fuyao.aicubes.cn/img/favicon.png) | 5971a8bca07cc404cb0a2b43e6ec11a20d08d67d402c81913aa164b55e217cc0 |
 | fund.ico | [平台原站](https://trade.5ifund.com/favicon.ico) | cbcd4f940ab10ab246d65b650a6b01c5ea67a4517baa775dcde77aab7102a9d6 |
+| binance.png | https://github.com/binance.png?size=128 | e4cf8bff443b49c693bffa5d9427823a5cf2240e29d36e08683b53d6af5bce83 |
 
-Hyperliquid 使用官方品牌包中的 Hyperliquid_Blob_Dark.png。富途使用其 OpenD 文档标志。爱基金官网原图 16 像素。HyperTracker 来自官方文档页的图标。币安官网返回 202 且图标为空，保留平台文字。销售前需确认授权，尤其是 OKX。
+Hyperliquid 使用官方品牌包中的 Hyperliquid_Blob_Dark.png。富途使用其 OpenD 文档标志。爱基金官网原图 16 像素。HyperTracker 来自官方文档页的图标。币安使用官方 GitHub 组织头像。销售前需确认授权，尤其是 OKX。

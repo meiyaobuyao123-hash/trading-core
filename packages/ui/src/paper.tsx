@@ -1,3 +1,4 @@
+import {Mark} from './connections.js';
 import {Lines,Meter,percent,Curve,Hours} from './charts.js';
 import React,{useEffect,useState} from 'react';
 import type {StrategyControl} from './strategy.js';
@@ -39,7 +40,7 @@ export function PaperPanel({call,view,inbox}:{call:StrategyControl,view:string,i
   confirm('')
  };
  return <section className="ma-paper c7" id={view==='settings'?'pref-限额':undefined} tabIndex={-1}>
- <header><h3>模拟盘</h3><span>使用各策略确认的行情来源</span></header>
+ {view==='settings'&&<header><h3>模拟盘</h3><span>使用各策略确认的行情来源</span></header>}
  {msg&&<p role="status">{msg}</p>}
  {view==='settings'?<>
  <div className="v7-limit-summary k7">{['gross','loss','leverage'].map(k=><div key={k}>{labels[k]}<strong>{k==='leverage'?info.limits?.[k]??'—':money(info.limits?.[k])} {k==='leverage'?'倍':'USDC'}</strong></div>)}</div><h3>参考限额</h3><p>超出时模拟盘仍可运行，卡片会提示。本页不会开启实盘。模拟账户以 USDC 计价，USDT 与 USDC 按 1 比 1 计算。</p>
@@ -63,11 +64,26 @@ export function PaperPanel({call,view,inbox}:{call:StrategyControl,view:string,i
  <p>{date(fill.stamp)}</p><dl>{[['来源',fill.detail.source==='binance'?'币安':'Hyperliquid'],['价格',displayNumber(fill.detail.price,'price')],['数量',displayNumber(fill.detail.qty,'size')],['手续费',displayNumber(fill.detail.fee,'size')],['策略',fill.strategy.slice(0,8)],['原因',fill.detail.reason]].map(([key,v])=><div key={key}><dt>{key}</dt><dd>{v??'—'}</dd></div>)}</dl></section></div>}
  <a download="模拟成交.csv" href={'data:text/csv;charset=utf-8,'+encodeURIComponent('\uFEFF时间,策略,币种,数量,价格,费用,原因\n'+fills.map((v:R)=>[date(v.stamp),v.strategy,v.detail.coin,v.detail.qty,v.detail.price,v.detail.fee,v.detail.reason].map(x=>'"'+String(x).replace(/^([=+@-])/,"'$1").replaceAll('"','""')+'"').join(',')).join('\n'))}>导出当前成交</a>
  </>:events.map((v:R)=><p key={v.seq}>{date(v.stamp)} · {v.kind} · {v.detail}</p>)}
+ </>:view==='assets'?<>
+ <div className="k7 equity15">
+  <div>模拟资产 · USDC<strong>{money(Number(b.cash)+Number(b.floating))}</strong></div>
+  <div>可用<strong>{money(b.available)}</strong></div><div>策略占用<strong>{money(b.locked)}</strong></div>
+  <div>累计盈亏<strong>{pnlText(netEquity(b))}</strong></div>
+ </div>
+ <section className="holdings15"><h3>持仓</h3>
+ {!info.positions?.length?<p>暂无模拟持仓。模拟策略成交后可在这里查看。</p>:<>
+ {info.positions.some((r:R)=>r.value==null)&&<p role="status">行情中断，资产总额沿用上次估值。</p>}
+ <table><thead><tr>{['标的','数量','市值 · USDC','行情来源','浮动盈亏'].map(k=><th key={k}>{k}</th>)}</tr></thead>
+ <tbody>{info.positions.map((r:R)=><tr key={r.id}><td><strong>{r.symbol} {r.market==='spot'?'现货':Number(r.qty)>0?'永续多仓':'永续空仓'}</strong>{r.stopped&&' · 已停留仓'}</td>
+ <td>{displayNumber(r.qty,'size')}</td><td>{r.value==null?'—':money(r.value)}</td>
+ <td>{['binance','hyperliquid'].includes(r.source)&&<Mark small id={r.source}/>}{r.source==='binance'?'币安':r.source==='hyperliquid'?'Hyperliquid':r.source??'—'}</td>
+ <td className={Number(r.floating)>=0?'v74-gain':'v74-loss'}>{r.floating==null?'—':pnlText(r.floating)}</td></tr>)}</tbody></table>
+ <small>按最近标记价估算，模拟盘将 USDT 与 USDC 按 1 比 1 折算。</small></>}
+ </section>
  </>:<>
  <div className="k7 v7-performance"><div>总盈亏 · USDC<strong className={Number(netEquity(b))>=0?'v74-gain':'v74-loss'}>{pnlText(netEquity(b))}</strong></div>
  <Curve points={info.curve}/><div>已用本金 · USDC<strong>{money(b.locked)}</strong><Meter label="已用本金" value={percent(b.locked,10000)}/></div></div>
- <div className="ma-numbers"><div>账户余额<strong>{money(b.cash)}</strong></div><div>占用<strong>{money(b.locked)}</strong></div><div>浮动盈亏<strong className={Number(b.floating)>=0?'v74-gain':'v74-loss'}>{pnlText(b.floating)}</strong></div><div>可用 USDC<strong>{money(b.available)}</strong></div>
- <button className="tc-danger" onClick={()=>confirm('pauseAll')}>全部暂停</button></div>
+ <div className="portfolio15-pause"><button className="tc-danger" onClick={()=>confirm('pauseAll')}>全部暂停</button></div>
  </>}
  {what&&<section className="ma-review" role="group">
  {what==='limits'?<><p>请核对限额变化</p>{Object.keys(labels).map(k=><span key={k}>{labels[k]} {info.limits?.[k]??'未设置'} → {prefs?.[k]??'未填写'}　</span>)}</>:what==='resetPaper'?<p>将结束所有模拟交易策略，并恢复为 10,000 USDC。历史保留。</p>:<p>暂停全部模拟交易策略，持仓不变，保留止损。盯盘提醒继续运行。</p>}

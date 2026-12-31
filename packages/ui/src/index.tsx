@@ -229,6 +229,25 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
   const [picker,setPicker]=useState(false)
   const [chosen,choose]=useState<SourceId|null>(null)
   const [paperAssets,showPaper]=useState(true)
+  const [demoReady,readyDemo]=useState(false)
+  const [demoSelected,selectDemo]=useState<boolean>()
+  const platformView=!!options.trade&&demoReady&&demoSelected!==false
+  useEffect(()=>{
+    let active=true
+    if(!options.trade||!['strategies','events','assets'].includes(page))return
+    const client=options.trade
+    const check=async()=>{
+      try{
+        const rows=await client('status')
+        const bound=rows.some((r:{environments:string[]})=>r.environments.includes('demo'))
+        // Keep the last known order records accessible even after a channel is disabled.
+        const history=!bound&&page!=='assets'?await client('history'):null
+        if(active)readyDemo(bound||!!history?.strategies?.length||!!history?.halt)
+      }catch{/* Preserve the last view during an interruption. */}
+    }
+    void check()
+    return ()=>{active=false}
+  },[options.trade,page])
   const [category,setCategory]=useState('全部')
   const [testNote,setNotice]=useState('')
   useEffect(()=>{const go=()=>showPaper(true);window.addEventListener('ma:paper',go);return()=>window.removeEventListener('ma:paper',go)},[])
@@ -409,11 +428,11 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
     </nav>
     <div className="tc-screen" inert={modal}>
       <header className="tc-heading"><h1>{nav[page][0]}</h1>
-        {page==='strategies'&&<span className="tc-tag">模拟盘</span>}
+        {(page==='strategies'||page==='events')&&<div className="tc-segments" aria-label="记录环境"><button aria-pressed={!platformView} onClick={()=>selectDemo(false)}>模拟盘</button><button disabled={!demoReady} aria-pressed={platformView} onClick={()=>selectDemo(true)}>平台模拟</button><button disabled title="实盘尚未开放">实盘</button></div>}
         {page==='exchanges'&&<div className="tc-segments" aria-label="连接类型" role="group">{['全部','加密','证券与基金'].map(v=><button key={v} aria-pressed={category===v} onClick={()=>{setCategory(v);setManage('')}}>{v}</button>)}</div>}
         {options.authorization&&<LicensePanel call={options.authorization} header/>}
-        {options.portal?.strategy&&<Notify call={options.portal.strategy} open={notes} toggle={setNotes} go={id=>{setFocusId(id);setPage('strategies')}}/>}
-        {page==='assets'&&<div className="tc-segments"><button aria-pressed={paperAssets} onClick={()=>showPaper(true)}>模拟盘</button><button aria-pressed={!paperAssets} onClick={()=>{showPaper(false);setEnvironment('live')}}>真实账户</button></div>}
+        {options.portal?.strategy&&<Notify call={options.portal.strategy} open={notes} toggle={setNotes} go={id=>{selectDemo(false);setFocusId(id);setPage('strategies')}}/>}
+        {page==='assets'&&<div className="tc-segments"><button aria-pressed={paperAssets} onClick={()=>showPaper(true)}>模拟盘</button><button aria-pressed={!paperAssets&&environment==='test'} disabled={!view.connections.some(c=>c.environment==='test')&&!demoReady} onClick={()=>{showPaper(false);setEnvironment('test')}}>平台模拟</button><button aria-pressed={!paperAssets&&environment==='live'} onClick={()=>{showPaper(false);setEnvironment('live')}}>真实账户</button></div>}
         {showEnv && page!=='exchanges' && <><span data-testid="environment-bar" className={'tc-tag '+environment}>{envName(environment)}</span>
           <span className="tc-muted">{environment==='test'?'测试币，没有真实资金':'真实账户，这里只能看，不能下单'}</span></>}
       </header>
@@ -422,13 +441,13 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
         {page==='agent'&&options.portal?.strategy&&<Drafts trade={options.trade} call={options.portal.strategy} go={k=>{setPicker(false);setPage("exchanges");if(k==="ths"||k==="ht"||k==="futu")choose(k)}}/>}
         <div ref={pane} className="tc-agent" aria-hidden={page!=='agent' || modal}/>
         {page!=='agent' && <main className="tc-main" key={page}>
-          {(page==='strategies'||page==='events')&&options.trade&&<PlatformRecords client={options.trade} events={page==='events'}/>}
-          {page==='events'&&options.portal?.strategy&&<PaperPanel view={page} call={options.portal.strategy} inbox={<WatchPanel page="events" call={options.portal.strategy} go={()=>setPage('agent')}/>}/>}
-          {page==='strategies'&&options.portal?.strategy&&<WatchPanel focusId={focusId} page={page} call={options.portal.strategy} summary={<PaperPanel view={page} call={options.portal.strategy}/>} go={()=>setPage('agent')}/>}
+          {(page==='strategies'||page==='events')&&platformView&&options.trade&&<PlatformRecords client={options.trade} events={page==='events'}/>}
+          {page==='events'&&!platformView&&options.portal?.strategy&&<PaperPanel view={page} call={options.portal.strategy} inbox={<WatchPanel page="events" call={options.portal.strategy} go={()=>setPage('agent')}/>}/>}
+          {page==='strategies'&&!platformView&&options.portal?.strategy&&<WatchPanel focusId={focusId} page={page} call={options.portal.strategy} summary={<PaperPanel view={page} call={options.portal.strategy}/>} go={()=>setPage('agent')}/>}
           {page==='settings'&&options.testNotification&&<div className="tc-tools"><button onClick={()=>{void options.testNotification!().then(()=>setNotice('已按当前提醒方式发送。'),()=>setNotice('系统未接收通知，请检查通知权限。'))}}>发送测试通知</button><span role="status">{testNote}</span></div>}
           {error && !modal && <p role="alert" className="tc-error">{error}</p>}
           {showEnv && <div className="tc-toolbar">
-            {page==='exchanges'?<span className="tc-muted">真实账户，只读。仅查看余额、持仓和挂单，不能下单。</span>:<div className="tc-segments" role="group" aria-label="查看环境">
+            {page==='exchanges'?<span className="tc-muted">连接只用于查看，下单在设置的交易中开通。</span>:<div className="tc-segments" role="group" aria-label="查看环境">
               {(['test','live'] as const).map(v=><button key={v} aria-pressed={environment===v} onClick={()=>{setEnvironment(v);setSelected('all');setManage('')}}>{envName(v)}</button>)}
             </div>}
             {page==='assets'&&hasOther&&<div className="tc-segments"><button aria-pressed={!stocks} onClick={()=>setStocks(false)}>加密</button><button aria-pressed={stocks} onClick={()=>setStocks(true)}>证券和基金</button></div>}

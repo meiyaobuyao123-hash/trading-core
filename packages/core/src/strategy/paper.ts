@@ -87,6 +87,15 @@ export class Paper{
   return this.book.db.prepare('SELECT stamp,total FROM paper_curve WHERE stamp>=? AND stamp>COALESCE((SELECT stamp FROM migration_v9 WHERE name=\'unverifiedCurve\'),-1) ORDER BY stamp').all(Date.now()-90*86400000)
  }
  preferences(){return this.setting(1) as Limits|undefined}
+ positions(){
+  // A stopped strategy may retain a real simulated balance until it is handed over.
+  return this.rows().filter(r=>open(r)&&!num(r.paper.qty).isZero()).map(r=>{
+   const p=r.paper, priced=!p.lost && num(p.mark).gt(0)
+   return {id:r.id,symbol:r.fields.symbol,source:r.fields.source??r.preview?.source,
+    market:p.spot?'spot':'perp',qty:p.qty,value:priced?num(p.qty).abs().mul(p.mark).toFixed(6):null,
+    floating:priced?unreal(p).toFixed(6):null,stopped:r.state==='已结束'}
+  })
+ }
  balance(){
   const rows=this.rows();
   let cash=num(10000),locked=num(0),floating=num(0);

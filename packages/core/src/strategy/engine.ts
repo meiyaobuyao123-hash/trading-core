@@ -191,7 +191,7 @@ export class Strategy{
     if(op==='pauseAll'&&input.approved===true){
       this.book.tx(()=>{for(const d of this.paper.rows().filter(r=>r.state==='运行中'))this.paper.command(d,'pause')});return {ok:true}
     }
-    if(op==='paper')return {curve:this.paper.curve(),balance:this.paper.balance(),limits:this.paper.preferences(),journal:this.journal.report(this.journal.rows(),{limit:20}),fills:this.paper.recent(this.paper.rows(),'fills'),events:this.paper.recent(this.paper.rows(),'events')};
+    if(op==='paper')return {positions:this.paper.positions(),curve:this.paper.curve(),balance:this.paper.balance(),limits:this.paper.preferences(),journal:this.journal.report(this.journal.rows(),{limit:20}),fills:this.paper.recent(this.paper.rows(),'fills'),events:this.paper.recent(this.paper.rows(),'events')};
     if(op==='limits')return this.paper.settings(input.value,input.approved===true);
     if(op==='resetPaper')return this.paper.reset(input.approved===true);
     if(op==='events')return {items:this.rows().filter((r,i)=>i<100||Number(r.paper?.qty??0)!==0).map(r=>({...rowView(r),observation:watching(r)&&!r.testData?this.watch.display(r.id):undefined})),events:this.watch.inbox()};

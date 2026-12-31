@@ -34,6 +34,7 @@ try{
  page.setDefaultTimeout(5000)
  await page.route('**/*',r=>r.abort())
  await page.setContent('<!doctype html><html lang="zh"><main class="tc-shell"><div id="app" style="width:960px;margin:50px auto;grid-column:1/-1;overflow:auto"></div></main></html>')
+ await page.addStyleTag({path:'packages/ui/src/material.css'})
  await page.addStyleTag({path:'packages/ui/src/style.css'})
  await page.addScriptTag({content:app.outputFiles[0].text})
  const btn=name=>page.getByRole('button',{name,exact:true})
@@ -68,5 +69,5 @@ try{
  assert.equal(await page.evaluate(()=>window.calls.filter(x=>x==='confirm').length),1)
  await page.evaluate(()=>window.render(35));await page.getByText('持仓不一致，请处理').waitFor()
  assert.equal(await page.getByRole('status').count(),8);await capture(35)
- console.log('5 closed platforms, 2 limit groups, duplicate confirmation guarded, 8 states, synthetic screenshots 32–35')
+ console.log('PASS 5 closed platforms, 2 limit groups, duplicate confirmation guarded, 8 states, synthetic screenshots 32–35')
 }finally{await browser.close()}
