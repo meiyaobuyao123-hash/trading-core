@@ -390,3 +390,18 @@ it('基本面四个同比字段按 index_id 核对，区分未给、零值和空
   expect(ids.map(id=>out.metrics.find((m:Row)=>m.id===id).valuePct)).toEqual(present?[0,null,1.5,-2]:[null,null,null,null]);
  }
 });
+
+it('候选凭据必须取到指定股票的有效现价，缺失或无权时不保存',async()=>{
+ const root=mkdtempSync(join(tmpdir(),'ma-ths-check-'));roots.push(root);mkdirSync(join(root,'logs'))
+ let writes=0
+ const store:Store=async op=>{if(op==='save')writes++;return {state:'ok'}}
+ const probe=new Service(root,store,async u=>{
+   if(!(u instanceof URL)) throw Error('expected url')
+   const type=check(u,'GET')
+   return Response.json({code:0,data:type==='stock'?{item:[]}:demo(type)})
+ })
+ expect(await probe.save(fake)).not.toBe('ok')
+ expect(writes).toBe(0)
+ expect(probe.status().connected).toBe(false)
+})
+

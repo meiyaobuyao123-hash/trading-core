@@ -135,7 +135,11 @@ export class Service {
    if(this.pending||!candidate||!/^[!-~]{1,1024}$/.test(candidate))return 'invalid';
    this.pending=true;
    try{
-     await new ThsHTTP(candidate,this.limits,this.fetcher).get('list',{limit:1},AbortSignal.timeout(20000));
+     // Directory access alone does not demonstrate permission to read prices.
+     const http=new ThsHTTP(candidate,this.limits,this.fetcher),signal=AbortSignal.timeout(20000);
+     await http.get('list',{limit:1},signal);
+     const price=(await http.get('stock',{thscodes:codes[0]},signal)).data.item;
+     if(!Array.isArray(price)||!price.some(r=>r?.thscode===codes[0]&&Number.isFinite(Number(r.last_price))&&Number(r.last_price)>0))return 'failed';
      if((await this.store('save',candidate)).state!=='ok')return 'failed';
      this.mark();persist(this.summary,'{}');this.use(candidate);void this.check();return 'ok';
    }catch(e){return e instanceof Fault&&e.code===2004?'denied':this.state(e)}

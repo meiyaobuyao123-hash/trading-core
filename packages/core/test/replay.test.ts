@@ -20,8 +20,13 @@ const plans:R={
 };
 // The second run uses archived hourly closes as a normalized price path.
 // Additional stress ticks are synthetic and are not presented as recorded ticks.
+// With the 0.14 budget, distribute 500 independent starts over the same 32
+// combinations. Each group still exercises all six faults and reconciliation.
+let groupIndex=0
 for(const historical of [false,true])for(const market of ['perp','spot'])for(const type of Object.keys(plans)){
- it((historical?'19.2 历史样本叠加故障 ':'19.2 回放 ')+market+' '+type+' 1000 次，含超时、缺包、重复、乱序、重开和跨档',async()=>{
+ const group=groupIndex++
+ const trials=process.env.MA_REPLAY_BUDGET==='500' ? (group<20?16:15) : 1000
+ it((historical?'19.2 历史样本叠加故障 ':'19.2 回放 ')+market+' '+type+' '+trials+' 次，含超时、缺包、重复、乱序、重开和跨档',async()=>{
   const b=new Book(':memory:');
   let seed=(historical?27001:10007)+type.length;
   const history=candles.map(c=>Number(new D(c.c).times(100).div(candles[0].o).toFixed(6)));
@@ -53,7 +58,7 @@ for(const historical of [false,true])for(const market of ['perp','spot'])for(con
   const old=Date.now;Date.now=()=>clock;
   const faults=new Set<number>();let count=0;
   try{
-   for(let i=0;i<1000;i++){
+   for(let i=0;i<trials;i++){
     // Only the private in-memory fixture is cleared between independent runs.
     b.db.exec('DELETE FROM strategies; DELETE FROM orders; DELETE FROM fills; DELETE FROM inbox; DELETE FROM events; DELETE FROM receipts; DELETE FROM paper_settings');
     stamp+=3600000;clock=stamp;mark=100;failed=false;partial=false;
@@ -64,7 +69,7 @@ for(const historical of [false,true])for(const market of ['perp','spot'])for(con
     }
     await activate(id,kind,fields);
     await tick(100);
-    const fault=Math.floor(random()*6);faults.add(fault);
+    const fault=trials!==1000 && i<6 ? (i+group)%6 : Math.floor(random()*6);faults.add(fault);
     const a=planAttempt({strategy:id,purpose:type,level:0,cycle:0,attempt:1},clock,clock);
     assert.equal(a.id,localId(id,type,0,0,1));
     const late=reconcile(a,clock+12000,'unknown');
@@ -117,6 +122,6 @@ for(const historical of [false,true])for(const market of ['perp','spot'])for(con
     checked++;
    }
   }finally{Date.now=old;b.close()}
-  expect(checked).toBe(1000);expect(count).toBeGreaterThan(0);expect(faults.size).toBe(6)
+  expect(checked).toBe(trials);expect(count).toBeGreaterThan(0);expect(faults.size).toBe(6)
  },90000)
 }

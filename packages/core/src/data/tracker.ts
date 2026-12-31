@@ -59,7 +59,13 @@ export class Tracker{
  async validateCandidate(value:string){
    this.clear();
    const rows=await this.get('segments',{},0,value);
-   return Array.isArray(rows.items??rows.segments??rows)
+   const groups=rows.items??rows.segments??rows;
+   if(!Array.isArray(groups))return false;
+   const first=groups.find(x=>Number.isInteger(x?.id)&&x.id>0&&x.id<=16);
+   if(!first)return false;
+   const {openPerpsSummary:s}=await this.get('segments/'+first.id+'/summary',{positionAge:'all'},0,value);
+   return !!s&&['totalLong','totalShort','countOpenPositions','countTradersInPositions'].some(k=>
+     (typeof s[k]==='number'||typeof s[k]==='string'&&s[k].trim()!=='')&&Number.isFinite(+s[k])&&+s[k]>=0);
  }
  private async get(route:string,params:Row={},ttl=20000,candidate?:string){
   const url=new URL(route,api);

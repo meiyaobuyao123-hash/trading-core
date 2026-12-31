@@ -131,3 +131,18 @@ test('HyperTracker 并发合并，分钟份额不可借用',async()=>{
  for(let i=2;i<=40;i++)await query(i);
  await expect(query(41)).rejects.toThrow('上限');expect(n).toBe(40);
 });
+
+test('连接 HyperTracker 需要分群摘要可读，只有目录时不能启用',async()=>{
+ let allow=false;
+ const t=new Tracker(':memory:',async()=>undefined,async u=>{
+   const path=new URL(String(u)).pathname
+   if(path.endsWith('/segments'))return Response.json([{id:1,name:'示例'}])
+   if(!path.endsWith('/segments/1/summary')) throw Error('wrong route')
+   return Response.json(allow?{openPerpsSummary:{totalLong:0}}:{})
+ })
+ expect(await t.validateCandidate('only-local-test')).toBe(false)
+ allow=true
+ expect(await t.validateCandidate('only-local-test')).toBe(true)
+ expect(t.usage().month).toBe(4)
+})
+

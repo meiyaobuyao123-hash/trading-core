@@ -1,3 +1,4 @@
+import {createPortal} from 'react-dom'
 import React,{useEffect,useState} from 'react'
 import {sources,platformIds,type SourceId} from '../../core/src/registry.js'
 import type {Connection,Venue} from '../../core/src/types.js'
@@ -50,7 +51,7 @@ export function Connections({options,portfolio,active,start,manage,other,assets=
  return <div className="v73-grid">
  <div>{!assets&&<>
  <header><h3>已内置</h3><small>无需连接，不用 Key</small></header>
- <div className="v73-box v73-built">{platformIds.filter(id=>sources[id].publicMarket).map(id=><div key={id}><Mark id={id}/><div><b>{sources[id].name}</b><small>公开行情</small></div></div>)}</div>
+ <div className="v73-box v73-built">{platformIds.filter(id=>sources[id].publicMarket).map(id=><div key={id}><Mark id={id}/><div><b>{sources[id].name}</b><small>{id==='binance'?'当前网络无法访问':'公开行情'}</small></div></div>)}</div>
  <header><h3>行情与数据</h3></header>
  <div className="v73-list">{(['ths','futu','ht'] as const).map(id=><section className="v73-box" key={id}>
  <div><Mark id={id}/><div><b>{sources[id].name}</b><small>{status(id)||(connected(id)?'已连接':'未连接')}</small></div></div>
@@ -67,7 +68,7 @@ export function Connections({options,portfolio,active,start,manage,other,assets=
  <aside>{assets?<div className="k7"><h3>模拟盘总资产 · USDC</h3><h2>{displayMoney(paper.balance?Number(paper.balance.cash)+Number(paper.balance.floating):null)}</h2><button onClick={()=>window.dispatchEvent(new Event('ma:paper'))}>查看模拟资产</button></div>:<div className="k7 v73-abilities"><header>Agent 可以使用<strong>{caps.filter(([,ok])=>ok).length} / {caps.length}</strong></header>
  {caps.map(([name,ok])=><div key={name}><span>{name}</span><small>{ok?'可用':'未启用'}</small></div>)}</div>}
  <section className="v73-box"><h3>{assets?'只读连接':'隐私与权限'}</h3><p>密钥仅在本机安全窗口填写。查看公开行情和模拟交易无需连接账户。</p><p>实盘仅接受已确认无提现权限的只读连接。</p></section></aside>
- {source&&chosen&&<div className="tc-overlay"><section className="tc-dialog v73-dialog" role="dialog" aria-label={'连接'+source.name}>
+ {source&&chosen&&createPortal(<div className="tc-overlay"><section className="tc-dialog v73-dialog" role="dialog" aria-modal="true" aria-label={'连接'+source.name}>
  <aside className="k7"><h3>添加连接</h3>{['选择平台',source.mode,'自动检查','开始使用'].map((v,i)=><p key={v} aria-current={i===(stage===2&&connected(chosen)?3:busy?2:1)}>{i+1}　{v}</p>)}</aside>
  <div><Mark id={chosen}/><h2>{source.name} · {status(chosen)||(connected(chosen)?'已连接':'添加连接')}</h2>
  <p>{source.ability}</p>
@@ -75,9 +76,11 @@ export function Connections({options,portfolio,active,start,manage,other,assets=
  {!!source.fields.length&&<p>请在系统窗口填写 {source.fields.join('、')}，不要发送到对话里。</p>}
  {source.guide&&<button onClick={()=>options.openGuide?.(source.guide!)}>打开官方说明 ↗</button>}
  <p>检查项目　{source.checks.join(' · ')}</p>
+ {chosen==='ht'&&<p>验证会读取分群目录和一份摘要。本月本机请求 {snap.providers?.usage?.month??'暂无记录'}，剩余额度请查看平台控制台。</p>}
+ {chosen==='ths'&&<p>验证会读取代码表和一笔股票报价。剩余额度以平台显示为准。</p>}
  {error&&<p role="alert">{error}</p>}
  {stage===2&&!connected(chosen)&&<p role="status">尚未连接。请核对系统窗口和授权状态。</p>}
  <button disabled={busy} className="tc-primary" onClick={()=>void apply(chosen)}>{busy?'正在检查…':source.mode}</button></>}
- <button disabled={busy} onClick={()=>choose(null)}>关闭</button></div></section></div>}
+ <button disabled={busy} onClick={()=>choose(null)}>关闭</button></div></section></div>,document.querySelector('.tc-shell')!)}
  </div>
 }
