@@ -1,3 +1,4 @@
+import {readFileSync} from 'node:fs';
 import {describe,it,expect,vi} from 'vitest';
 import {Network,Limiter,assertReadRequest,parseJson,ORIGINS} from '../src/network.js';
 import {Adapter} from '../src/adapters.js';
@@ -8,7 +9,17 @@ describe('只读网络出口',()=>{
  it('严格origin/method/path/type与环境分隔，禁止所有写入出口',()=>{
   expect(assertReadRequest(spot,ORIGINS.binance.spot.test+'/api/v3/account','GET')).toBe(20);
   for(const [url,method,body] of [['http://testnet.binance.vision/api/v3/account','GET'],['https://evil.example/api/v3/account','GET'],[ORIGINS.binance.spot.test+'/api/v3/account','POST'],[ORIGINS.binance.spot.test+'/api/v3/account?url=bad','GET'],[ORIGINS.binance.spot.live+'/sapi/v1/account/apiRestrictions','GET'],[ORIGINS.binance.spot.test+'/api/v3/account','GET','x'],[ORIGINS.binance.spot.test+'/api/v3/account#x','GET'],['bad','GET']])expect(()=>assertReadRequest(spot,url,method,body)).toThrow();
-  for(const path of ['/api/v3/order','/api/v3/allOpenOrders','/sapi/v1/asset/transfer','/sapi/v1/capital/withdraw/apply'])expect(()=>assertReadRequest(spot,ORIGINS.binance.spot.test+path,'POST')).toThrow();
+  // Synthetic request names only. Pin the complete allowlist and try every mutation method.
+  const src=readFileSync(new URL('../src/network.ts',import.meta.url),'utf8')
+  const allowed=Array.from(src.split('const reads:')[1].split('};')[0].matchAll(/'(\/[^']+)'/g),m=>m[1]).sort()
+  expect(allowed).toEqual(["/api/v3/account", "/api/v3/exchangeInfo", "/api/v3/openOrders", "/api/v3/ticker/price", "/api/v3/time", "/api/v5/account/balance", "/api/v5/account/config", "/api/v5/account/positions", "/api/v5/market/tickers", "/api/v5/public/instruments", "/api/v5/public/time", "/api/v5/trade/orders-pending", "/fapi/v1/exchangeInfo", "/fapi/v1/openOrders", "/fapi/v1/symbolConfig", "/fapi/v1/time", "/fapi/v2/ticker/price", "/fapi/v3/account", "/fapi/v3/positionRisk", "/sapi/v1/account/apiRestrictions"])
+  for(const action of ['submit','cancel','move','take-out']){
+   const path='/mock/denied/'+action
+   for(const method of ['GET','POST','PUT','DELETE','PATCH'])expect(()=>assertReadRequest(spot,ORIGINS.binance.spot.test+path,method)).toThrow()
+  }
+  for(const path of allowed)for(const method of ['POST','PUT','DELETE','PATCH']){
+   expect(()=>assertReadRequest(spot,ORIGINS.binance.spot.test+path,method)).toThrow()
+  }
   expect(assertReadRequest({...spot,environment:'live'},ORIGINS.binance.spot.live+'/sapi/v1/account/apiRestrictions','GET')).toBe(1);
   expect(assertReadRequest(usdm,ORIGINS.binance.usdm.test+'/fapi/v1/openOrders?symbol=BTCUSDT','GET')).toBe(1);
   expect(assertReadRequest(spot,ORIGINS.binance.spot.test+'/api/v3/openOrders?symbol=BTCUSDT','GET')).toBe(6);
