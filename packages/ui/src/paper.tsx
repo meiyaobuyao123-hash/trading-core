@@ -60,7 +60,7 @@ export function PaperPanel({call,view,inbox}:{call:StrategyControl,view:string,i
  {!fills.length&&<p>还没有模拟成交。</p>}
  {fill&&<div className="ma-list v7-trades"><div className="tc-table-wrap"><table aria-label="模拟成交明细"><thead><tr>{['时间','标的','方向','数量','价格','手续费','策略','原因'].map(v=><th key={v}>{v}</th>)}</tr></thead>
  <tbody>{fills.map((r:R)=><tr key={r.id}><td><button aria-pressed={fill.id===r.id} onClick={()=>focusRow(r.id)}>{date(r.stamp)}</button></td><td>{r.detail.coin}</td><td>{r.detail.side}</td><td>{r.detail.qty}</td><td>{r.detail.price}</td><td>{r.detail.fee}</td><td>{r.strategy.slice(0,8)}</td><td>{r.detail.reason}</td></tr>)}</tbody></table></div><section><h3>{fill.detail.coin} · {fill.detail.side}</h3>
- <p>{date(fill.stamp)}</p><dl>{[['价格',fill.detail.price],['数量',fill.detail.qty],['手续费',fill.detail.fee],['策略',fill.strategy.slice(0,8)],['原因',fill.detail.reason]].map(([key,v])=><div key={key}><dt>{key}</dt><dd>{v??'—'}</dd></div>)}</dl></section></div>}
+ <p>{date(fill.stamp)}</p><dl>{[['来源',fill.detail.source==='binance'?'币安':'Hyperliquid'],['价格',fill.detail.price],['数量',fill.detail.qty],['手续费',fill.detail.fee],['策略',fill.strategy.slice(0,8)],['原因',fill.detail.reason]].map(([key,v])=><div key={key}><dt>{key}</dt><dd>{v??'—'}</dd></div>)}</dl></section></div>}
  <a download="模拟成交.csv" href={'data:text/csv;charset=utf-8,'+encodeURIComponent('\uFEFF时间,策略,币种,数量,价格,费用,原因\n'+fills.map((v:R)=>[date(v.stamp),v.strategy,v.detail.coin,v.detail.qty,v.detail.price,v.detail.fee,v.detail.reason].map(x=>'"'+String(x).replace(/^([=+@-])/,"'$1").replaceAll('"','""')+'"').join(',')).join('\n'))}>导出当前成交</a>
  </>:events.map((v:R)=><p key={v.seq}>{date(v.stamp)} · {v.kind} · {v.detail}</p>)}
  </>:<>

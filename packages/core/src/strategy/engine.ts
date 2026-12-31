@@ -26,22 +26,40 @@ export class Strategy{
   readonly paper:Paper;
   readonly journal:Journal;
   constructor(readonly book:Book,readonly feed:Feed,history?:ConstructorParameters<typeof Watch>[2],depth?:ConstructorParameters<typeof Paper>[3]){
+    book.db.exec('CREATE TABLE IF NOT EXISTS price_preferences(market TEXT PRIMARY KEY,source TEXT NOT NULL)')
     this.watch=new Watch(book,feed,history);
     this.paper=new Paper(book,this.watch,feed,depth);
     this.journal=new Journal(book,feed);
     this.watch.paperCommand=(d,op)=>this.paper.command(d,op);
   }
+  defaultSource(){
+    return this.book.db.prepare("SELECT source FROM price_preferences WHERE market='crypto'").get()?.source==='binance'?'binance':'hyperliquid'
+  }
   rows(){return this.book.list('strategies').filter(r=>!r.archived)}
   async make(kind:string,input:Fields,session:string,lines:string[],old?:Fields){
     this.access?.require("create");
-    const raw={...input,symbol:String(input.symbol??'').toUpperCase()};
-    const parameters=validate(kind,raw,lines);
+    const raw:Fields={...input,symbol:String(input.symbol??'').toUpperCase()};
+    const stock=String(raw.market).endsWith('_stock');
+    ensure(!stock||kind==='alert','股票策略将在后续版本提供，目前可以设置提醒');
+    const fixed=raw.market==='cn_stock'?'同花顺':'富途'
+    const chosen=raw.source??old?.fields?.source??(stock?fixed:this.defaultSource());
+    ensure(stock?chosen===fixed:['hyperliquid','binance'].includes(chosen),'该来源没有这个市场，请换一个');
+    if(!old&&kind!=='alert'&&chosen==='binance'&&this.defaultSource()!=='binance'){
+      ensure(lines.some(line=>/币安|binance/i.test(line)),'未指定来源时，策略目前只支持 Hyperliquid 的加密货币，请在确认卡上选择')
+    }
+    const sourceChoice=raw.source?'你设定':'默认';
+    if(old?.replaces)ensure(chosen===this.book.get(old.replaces,'strategies').fields.source,'启动后不能换来源，请先停止并新建');
+    delete raw.source;
+    const parameters=validate(kind,raw,lines,undefined,chosen);
     ensure(!this.access||this.access.permitsSource(parameters.fields),'该行情模块未开通');
     let tick:Tick|undefined;
     if(!parameters.missing.length){
       try{tick=await this.feed(parameters.fields)}catch{parameters.warnings.push('行情暂时中断，恢复后请刷新卡片')}
     }
-    const checked=tick?validate(kind,raw,lines,tick):parameters;
+    const checked=tick?validate(kind,raw,lines,tick,chosen):parameters;
+    checked.sources.source=sourceChoice;
+    if(!tick&&!parameters.missing.length&&chosen==='binance')checked.warnings.push('当前网络无法访问或该平台没有此标的，请检查来源。');
+    if(tick&&chosen==='binance'&&kind!=='alert')checked.warnings.push('仅模拟，费率沿用默认估算值。不可用此来源实盘执行。');
     const state=checked.missing.length?'缺少信息':tick?'待确认':'行情中断';
     const clean={...checked.fields};
     for(const field of Object.keys(checked.sources))if(checked.sources[field]==='默认值')delete clean[field];
@@ -69,7 +87,7 @@ export class Strategy{
       if(name==='strategy_status'){
         const running=this.rows();const rows=[...running,...this.book.list().filter(d=>!running.some(v=>v.id===d.id))].filter(v=>v.session===session&&(!a.strategyId||v.id===a.strategyId)).slice(0,Math.min(20,a.limit??10));
         if(a.include==='events'||a.include==='fills')return this.response({state:'仅模拟盘',items:this.paper.recent(rows,a.include,Math.min(20,Math.max(1,a.limit??10))),next:'请按实际记录回答'});
-        return this.response({limits:this.paper.preferences(),state:'本机记录',next:'按实际状态核对，未确认的不会运行',items:rows.map(({id,rev,state,kind,fields,lastTrigger,until,next,paper})=>({id,rev,state,kind,simulation:paper?{qty:paper.qty,avg:paper.avg,realized:paper.realized,floating:paper.floating,fees:paper.fees,funding:paper.funding,net:paper.net}:undefined,symbol:fields.symbol,lastTrigger,until,next}))});
+        return this.response({limits:this.paper.preferences(),state:'本机记录',next:'按实际状态核对，未确认的不会运行',items:rows.map(({id,rev,state,kind,fields,lastTrigger,until,next,paper})=>({id,rev,state,kind,priceSource:fields.source,simulation:paper?{qty:paper.qty,avg:paper.avg,realized:paper.realized,floating:paper.floating,fees:paper.fees,funding:paper.funding,net:paper.net}:undefined,symbol:fields.symbol,lastTrigger,until,next}))});
       }
       if(name==='strategy_change'){
         const d=this.book.get(a.strategyId,'strategies');
@@ -106,6 +124,13 @@ export class Strategy{
     let {op,id,rev}=input;
     const immediate=op==='notifyNow';
     if(immediate)op='confirm';
+    if(op==='defaultSource')return {source:this.defaultSource()};
+    if(op==='chooseBinance'||op==='chooseHL'){
+      const source=op==='chooseBinance'?'binance':'hyperliquid';
+      ensure(!this.access||this.access.permitsSource({source}),'行情模块不可用');
+      this.book.db.prepare("INSERT OR REPLACE INTO price_preferences VALUES('crypto',?)").run(source);
+      return {source}
+    }
     if(op==='pauseAll'&&input.approved===true){
       this.book.tx(()=>{for(const d of this.paper.rows().filter(r=>r.state==='运行中'))this.paper.command(d,'pause')});return {ok:true}
     }
@@ -144,6 +169,12 @@ export class Strategy{
     ensure(liveDraft(d)&&d.rev===rev&&Date.now()-d.changed<86400000,'草稿已更新或失效，请重新核对');
     if(op==='discard')return this.discard(d);
     ensure(!this.access||this.access.permitsSource(d.fields),'该行情模块未开通');
+    if(op==='toggleSource'){
+      ensure(!d.replaces&&['spot','perp'].includes(d.fields.market),'已启动或证券类策略不能在此切换')
+      const source=d.fields.source==='binance'?'hyperliquid':'binance';
+      const next={...d.raw,source};delete (next as Fields).regularHoursOnly
+      return this.make(d.kind,next,d.session,Object.values(d.quotes),d)
+    }
     if(op==='toggleHours'){
       ensure(d.kind==='alert'&&d.fields.source==='binance'&&['stock','commodity','fx'].includes(d.preview?.kind),'该品种不适用');
       return this.make(d.kind,{...d.raw,regularHoursOnly:!d.fields.regularHoursOnly},d.session,Object.values(d.quotes),d)

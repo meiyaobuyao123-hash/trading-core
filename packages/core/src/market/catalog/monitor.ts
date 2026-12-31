@@ -23,6 +23,13 @@ export class Monitor extends AllMarkets{
   }
   return choose(table.rows,name,f.market)
  }
+ async paperDepth(f:Request,s:AbortSignal){
+   const p=await this.lookup(f,s)
+   check(p.kind==='crypto'&&p.status==='TRADING'&&p.paper&&p.symbol===f.symbol+'USDT','规格不可用')
+   const levels=await this.load(p,'depth',{symbol:p.symbol,limit:500},s,true)
+   const side=(r:any)=>list(r).slice(0,30).map(v=>{check(Array.isArray(v)&&v.length>=2&&num(v[0]).gt(0)&&num(v[1]).gt(0));return [String(v[0]),String(v[1])]})
+   return {identity:identify(p),source:'binance',bids:side(levels.bids),asks:side(levels.asks)}
+ }
  async sample(f:Request,s=AbortSignal.timeout(8500)){
   let p:Pair;
   try{p=await this.lookup(f,s)}catch(e){
@@ -39,7 +46,7 @@ export class Monitor extends AllMarkets{
    spot?this.frames.get('last',5000,s,async x=>list(await this.load(p,'ticker/price',{},x,true))).then(rows=>rows.find((r:any)=>r.symbol===symbol)):this.mark(p,s,true),
    f.metric==='change_24h'?this.load(p,'ticker/24hr',{},s,true).then(rows=>list(rows).find(r=>r.symbol===symbol)):null,
    f.metric==='open_interest_1h'?this.frames.get('interest:'+symbol,60000,s,x=>this.load(p,'openInterest',{symbol},x,true)):null,
-   f.metric==='funding_hourly'?this.period(p,s,true):null
+   !spot&&(f.metric==='funding_hourly'||f.metric==='simulation')?this.period(p,s,true):null
   ]);
   check(row&&row.symbol===symbol,'缺少最新价格');
   const mark=rawPrice(spot?row.price:row.markPrice);
@@ -51,7 +58,7 @@ export class Monitor extends AllMarkets{
     const daily=await this.bars(p,'1d',Math.min(94,Math.ceil((now-f.created)/86400000)+2),s,{},true);
     exRight=possibleSplit(daily)||daily[0].start>f.created;
   }
-  return {source,symbol,kind:p.kind,region:p.region,identity,mark,at,size:0,session:hours.session,
+  return {source,symbol,kind:p.kind,region:p.region,identity,mark,at,size:0,...(f.metric==='simulation'?p.paper:{}),session:hours.session,
    sampleAt:spot?this.sequence(row):at,exRight,
    ...(tick?{change24hPct:fmt(num(tick.priceChangePercent))}:{}),...(oi?{oi:fmt(num(oi.openInterest))}:{}),
    ...(interval?{hourlyPct:pct(num(row.lastFundingRate).div(interval.hours))}:{})}

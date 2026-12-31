@@ -49,3 +49,35 @@ it('同一对话只弹一次，连接失效不反复推送，退出后改变状�
    two.close()
  }finally{rmSync(dir,{recursive:true})}
 })
+
+it('切换来源重新报价，错源、断线不能成交，启动后不跟默认来源走',async()=>{
+ const book=new Book(':memory:')
+ let bad=false,down=false
+ const s=new Strategy(book,async f=>{
+   if(down)throw Error('offline')
+   return {mark:'95000',at:Date.now(),size:4,source:bad?'hyperliquid':f.source,identity:'spot/btc',symbol:'BTCUSDT',kind:'crypto',step:'0.1',minimum:'10'}
+ })
+ try{
+ const a=await s.make('grid',{market:'spot',symbol:'BTC',lower:90000,upper:105000,amount:1000,grids:4},'only',['BTC 网格 本金 1000 美元'])
+ const b:any=await s.control({op:'toggleSource',id:a.id,rev:a.rev})
+ expect(b.fields.source).toBe('binance')
+ expect(b.preview.source).toBe('binance')
+ expect(b.preview.step).toBe('0.1')
+ bad=true
+ await expect(s.control({op:'confirm',id:b.id,rev:b.rev})).rejects.toThrow()
+ bad=false
+ await s.control({op:'confirm',id:b.id,rev:b.rev})
+ await s.control({op:'chooseHL'})
+ down=true
+ await s.paper.cycle()
+ expect(s.rows()[0].fields.source).toBe('binance')
+ expect(book.db.prepare('SELECT count(*) n FROM fills').get()?.n).toBe(0)
+ }finally{book.close()}
+})
+it('股票策略与不符合市场的来源在读取行情前被拒绝',async()=>{
+ const book=new Book(':memory:'),s=new Strategy(book,async()=>{throw Error()})
+ try{
+ await expect(s.make('order',{market:'us_stock',symbol:'US.AAPL'},'x',[])).rejects.toThrow(/股票策略/)
+ await expect(s.make('alert',{market:'hk_stock',source:'同花顺',symbol:'HK.00700'},'x',[])).rejects.toThrow(/该来源/)
+ }finally{book.close()}
+})

@@ -35,7 +35,25 @@ function MarketNotice({row,busy,error}:{row:Row,busy:boolean,error:string}){
  const time=valid?quoteTime:last.current;
  return <p role="status">{reason}。{time?'上次成功取得报价 '+new Date(time).toLocaleString('zh-CN',{hour12:false}):'本页尚未成功取得报价'}</p>
 }
+function useBinance(call:StrategyControl){
+ const [reachable,update]=useState(false)
+ useEffect(()=>{
+    let live=true
+    const refresh=()=>void call({op:'publicStatus'}).then(r=>{if(live)update(Array.isArray(r)&&r.some(v=>v.markets?.perp&&!v.stale))},()=>{if(live)update(false)})
+    refresh();const timer=setInterval(refresh,60000);return ()=>{live=false;clearInterval(timer)}
+ },[call])
+ return reachable
+}
+export function PricePreferences({call}:{call:StrategyControl}){
+ const [current,update]=useState(''),[issue,error]=useState('')
+ const ready=useBinance(call)
+ useEffect(()=>{void call({op:'defaultSource'}).then(r=>update(r.source),()=>error('暂时无法读取'))},[call])
+ return <section className="tc-ths"><h3>通用 · 行情来源</h3><label>加密货币　<select value={current} disabled={!current} onChange={e=>{const op=e.target.value==='binance'?'chooseBinance':'chooseHL';void call({op}).then(r=>{update(r.source);error('')},()=>error('无法更新，已保留原设置'))}}>
+ <option value="hyperliquid">Hyperliquid</option><option value="binance" disabled={!ready}>{ready?'币安':'币安 · 当前网络无法访问'}</option></select></label>
+ <p>美股和港股 · 富途　　A 股 · 同花顺</p><small>只影响新建的提醒和模拟策略，已有策略沿用确认时的来源。</small>{issue&&<p role="alert">{issue}</p>}</section>
+}
 export function Drafts({call,go}:{call:StrategyControl,go?:(source:string)=>void}){
+ const available=useBinance(call)
  const [cards,showCards]=useState<Row[]>([])
  const [rows,set]=useState<Row[]>([]),[id,choose]=useState(''),[error,report]=useState(''),[note,hint]=useState(''),[busy,lock]=useState(false),[delayed,delay]=useState(false);
  const active=useRef(false);
@@ -84,6 +102,10 @@ export function Drafts({call,go}:{call:StrategyControl,go?:(source:string)=>void
    <div className="ma-title"><strong>{f.symbol} {show(f.kind&&f.kind!=='single'?f.kind:row.kind)}</strong>
    {waiting&&['spot','perp'].includes(f.market)&&<button disabled={busy} onClick={()=>doAction('switch')}>改为{f.market==='perp'?'现货':'永续'}</button>}</div>
    <small>模拟盘 · {show(f.market)} · 第 {row.rev} 版 · {row.state}</small>
+   <label>行情来源 · {row.sources?.source==='你设定'?'你设定':'默认'}　
+   {waiting&&!row.replaces&&['spot','perp'].includes(f.market)?<select disabled={busy} value={f.source??'hyperliquid'} onChange={()=>void doAction('toggleSource')}>
+    <option value="hyperliquid">Hyperliquid</option><option value="binance" disabled={!available}>{available?'币安':'币安 · 当前网络无法访问'}</option></select>:show(f.source??p?.source)}</label>
+   {f.source==='binance'&&p?.kind==='stock'&&f.market==='perp'&&<p>合约价，不是股价</p>}
    {f.source==='binance'&&<div className="ma-param ma-market-alert">
     <strong>{'币安 · '+(!p?.kind?'品种待核对':f.market==='spot'?(p?.kind==='stock'?'股票代币':'现货'):p?.kind==='stock'?({us:'美股',hk:'港股',cn:'A 股',tw:'台股',kr:'韩股'} as Row)[p.region]?.concat('合约')??'股票合约':p?.kind==='fx'?'外汇合约':p?.kind==='commodity'?'商品合约':'永续合约')}</strong>
     {['stock','fx','commodity'].includes(p?.kind)&&<>

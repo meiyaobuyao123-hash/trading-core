@@ -105,7 +105,7 @@ export class Book{
     const result=this.db.prepare('INSERT INTO '+table+'(id,rev,value) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET rev=excluded.rev,value=excluded.value WHERE rev=excluded.rev-1').run(row.id,row.rev,json);
     ensure(result.changes===1,'版本已更新，请重新查看');
     if(table==='drafts')this.db.prepare('INSERT INTO draft_revisions VALUES(?,?,?)').run(row.id,row.rev,json);
-    this.log(row.id,row.state,'版本 '+row.rev);
+    this.log(row.id,row.state,'版本 '+row.rev+(row.fields?.source?' · '+row.fields.source:''));
   }
   log(id:string,kind:string,detail:string){
     this.db.prepare('INSERT INTO events(stamp,kind,id,detail) VALUES(?,?,?,?)').run(Date.now(),kind,id,detail);

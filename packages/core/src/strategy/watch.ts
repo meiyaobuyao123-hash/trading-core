@@ -196,7 +196,7 @@ export class Watch{
            this.store(d.id,{...s,met:false,first:null,last:now});return
          }
        }
-       ensure(t.source===d.preview.source&&t.at<=Date.now()+5000&&now-t.at<15000,'行情过期');
+       ensure(t.source===d.preview.source&&t.at<=Date.now()+5000&&now-t.at<(String(f.market).endsWith('_stock')?60000:15000),'行情过期');
        if(t.status==='休市')return;
        ensure(!t.status||t.status==='正常','行情不可判断');
        const missed=now-s.last>15000;

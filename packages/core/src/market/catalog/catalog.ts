@@ -6,6 +6,7 @@ import type {Wire} from './wire.js';
 export type Market='perp'|'spot'|'delivery'|'coin_m'|'alpha'|'options';
 export type Kind='stock'|'commodity'|'crypto'|'fx'|'other'|'premarket';
 export interface Pair {
+ paper?:{step:string;minimum:string;size:number};
  venue:Venue;symbol:string;base:string;quote:string;market:Market;kind:Kind;region:Region|null;status:string;
  underlying:string|null;unitMultiplier:number;onboard:string|null;underlyingConfirmed?:boolean;multiplier?:number|null;
  contractSize?:number;expiry?:string;pair?:string;strike?:string;side?:string;name?:string;unknownType?:string
@@ -27,6 +28,14 @@ export function build(venue:Venue,data:any,group:string[]=[],names=new Map<strin
   const symbol=label(s.symbol),isOption=venue==='options',base=label(isOption?symbol.split('-')[0]:s.baseAsset);
   const p:Pair={venue,symbol,base,quote:label(s.quoteAsset),market:'perp',kind:'crypto',region:null,
     status:label(s.contractStatus??s.status),underlying:base,unitMultiplier:1,onboard:s.onboardDate?instant(s.onboardDate):null};
+  if((venue==='spot'||venue==='usdm'&&s.contractType==='PERPETUAL'&&s.marginAsset==='USDT')&&Array.isArray(s.filters)&&p.quote==='USDT'){
+    const filter=(name:string)=>s.filters.find((x:any)=>x.filterType===name)
+    const grid=filter('PRICE_FILTER')?.tickSize,lot=filter('LOT_SIZE')?.stepSize
+    const min=filter('NOTIONAL')?.minNotional??filter('MIN_NOTIONAL')?.notional??filter('MIN_NOTIONAL')?.minNotional
+    const size=-Math.log10(Number(lot))
+    if(Number.isInteger(size)&&size>=0&&size<=12&&Number(grid)>0&&Number(min)>0)
+      p.paper={step:String(grid),minimum:String(min),size}
+  }
   if(venue==='spot'){
     p.market='spot';
     const stock=stocks.get(base);

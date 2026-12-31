@@ -16,6 +16,7 @@ async function run(method:string,a:any,s:AbortSignal){
  switch(method){
  case 'status':shape(a,[]);return market.status(s);
  case 'hint':return market.hint(a,s);
+ case 'paperDepth':shape(a,['market','symbol']);return market.paperDepth(a,s);
  case 'sample':case 'history':{
     shape(a,['market','symbol','metric','window','regularHoursOnly','created','minute']);
     check(typeof a.symbol==='string'&&['spot','perp'].includes(a.market));

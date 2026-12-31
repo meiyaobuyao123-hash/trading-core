@@ -15,7 +15,7 @@ export const active=Object.keys(groups);
 const labels:Record<string,string>={symbol:'标的',amount:'金额',firstAmount:'首单金额',direction:'方向',action:'买卖方向',amountType:'本金还是仓位价值',lower:'下限',upper:'上限',stepPct:'每档百分比',maxAdds:'补仓次数',takeProfitPct:'止盈百分比',stop:'止损价格或百分比',orderType:'市价或限价',limitPrice:'限价',value:'比较值',every:'周期',time:'时间',weekday:'星期',monthDay:'日期',hours:'间隔小时',durationMinutes:'分批时长',closePct:'平仓比例',trail:'回撤百分比或价差',reducePct:'减仓比例',strategyId:'策略编号',metric:'指标',compare:'比较方式'};
 const ranges:Record<string,number[]>={stepPct:[.3,30],maxAdds:[1,20],grids:[2,200],rounds:[1,10],weekday:[1,7],monthDay:[1,31],durationMinutes:[5,10080],trailPct:[.1,50],closePct:[.0001,100],reducePct:[.0001,100],hours:[1,168],times:[1,366],leverage:[1,100]};
 const enums:Record<string,string[]>={
-  source:['hyperliquid','binance'],kind:['single','protect','trailing','twap'],spacing:['arithmetic','geometric'],orderType:['market','limit'],amountType:['position','margin'],join:['all','any'],
+  source:['hyperliquid','binance','富途','同花顺'],kind:['single','protect','trailing','twap'],spacing:['arithmetic','geometric'],orderType:['market','limit'],amountType:['position','margin'],join:['all','any'],
   every:['day','week','month','hours'],compare:['above','below'],window:['5m','15m','1h','4h','1d'],
   metric:['price','change_24h','change_window','funding_hourly','open_interest_1h','rsi14','ema20_cross','ema50_cross','volume_ratio','position_pnl','liquidation_distance']
 };
@@ -56,13 +56,14 @@ export function rejectExternal(raw:Fields){
      !['stock','fx','commodity','premarket'].includes(f.kind)&&!['delivery','coin_m','alpha'].includes(f.market),
      '策略目前只支持 Hyperliquid 的加密货币');
 }
-export function validate(kind:string,raw:Fields,lines:string[],tick?:Tick){
+export function validate(kind:string,raw:Fields,lines:string[],tick?:Tick,assigned?:string){
   if(kind!=='alert')rejectExternal(raw);
+  if(assigned==='binance'&&kind!=='alert')ensure(!raw.conditions?.some((c:Fields)=>c.source),'模拟策略不可混用来源');
   checkFields(kind,raw);
   const alert=kind==='alert'||kind==='rule'&&raw.action==='alert';
   if(!alert){
     assertStrategySource(raw);
-    if(lines.length)assertStrategySource(lines[lines.length-1]);
+    if(lines.length)assertStrategySource(assigned==='binance'?lines[lines.length-1].replace(/币安|binance/gi,''):lines[lines.length-1]);
   }
   const f:Fields={...raw},sources:Fields={},quotes:Fields={},missing:string[]=[],warnings:string[]=[];
   const need=(...keys:string[])=>{for(const k of keys)if(f[k]==null)missing.push(k)};
@@ -85,8 +86,15 @@ export function validate(kind:string,raw:Fields,lines:string[],tick?:Tick){
   const cn=f.market==='cn_stock',hk=f.market==='hk_stock',us=f.market==='us_stock';
   ensure(['perp','spot'].includes(f.market)||(kind==='alert'&&(cn||hk||us)),'暂不支持这个市场');
   if(f.source!==undefined||f.regularHoursOnly!==undefined){
+    ensure(!f.source||['hyperliquid','binance'].includes(f.source),'来源和标的不匹配')
     ensure(kind==='alert'&&!cn&&!hk&&!us,'请对合约和现货设置币安来源');
-    ensure(!f.regularHoursOnly||f.source==='binance','只在开盘时提醒仅用于币安');
+    ensure(!f.regularHoursOnly||(assigned??f.source)==='binance','只在开盘时提醒仅用于币安');
+  }
+  if(assigned){
+    ensure(cn?assigned==='同花顺':hk||us?assigned==='富途':['hyperliquid','binance'].includes(assigned),'来源和标的不匹配')
+    ensure(!f.source||assigned===f.source,'来源冲突');
+    f.source=assigned
+    if(tick)ensure(tick.source===assigned,'行情来源不匹配')
   }
   if(f.source==='binance'){
     ensure(!['position_pnl','liquidation_distance'].includes(f.metric),'币安不提供账户指标');
@@ -156,6 +164,7 @@ export function validate(kind:string,raw:Fields,lines:string[],tick?:Tick){
     if(!f.stopLossPrice&&!f.stopLossPct&&!f.lowerStop)warnings.push('未设置止损，最多可能亏掉全部本金。');
   }
   const absent=[...new Set(missing)];
+  if(tick&&assigned&&!alert&&assigned==='binance')ensure(tick.kind==='crypto'&&tick.symbol===f.symbol+'USDT','仅模拟同一币种的 USDT 加密行情')
   const estimate=absent.length||!tick?null:preview(kind,f,tick);
   if(estimate?.crosses)warnings.push('限价已越过标记价，可能立即在市价附近成交。');
   if(estimate?.farLimit)warnings.push('限价偏离标记价超过 10%，请核对位数。');

@@ -1,11 +1,12 @@
 import D from 'decimal.js';
 import {ensure} from '../market/metrics.js';
 import type {Fields} from './evidence.js';
-export type Tick={kind?:string,region?:string,session?:string|null,identity?:string,symbol?:string,mark:string;at:number;source:string;size:number;max?:number;asset?:string;coin?:string;oi?:string;hourlyPct?:string;change24hPct?:string};
+export type Tick={step?:string;minimum?:string;kind?:string,region?:string,session?:string|null,identity?:string,symbol?:string,mark:string;at:number;source:string;size:number;max?:number;asset?:string;coin?:string;oi?:string;hourlyPct?:string;change24hPct?:string};
 const down=(x:D,n:number)=>x.toDecimalPlaces(n,D.ROUND_DOWN);
 const sum=(xs:D[])=>xs.reduce((v,n)=>v.plus(n),new D(0));
 const cash=(v:D)=>v.toFixed(2);
-export function level(v:D,n:number,spot:boolean,buy:boolean){
+export function level(v:D,n:number,spot:boolean,buy:boolean,step?:string){
+  if(step){const tick=new D(step);ensure(tick.gt(0),'价格单位无效');return v.div(tick).toDP(0,buy?D.ROUND_FLOOR:D.ROUND_CEIL).mul(tick)}
   const places=Math.max(0,Math.min((spot?8:6)-n,4-v.e));
   return v.toDecimalPlaces(places,buy?D.ROUND_FLOOR:D.ROUND_CEIL);
 }
@@ -16,7 +17,13 @@ export function preview(kind:string,f:Fields,t:Tick):Fields{
   const fee=new D(spot?'0.0004':'0.00015'),taker=new D(spot?'0.0007':'0.00045');
   const result:Fields={mark:price.toString(),time:new Date(t.at).toISOString(),source:t.source,asset:t.asset,ratePct:t.hourlyPct};
   if(alert)return t.source==='binance'?{...result,kind:t.kind,region:t.region,session:t.session,identity:t.identity,symbol:t.symbol}:result;
-  ensure(t.source==='hyperliquid','模拟交易只能使用 Hyperliquid 的行情');
+  ensure(t.source===(f.source??'hyperliquid'),'模拟行情来源不一致');
+  const minimum=D.max(11,t.minimum??11)
+  if(t.source==='binance'){
+    ensure(t.step&&t.minimum&&t.kind==='crypto'&&t.identity&&t.symbol===f.symbol+'USDT'&&Number.isInteger(n)&&n>=0&&n<=12,'币安交易规格不完整');
+    Object.assign(result,{step:t.step,minimum:t.minimum,identity:t.identity,symbol:t.symbol,kind:t.kind,precision:n});
+    if(f.limitPrice)ensure(new D(f.limitPrice).mod(t.step).isZero(),'限价不符合币安价格单位')
+  }else ensure(t.source==='hyperliquid','不支持此行情来源');
   ensure(lev.gte(1)&&lev.isInteger()&&lev.lte(spot?1:t.max??1),'杠杆超限或缺少交易对上限');
   const total=kind==='rule'?new D(f.amount??0).mul(f.times??1):kind==='recurring'?new D(f.amount).times(f.times??(Math.ceil((Date.parse(f.until)-t.at)/3600000/(f.every==='hours'?f.hours:24))+1)):kind==='dca'?new D(f.firstAmount).plus(new D(f.addAmount??f.firstAmount).times(f.maxAdds)):new D(f.amount??0);
   const capital=f.amountType==='position'?total.div(lev):total,notional=capital.mul(lev);
@@ -51,13 +58,13 @@ export function preview(kind:string,f:Fields,t:Tick):Fields{
     const a=new D(f.lower),b=new D(f.upper),g=f.grids;
     ensure(a.gt(0)&&b.gt(a),'上限必须高于下限');
     const gap=b.sub(a).div(g),ratio=b.div(a).pow(new D(1).div(g));
-    const lines=Array.from({length:g+1},(_,i)=>level(i===g?b:f.spacing==='geometric'?a.mul(ratio.pow(i)):a.add(gap.mul(i)),n,spot,true));
+    const lines=Array.from({length:g+1},(_,i)=>level(i===g?b:f.spacing==='geometric'?a.mul(ratio.pow(i)):a.add(gap.mul(i)),n,spot,true,t.step));
     const empty=lines.reduce((i,x,j)=>x.minus(price).abs().lt(lines[i].minus(price).abs())?j:i,0);
     const rents=lines.slice(1).map((x,i)=>x.sub(lines[i]).div(lines[i]).minus(fee.mul(new D(1).add(x.div(lines[i])))).mul(100));
     ensure(D.min(...rents).gt(0),'格距过小，扣费后没有正收益，请减少格数');
     let q=down(notional.div(g).div(b),n);
-    if(q.mul(a).lt(11)&&g>2)return preview(kind,{...f,grids:g-1},t) as Fields;
-    ensure(q.mul(a).gte(11),'最低一格不足 11 美元，请增加本金');
+    if(q.mul(a).lt(minimum)&&g>2)return preview(kind,{...f,grids:g-1},t) as Fields;
+    ensure(q.mul(a).gte(minimum),'最低一格不足 11 美元，请增加本金');
     const lower=sum(lines.slice(0,empty)).mul(q),upper=sum(lines.slice(empty+1)).mul(q);
     const buys=q.mul(empty),sells=q.mul(g-empty);
     const losses:D[]=[];
@@ -89,13 +96,13 @@ export function preview(kind:string,f:Fields,t:Tick):Fields{
     let size=new D(0),cost=new D(0),fees=new D(0);
     const stop=f.stopLossPrice?new D(f.stopLossPrice):price.mul(new D(1).minus(new D(f.stopLossPct).times(side).div(100)));
     result.rows=Array.from({length:f.maxAdds+1},(_,i)=>{
-      const p=level(price.mul(new D(1).sub(new D(f.stepPct).times(i*side).div(100))),n,spot,!short);
+      const p=level(price.mul(new D(1).sub(new D(f.stepPct).times(i*side).div(100))),n,spot,!short,t.step);
       ensure(p.gt(0)&&p.sub(stop).times(side).gt(0),'止损必须在最后一档之外，第 '+i+' 档无法执行');
       const qty=down(new D(i===0?f.firstAmount:f.addAmount??f.firstAmount).mul(lev).div(p),n),value=qty.mul(p);
-      ensure(value.gte(11),'补仓每档至少需要 11 美元');
+      ensure(value.gte(minimum),'补仓每档至少需要 11 美元');
       size=size.plus(qty);cost=cost.add(value);fees=fees.add(value.mul(i?fee:taker));
       const avg=cost.div(size);
-      return {price:p,quantity:qty,avg:cash(avg),takeProfit:level(avg.mul(new D(1).plus(new D(f.takeProfitPct).times(side).div(100))),n,spot,short)};
+      return {price:p,quantity:qty,avg:cash(avg),takeProfit:level(avg.mul(new D(1).plus(new D(f.takeProfitPct).times(side).div(100))),n,spot,short,t.step)};
     });
     const exit=size.times(stop).mul(short?'1.005':'0.995');
     result.onlineLoss=cash(cost.sub(exit).times(side).add(fees).add(exit.mul(taker)));
@@ -103,7 +110,7 @@ export function preview(kind:string,f:Fields,t:Tick):Fields{
   }else if(f.amount){
     const entry=new D(f.limitPrice??price),value=kind==='recurring'?new D(f.amount).mul(lev):kind==='rule'?notional.div(f.times??1):notional;
     const qty=down(value.div(entry),n);
-    ensure(qty.mul(entry).gte(11),'精度取整后每笔至少需要 11 美元');
+    ensure(qty.mul(entry).gte(minimum),'精度取整后每笔至少需要 11 美元');
     result.quantity=qty.toString();
     if(f.stopLossPrice||f.stopLossPct){
       const stop=f.stopLossPrice?new D(f.stopLossPrice):entry.mul(new D(1).sub(new D(f.stopLossPct).times(side).div(100)));

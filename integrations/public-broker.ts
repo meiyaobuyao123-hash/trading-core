@@ -65,7 +65,8 @@ import {Feed} from '../packages/core/src/strategy/feed.js';
 const live=process.env.MONEYAGENT_STREAM==='public'?new Feed():undefined;
 async function quote(f:Fields){
   ensure(!access||access.permitsSource(f),'该行情模块未开通');
-  if(f.source==='binance')return catalog.frame(f);
+  if(f.source==='binance')return catalog.frame(f.metric?f:{...f,metric:'simulation'});
+  ensure(!f.source||f.source===(f.market==='cn_stock'?'同花顺':f.market.endsWith('_stock')?'富途':'hyperliquid'),'行情来源不一致');
   if(f.market.endsWith('_stock'))return domestic(f.symbol);
   const key=f.market+'/'+f.symbol;
   const current=live?.cached(key);
@@ -82,7 +83,15 @@ import {groups} from '../packages/core/src/registry.js'
 let sessions:SourceSessions|undefined;
 let engine:Strategy|undefined;
 if(process.argv[2]){
-  try{engine=new Strategy(new Book(process.argv[2]),quote,(f,t,m)=>f.source==='binance'?catalog.frame(f,m):market.history(t.coin??f.symbol,m?'1m':f.window??'1h'),(f,t)=>market.depth(t.coin??f.symbol));
+  try{engine=new Strategy(new Book(process.argv[2]),quote,(f,t,m)=>f.source==='binance'?catalog.frame(f,m):market.history(t.coin??f.symbol,m?'1m':f.window??'1h'),async(f,t)=>{
+     if(f.source==='binance'){
+       const d=await catalog.call('paperDepth',{symbol:f.symbol,market:f.market})
+       ensure(d.source===t.source&&d.identity&&d.identity===(t as Fields).identity,'盘口与行情来源不同')
+       return d
+     }
+     ensure(t.source==='hyperliquid','盘口来源不符')
+     return market.depth(t.coin??f.symbol)
+   });
     sessions=new SourceSessions(engine.book);
     if(access){
       engine.attach(access);
@@ -109,6 +118,10 @@ if(process.argv[2]){
       ensure(Number.isSafeInteger(seq)&&seq>0);
       ensure(engine,'策略数据库不可用，请先核对备份');
       if(message.input.op==='dismissCard'){sessions?.finish(message.input.id);process.stdout.write(JSON.stringify({seq,result:{ok:true}})+'\n');return}
+      if(message.input.op==='chooseBinance'||message.input.op==='toggleSource'&&engine.book.get(message.input.id).fields.source!=='binance'){
+        const status=await catalog.call('status',{}).catch(()=>null)
+        ensure(Array.isArray(status)&&status.some((x:any)=>!x.stale&&x.markets?.perp),'当前网络无法访问币安')
+      }
       const result:any=message.input.op==='publicStatus'?await catalog.call('status',{}):await engine.control(message.input);
       if(message.input.op==='list'||message.input.op==='events')result.cards=sessions?.pending()??[];
       process.stdout.write(JSON.stringify({seq,result})+'\n');

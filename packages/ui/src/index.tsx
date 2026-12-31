@@ -4,7 +4,7 @@ import {Lines} from './charts.js';
 import {LicensePanel,type LicenseClient} from './license.js';
 import {PaperPanel} from './paper.js';
 import {BinanceMarkets,Privacy,SourceDialog,AccountRows,TrackerSection,EquityView,useAccounts,type Sources} from './sources.js';
-import {Drafts,WatchPanel,Notify,type StrategyControl} from './strategy.js';
+import {PricePreferences,Drafts,WatchPanel,Notify,type StrategyControl} from './strategy.js';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {amount,money,marginMode,leverage,localTime,short} from './format.js';
@@ -439,6 +439,7 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
             <section tabIndex={-1} id="pref-通用"><h2>通用</h2><div className="kv7"><span>时区</span><strong>{Intl.DateTimeFormat().resolvedOptions().timeZone}</strong></div><div className="kv7"><span>提醒方式</span><strong>右上角通知与记录</strong></div><div className="kv7"><span>策略运行方式</span><strong>仅模拟盘</strong></div><p>交易所连接与模型设置独立管理。</p></section>
             {options.authorization&&<LicensePanel call={options.authorization} web={!!options.portal?.handoff}/>}
             {options.portal?.ths && <ThsSection call={options.portal.ths}/>}
+            {options.portal?.strategy&&<PricePreferences call={options.portal.strategy}/>}
             {options.portal?.strategy&&<PaperPanel view="settings" call={options.portal.strategy}/>}
             {extra&&<Privacy call={extra} browser={!!options.portal?.handoff}/>}
             {options.portal?.strategy&&<BinanceMarkets call={options.portal.strategy}/>}

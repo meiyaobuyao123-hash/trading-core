@@ -10,7 +10,7 @@ import {ensure} from '../market/metrics.js';
 import {allocate,checkLimits,limits,onceThrough,PaperDepth,rebuild,schedule,verifyGrid,type Depth,type Limits,type ExecutionPort} from './execution.js';
 
 type Sign=1|-1;
-type Frame={mark:string,at:number,source:string,size:number,max?:number,depth?:Depth,hourlyPct?:string,coin?:string};
+type Frame={step?:string;minimum?:string;symbol?:string;identity?:string;kind?:string;mark:string,at:number,source:string,size:number,max?:number,depth?:Depth,hourlyPct?:string,coin?:string};
 const num=(x:any)=>new D(x??0);
 const pairs=(m:string)=>m==='spot'||m==='perp';
 const zone=()=>Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -21,10 +21,12 @@ const pnl=(s:R)=>num(s.realized).add(s.funding).minus(s.fees);
 const unreal=(s:R)=>num(s.mark).sub(s.avg).times(s.qty);
 export function prepare(d:R,t:Frame,now:number){
  const f=d.fields,spot=f.market==='spot';
- rejectExternal(f);
- ensure(pairs(f.market)&&t.source==='hyperliquid'&&num(t.mark).gt(0),'仅支持 Hyperliquid 模拟盘');
+ if(f.source==='binance'&&(!d.preview?.identity||d.preview.source!=='binance'))rejectExternal(f)
+ rejectExternal(f.source==='binance'?{...f,source:undefined}:f);
+ ensure(pairs(f.market)&&t.source===(f.source??'hyperliquid')&&num(t.mark).gt(0),'模拟盘行情来源不符');
  const setup=preview(d.kind,f,t);
  const previous=d.preview;
+ if(t.source==='binance')ensure(previous?.identity===t.identity&&previous?.step===t.step&&previous?.minimum===t.minimum&&previous?.precision===t.size,'交易规格变更，需重新确认');
  ensure(previous&&previous.source===t.source,'没有符合要求的预估');
  const p:R={qty:'0',avg:'0',funding:'0',fees:'0',realized:'0',leverage:f.leverage??1,spot,
    mark:t.mark,cap:previous.capital,orders:[],index:0,round:1,fails:0,starts:[],last:0,zone:zone(),initial:now,
@@ -134,7 +136,7 @@ export class Paper{
   const item:R={...d,rev:0,paper:s,created:now,state:'运行中',next:'仅模拟盘，真实成交可能更差',environment:'paper',
    until:f.expiresAt?Date.parse(f.expiresAt):null};
   this.save(item);
-  this.book.log(item.id,'用户确认模拟',JSON.stringify({via,revision:d.rev,kind:d.kind,market:f.market}));
+  this.book.log(item.id,'用户确认模拟',JSON.stringify({via,revision:d.rev,kind:d.kind,market:f.market,source:f.source}));
   d.state=item.state;d.next=item.next;
  }
  settings(v:Limits,approved:boolean){
@@ -183,7 +185,7 @@ export class Paper{
     if(p.lastFill!==stamp)p.starts.push(stamp);
     ensure(p.starts.length<=30,'模拟发单过快，已暂停')
    }
-   const record:R={...fill,reason,coin:d.fields.symbol,market:d.fields.market};
+   const record:R={...fill,source:d.fields.source??d.preview.source,reason,coin:d.fields.symbol,market:d.fields.market};
    this.book.db.prepare('INSERT INTO orders VALUES(?,?,?,?)').run(ref,d.id,stamp,JSON.stringify({reason,side:record.side}));
    this.book.db.prepare('INSERT INTO fills VALUES(?,?,?,?)').run(ref,d.id,stamp,JSON.stringify(record));
    this.book.log(d.id,'模拟成交',ref+' · '+reason)
@@ -214,6 +216,7 @@ export class Paper{
     filledValue=num(0);
     const wanted=(dir<0&&spot?D.min(amount,position()):amount).toDP(n,D.ROUND_DOWN);
     ensure(wanted.gt(0),'可成交数量不足');
+    if(t.source==='binance'&&!exitOnly)ensure(wanted.mul(limit??mark).gte(t.minimum!),'名义金额低于币安最小金额');
     const fee=num(limit?d.preview.makerFeePct:d.preview.takerFeePct).div(100);
     if(!limit)ensure(depth,'盘口中断');
     const hits=limit?[{size:wanted,price:limit}]:this.exchange.simulate(dir,wanted,mark,depth!,slip);
@@ -339,7 +342,7 @@ export class Paper{
      if(p.rebuildDca){
        delete p.rebuildDca
        p.orders=Array.from({length:f.maxAdds},(_,i)=>{
-        const price=level(num(p.first).mul(num(1).minus(num(f.stepPct).times(side*(i+1)).div(100))),n,spot,side>0);
+        const price=level(num(p.first).mul(num(1).minus(num(f.stepPct).times(side*(i+1)).div(100))),n,spot,side>0,t.step);
         return {price:price.toString(),size:num(f.addAmount).times(p.leverage).div(price).toDP(n,D.ROUND_DOWN).toString(),i:i+1,side}
        }).slice(p.index-1);
      }
@@ -443,9 +446,10 @@ export class Paper{
     const f=d.fields,s=d.paper;
     if(now<s.threshold&&num(s.qty).isZero())continue;
     try{
-     rejectExternal(f);
+     rejectExternal(f.source==='binance'?{...f,source:undefined}:f);
      const t=await this.feed(f);
-     ensure(t.source==='hyperliquid'&&t.at<=Date.now()&&Date.now()-t.at<=10000,'行情不新鲜');
+     if(t.source==='binance')ensure(t.symbol===f.symbol+'USDT'&&t.identity&&t.identity===d.preview.identity&&t.step===d.preview.step&&t.minimum===d.preview.minimum&&t.size===d.preview.precision&&t.kind==='crypto','币安规格不符');
+     ensure(t.source===d.preview.source&&t.source===(f.source??'hyperliquid')&&t.at<=Date.now()&&Date.now()-t.at<=10000,'行情不新鲜');
      if(t.at<=s.last)continue;
      let rule:boolean|undefined;
      if(d.kind==='rule'&&d.state==='运行中'&&s.index<(f.times??1)){
@@ -453,7 +457,7 @@ export class Paper{
       const tests=await Promise.all(f.conditions.map(async(c:R)=>{
         if(c.metric==='time')return now>=Date.parse(c.time);
         const q=c.symbol&&c.symbol!==f.symbol?await this.feed({...f,symbol:c.symbol}):t;
-        ensure(q.source==='hyperliquid'&&Math.abs(t.at-q.at)<=10000,'条件行情无效');
+        ensure(q.source===t.source&&Math.abs(t.at-q.at)<=10000,'条件行情无效');
         return this.watch.evaluate({...f,...c},q)
       }));
       if(tests.every(v=>v!==undefined))rule=f.join==='any'?tests.some(Boolean):tests.every(Boolean)
