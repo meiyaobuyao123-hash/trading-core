@@ -22,6 +22,8 @@ function time(s:string|undefined,d:number){
  const ms=Date.parse(s.replace(' ','T'));
  ensure(Number.isFinite(ms),'日期无效');return ms;
 }
+const plans={Free:100,Pulse:50000,Surge:150000,Flow:400000,Stream:2000000}
+type Plan=keyof typeof plans
 export class Tracker{
  readonly db:DatabaseSync;
  private cache=new Map<string,{until:number,value:Row}>();
@@ -39,19 +41,31 @@ export class Tracker{
     }
   }
   this.db=new DatabaseSync(path);
-  this.db.exec('PRAGMA trusted_schema=OFF;CREATE TABLE IF NOT EXISTS spent(at INTEGER); CREATE INDEX IF NOT EXISTS recent ON spent(at); CREATE TABLE IF NOT EXISTS wait(until INTEGER)');
+  this.db.exec('PRAGMA trusted_schema=OFF;CREATE TABLE IF NOT EXISTS spent(at INTEGER); CREATE INDEX IF NOT EXISTS recent ON spent(at); CREATE TABLE IF NOT EXISTS wait(until INTEGER); CREATE TABLE IF NOT EXISTS tracker_budget(id INTEGER PRIMARY KEY,plan TEXT); CREATE TABLE IF NOT EXISTS tracker_warning(period TEXT PRIMARY KEY)');
  }
  clear(){this.cache.clear();this.pending.clear();this.generation++}
+ setPlan(plan:string){
+  ensure(Object.hasOwn(plans,plan),'不支持的套餐');
+  this.db.prepare('INSERT OR REPLACE INTO tracker_budget VALUES(1,?)').run(plan)
+ }
  usage(){
   const now=this.now(),cut=Date.parse(new Date(now).toISOString().slice(0,7)+'-01T00:00:00Z');
   const count=(x:number)=>Number(this.db.prepare('SELECT COUNT(*) AS n FROM spent WHERE at>=?').get(x)!.n);
-  return {minute:count(now-60000),month:count(cut),until:Number(this.db.prepare('SELECT max(until) AS u FROM wait').get()!.u??0)}
+  const plan=String(this.db.prepare('SELECT plan FROM tracker_budget WHERE id=1').get()?.plan??'Free') as Plan
+  const day=Math.floor(now/86400000)*86400000
+  const used=count(plan==='Free'?day:cut),limit=plans[plan],period=plan+'-'+(plan==='Free'?day:cut)
+  const warn=used>=limit*.8&&this.db.prepare('SELECT 1 FROM tracker_warning WHERE period=?').get(period)==null
+  return {plan,period,used,limit,warn,minute:count(now-60000),month:count(cut),until:Number(this.db.prepare('SELECT max(until) AS u FROM wait').get()!.u??0)}
+ }
+ takeWarning(){
+   const u=this.usage()
+   return u.warn&&this.db.prepare('INSERT OR IGNORE INTO tracker_warning VALUES(?)').run(u.period).changes===1
  }
  private reserve(){
   this.db.exec('BEGIN IMMEDIATE');
   try{
-   const {minute,month,until}=this.usage();
-   ensure(this.now()>=until&&minute<40&&month<60000,'用量已达上限，稍后再试');
+   const {minute,used,limit,until}=this.usage();
+   ensure(this.now()>=until&&minute<40&&used<limit,'用量已达上限，稍后再试');
    this.db.prepare('INSERT INTO spent VALUES(?)').run(this.now());
    this.db.exec('COMMIT');
   }catch(e){this.db.exec('ROLLBACK');throw e}

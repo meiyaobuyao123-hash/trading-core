@@ -146,3 +146,14 @@ test('连接 HyperTracker 需要分群摘要可读，只有目录时不能启用
  expect(t.usage().month).toBe(4)
 })
 
+
+test('免费预算跨分钟，80 点只提醒一次，满额阻止请求并在 UTC 新日恢复',async()=>{
+ let now=Date.UTC(2026,11,31),n=0
+ const t=new Tracker(':memory:',async()=>fixture,async()=>{n++;return Response.json({items:[{positionCount:n}]})},()=>now)
+ const query=()=>t.query('ht_coin_positions',{coin:'BTC'})
+ for(let i=0;i<100;i++){await query();now+=61000;if(i===79){expect(t.takeWarning()).toBe(true);expect(t.takeWarning()).toBe(false)}}
+ await expect(query()).rejects.toThrow('上限');expect(n).toBe(100)
+ now+=86400000;await query();expect(t.usage()).toMatchObject({plan:'Free',limit:100,used:1})
+ t.setPlan('Surge');expect(t.usage()).toMatchObject({plan:'Surge',limit:150000})
+ expect(()=>t.setPlan('xx')).toThrow()
+})

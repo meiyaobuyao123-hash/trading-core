@@ -51,9 +51,10 @@ export class AllMarkets extends Explore {
  }
  async status(s:AbortSignal){
   return Promise.all(this.venues.map(async venue=>{
+    const started=performance.now();
     try{
      const sheet=await this.catalog.get(venue,s);
-     return {venue,asOf:iso(sheet.asOf),warning:sheet.warning,stale:sheet.stale,
+     return {venue,latencyMs:Math.max(1,Math.round(performance.now()-started)),asOf:iso(sheet.asOf),warning:sheet.warning,stale:sheet.stale,
        markets:sheet.rows.reduce<Record<string,number>>((result,p)=>{
          if(p.status!=='TRADING')return result;
          const key=p.market==='perp'&&p.kind!=='crypto'?'tradfi':p.market==='spot'&&p.kind==='stock'?'bstocks':p.market;

@@ -122,7 +122,11 @@ export class Watch{
    d.lastTrigger=hit?.start??at;
    this.save(d);
    const note=hit?'发生在睡眠期间，时间约为 '+new Date(hit.start).toLocaleString('zh-CN')+'，':'';
-   this.notify(d,at,d.fields.symbol+' 条件已满足，'+note+'没有下单。'+d.next);
+   const f=d.fields;
+   const trigger=f.metric==='price'&&Number.isFinite(Number(f.value))
+     ?(f.market==='spot'?'成交价':'标记价')+(f.compare==='above'?'高于':'低于')+Number(f.value).toLocaleString('zh-CN',{maximumSignificantDigits:15})
+     :'条件已满足';
+   this.notify(d,at,f.symbol+' '+trigger+'，'+note+'仅通知，未下单。'+d.next);
  }
  command(d:Fields,op:string){
    ensure(active(d),'已经结束');

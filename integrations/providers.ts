@@ -76,7 +76,7 @@ export class Providers{
  }
  async action(a:Row){
    if(a.op!=='status')ensure(!this.synthetic,'隔离环境不连接真实服务');
-   if(a.op==='quotesConnect'){
+   if(a.op==='htPlan'){this.tracker.setPlan(a.plan)}else if(a.op==='quotesConnect'){
      ensure(Number.isInteger(a.port)&&a.port>=1024&&a.port<=65535,'请检查端口');
      this.opend.close();this.prefs.put('port',a.port);await this.reconnect();this.sessions.clear();
    }else if(a.op==='quotesOff'){this.prefs.put('port',null);this.opend.close()}
@@ -110,6 +110,6 @@ export class Providers{
      ++this.epoch;ensure(await credential('hypertracker','remove')==='ok','断开失败');this.tracker.clear();this.state='未连接';this.prefs.put('ht',false)
     }
    }else ensure(a.op==='status','操作不支持');
-   return {equity:this.prefs.get('bnEquity')?'已保存':'未连接',ht:this.state,usage:this.tracker.usage(),quote:this.opend.connected?'已连接，延迟未核实':this.prefs.get('port')?'正在重连':'未连接'}
+   return {equity:this.prefs.get('bnEquity')?'已保存':'未连接',ht:this.state,usage:this.tracker.usage(),warn:a.op==='htUsage'&&this.tracker.takeWarning(),quote:this.opend.connected?'已连接，延迟未核实':this.prefs.get('port')?'正在重连':'未连接'}
  }
 }

@@ -60,10 +60,10 @@ export function Hours({data,length=24}:{data:R[],length?:number}){
  return <figure className="v7-timeline"><div className="v7-hours" title={label} role="img" aria-label={label}>{groups.map((n,i)=><i key={i} title={new Date(+start+i*3600000).getHours()+'时 '+n+' 条'} style={{height:n?(100*n/high)+'%':'2px',background:n?'var(--blue)':'var(--line)'}}/>)}</div>
  <figcaption>{groups.map((_,i)=>i%4===0&&<span key={i}>{String(new Date(+start+i*3600000).getHours()).padStart(2,'0')}:00</span>)}</figcaption></figure>
 }
-export function Breakdown({paper:p}:{paper:R}){
+export function Breakdown({paper:p,unit='USDC'}:{paper:R,unit?:string}){
  const {ok,values,sum}=components(p)
  if(!ok)return <p role="alert">收益构成与总额不符，请核对记录。</p>
- return <div className="v7-parts"><strong>收益构成 · {sum} USDC</strong>
+ return <div className="v7-parts"><strong>收益构成 · {sum} {unit}</strong>
  {['已实现盈亏','浮动盈亏','手续费','资金费'].map((name,i)=><div key={name}><span>{name}</span><span className="v7-contribution" aria-hidden><i style={{width:Math.abs(Number(values[i]))/Math.max(...values.map(v=>Math.abs(Number(v))),Number.MIN_VALUE)*100+'%',background:Number(values[i])<0?'var(--down)':'var(--up)'}}/></span><span>{values[i]}</span></div>)}</div>
 }
 export function daysLeft(start:number|undefined,end:number|null,now:number){

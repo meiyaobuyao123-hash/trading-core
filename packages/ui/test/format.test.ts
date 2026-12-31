@@ -43,3 +43,19 @@ it('统一展示非零小金额、最小单位和费率',()=>{
  expect(displayNumber('123.478','price','0.05')).toBe('123.50')
  expect(displayNumber('1','funding')).toBe('1.0000%')
 })
+
+import {netEquity,quoteUnit,pnlText} from '../src/format.js'
+import {reachability} from '../src/availability.js'
+it('does not report stale or empty public markets as reachable',()=>{
+ for (const value of [null,[],[{markets:{perp:0}}],[{stale:true,markets:{perp:23}}]])
+  expect(reachability(value)).toEqual({perp:false,label:'当前网络无法访问'})
+ expect(reachability([{markets:{spot:1},latencyMs:23}])).toEqual({perp:false,label:'查询 23 ms'})
+ expect(reachability([{markets:{perp:1}}])).toEqual({perp:true,label:'公开行情'})
+})
+it('uses current capital and quote denomination independently of chart samples',()=>{
+ expect(netEquity({cash:'10002.34',floating:'-6.78'})).toBe('-4.44')
+ expect(pnlText('1234.57')).toBe('+1,234.57')
+ expect(quoteUnit({source:'binance'})).toBe('USDT')
+ expect(quoteUnit({source:'hyperliquid'})).toBe('USDC')
+ expect(displayNumber('3318','price','0.01')).toBe('3,318.00')
+})

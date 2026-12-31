@@ -314,9 +314,6 @@ body,h1,h2,h3,p,ol{margin:0}
 .tc-shell #pref-授权 button{margin:6px 10px 0 0}
 .tc-shell{--tc-text:var(--ink);--tc-muted:var(--sub);--tc-nav:84px;--tc-pad:20px;--tc-round:12px;--tc-line:var(--line);--tc-fill:var(--ground);--tc-gain:var(--up);--tc-loss:var(--down);--v7-shadow:0 0 0 1px #0d172a0e,0 1px 2px #0d172a0a,0 18px 36px -26px #0d172a47;background:var(--ground);font-variant-numeric:tabular-nums;color:var(--ink)}
 .tc-shell *:not(svg,svg *){font-family:var(--tc-body)}
-.tc-shell button{border-radius:12px;background:linear-gradient(white,#f6f8fc);box-shadow:0 1px 2px #0d172a0d}
-.tc-shell button.tc-primary:enabled{background:linear-gradient(#3468ed,#184cd6);box-shadow:0 0 0 1px #1549cf,0 6px 14px -6px #1a56f073;transition:none}
-.tc-shell button.tc-primary:hover:enabled{background:#1746c7}
 .tc-shell .tc-rail{gap:5px;padding-top:18px}
 .tc-shell .tc-rail button,.tc-shell .tc-preferences aside button{border:0;box-shadow:none;background:transparent;font-weight:500;color:var(--sub);font-size:12px}
 .tc-shell .tc-rail button[aria-current],.tc-shell .tc-preferences aside button[aria-pressed=true]{color:var(--blue-text);background:white;box-shadow:var(--v7-shadow)}
@@ -330,9 +327,7 @@ body,h1,h2,h3,p,ol{margin:0}
 .tc-shell .tc-summary{padding:24px;gap:22px;justify-content:space-between}
 .tc-shell .tc-summary p,.tc-shell .tc-summary small,.tc-shell .v7-lease p{color:#dbe4f8}
 .v7-level-card{padding:18px;margin-top:16px}
-.tc-shell .tc-segments,.tc-shell .ma-tabs{padding:4px;display:inline-flex;background:#e4e7ed;border-radius:12px;box-shadow:inset 0 1px 2px #0d172a1a;gap:3px;max-width:100%;overflow:auto}
-.tc-shell :is(.tc-segments,.ma-tabs) button{border-radius:9px;height:32px;background:transparent;border:none;box-shadow:none;color:var(--sub)}
-.tc-shell :is(.tc-segments,.ma-tabs) button[aria-pressed=true]{background:white;color:var(--ink);box-shadow:0 1px 3px #0d172a24}
+
 .tc-shell .ma-cards{width:392px;padding:0 16px 16px;border:0;background:transparent}
 .ma-cards+.tc-agent{right:392px}
 .ma-cards .ma-tabs{flex:none;margin-bottom:12px}
@@ -380,6 +375,10 @@ body,h1,h2,h3,p,ol{margin:0}
 .tc-shell .ma-review{margin-block:12px;padding:18px;background:#fff5d9;border-radius:14px}
 @media(max-width:1239px){
 .tc-shell .ma-list{grid-template-columns:minmax(0,1fr)}
+.tc-shell .ma-cards{width:344px}
+.ma-cards+.tc-agent{right:344px}
+}
+@media(max-width:1019px){
 .ma-cards+.tc-agent{right:0;bottom:45%}
 .tc-shell .ma-cards{width:100%;inset:auto 0 0;height:45%;padding:6px 12px}
 .tc-shell .ma-cards .ma-switch{min-height:34px}
@@ -506,4 +505,43 @@ body,h1,h2,h3,p,ol{margin:0}
 .v73-dialog button{margin:8px 8px 8px 0}
 @media(max-width:1019px){.v73-grid{grid-template-columns:minmax(0,1fr)}.v73-list{gap:8px}.v73-list section{padding:12px}}
 @media(max-width:720px){.v73-list,.v73-built{grid-template-columns:minmax(0,1fr)}}
+
+
+/* V7.4 交互控件。保留侧栏、设置目录、策略行和图标的几何尺寸。 */
+.tc-shell button:not(.tc-rail *, .tc-preferences aside *, .ma-list>div>button, .tc-dialog-heading *, .v74-choices *, .tc-heading [aria-haspopup], .v74-link){
+ border-radius:99px;border:0;box-shadow:none;background:#E9EBEF;color:#1C1D21;min-height:36px;padding:0 18px;font-size:14px;font-weight:500;transform:none;transition:none
+}
+.tc-shell button:enabled:hover:not(.tc-rail *, .tc-preferences aside *, .ma-list>div>button, .v74-choices *, .v74-link){background:#DDE0E6}
+.tc-shell .tc-tools button:enabled{background:white;color:#1C1D21}
+.tc-shell .tc-tools button:enabled:hover{background:#F6F7FA}
+.tc-shell button.tc-primary:enabled,.tc-shell button.tc-primary:enabled:active{background:#1A56F0!important;color:white!important;transition:none}
+.tc-shell button.tc-primary:hover:enabled{background:#1246CC!important}
+.tc-shell button.v74-guide:enabled{background:#E8EFFF!important;color:#1746C7!important}
+.tc-shell button.v74-guide:enabled:hover{background:#D9E4FF!important}
+.tc-shell button.tc-danger:enabled{background:#FCEDEC!important;color:#C22F2A!important}
+.tc-shell button.tc-danger:enabled:hover{background:#F8DDDB!important}
+.tc-shell button.v74-text:enabled{background:transparent!important;color:#5A5F6A}
+.tc-shell button.v74-text:enabled:hover{background:#E9EBEF!important}
+.tc-shell button:disabled:not(.tc-rail *, .tc-preferences aside *){background:#ECEEF2!important;color:#8A8F99!important;opacity:1;transition:none}
+.tc-shell .tc-dialog button.tc-primary{height:44px}
+.tc-shell select{background-color:white;border:1px solid #D5D9E1;border-radius:99px;box-shadow:none}
+.tc-shell :is(.tc-segments,.ma-tabs){display:inline-flex;background:#E4E7ED;border-radius:99px;box-shadow:none;padding:3px}
+.tc-shell :is(.tc-segments,.ma-tabs) button:enabled{background:transparent!important;min-height:30px;height:30px;padding:0 14px;color:#5A5F6A}
+.tc-shell :is(.tc-segments,.ma-tabs) button[aria-pressed=true]:enabled{background:white!important;color:#1C1D21}
+.tc-shell .v74-request{border-radius:20px}.v74-request header,.v74-price,.v74-request dl>div{display:flex;align-items:center;gap:12px}
+.v74-request dl>div{border-bottom:1px solid #EDEFF3;padding:10px 0;justify-content:space-between}
+.v74-request .k7,.v74-price{padding:16px;margin:16px 0;border-radius:14px}
+.tc-shell .v74-request .k7 :is(p,small){color:white}
+.v74-price{background:#F6F7FA}.v74-price small{display:block}.v74-price strong{margin-left:auto}
+.tc-shell .v74-gain{color:#07764A}.tc-shell .v74-loss{color:#B42621}
+.tc-shell .k7 .v74-gain{color:#8AE9C1}.tc-shell .k7 .v74-loss{color:#FFAFA8}
+.v73-grid>aside{margin:0;align-self:start}.v73-grid>div>header:first-child{margin-top:0}
+.v73-grid .v73-abilities .v74-link{background:none;border:0;padding:0 2px;color:#C3D6F7;font-size:12px;box-shadow:none}
+.v73-grid .v73-abilities .v74-link:hover{text-decoration:underline}
+.tc-shell .v73-dialog{width:min(760px,95vw);max-width:none;min-height:min(540px,90vh);grid-template-columns:208px minmax(0,1fr);border-radius:20px}
+.v73-dialog>div{display:flex;flex-direction:column;min-width:0;overflow:auto}.v73-dialog>div>footer{margin-top:auto}
+.v74-choices{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.tc-shell .v74-choices button{display:grid;align-content:center;justify-items:start;gap:6px;border-radius:14px;border:1px solid #D5D9E1;height:114px;margin:0;padding:10px;box-shadow:none;background:white}
+.tc-shell .v74-choices strong{font-size:12px}.tc-shell .v74-choices button[aria-pressed=true]{border:2px solid #1A56F0;background:#F6F8FF}
+@media(max-width:720px){.tc-shell .v73-dialog{grid-template-columns:1fr}.v73-dialog>aside{display:none}.v74-choices{grid-template-columns:repeat(2,minmax(0,1fr))}}
 

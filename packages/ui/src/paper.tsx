@@ -3,7 +3,7 @@ import React,{useEffect,useState} from 'react';
 import type {StrategyControl} from './strategy.js';
 type R=Record<string,any>;
 const labels:R={single:'单笔名义金额',gross:'总投入',leverage:'最大杠杆',loss:'单日最大亏损',count:'运行策略数'};
-import {displayMoney as money} from './format.js';
+import {displayMoney as money,pnlText,netEquity} from './format.js';
 const date=(n:number)=>new Date(n).toLocaleString('zh-CN',{hour12:false});
 export function PaperPanel({call,view,inbox}:{call:StrategyControl,view:string,inbox?:React.ReactNode}){
  const [info,set]=useState<R>(),[prefs,edit]=useState<R>(),[what,confirm]=useState(''),[msg,report]=useState(''),[tab,pick]=useState('事件');
@@ -42,7 +42,7 @@ export function PaperPanel({call,view,inbox}:{call:StrategyControl,view:string,i
  <header><h3>模拟盘</h3><span>使用各策略确认的行情来源</span></header>
  {msg&&<p role="status">{msg}</p>}
  {view==='settings'?<>
- <div className="v7-limit-summary k7">{['gross','loss','leverage'].map(k=><div key={k}>{labels[k]}<strong>{info.limits?.[k]??'—'} {k==='leverage'?'倍':'USDC'}</strong></div>)}</div><h3>参考限额</h3><p>超出时模拟盘仍可运行，卡片会提示。本页不会开启实盘。金额单位为 USDC。</p>
+ <div className="v7-limit-summary k7">{['gross','loss','leverage'].map(k=><div key={k}>{labels[k]}<strong>{info.limits?.[k]??'—'} {k==='leverage'?'倍':'USDC'}</strong></div>)}</div><h3>参考限额</h3><p>超出时模拟盘仍可运行，卡片会提示。本页不会开启实盘。模拟账户以 USDC 计价，USDT 与 USDC 按 1 比 1 计算。</p>
  <div className="ma-settings">{Object.entries(labels).map(([k,label])=>{
  const ceiling=({leverage:100,count:100} as R)[k]??Math.max(10000,Number(info.limits?.[k]??0))
  return <div key={k}><label htmlFor={'num-'+k}>{label}</label><input type="range" min={1} max={ceiling} aria-label={label+'滑块'} value={prefs?.[k]||1} onChange={e=>edit({...prefs,[k]:e.target.value})} onPointerUp={e=>void changeLimit(k,e.currentTarget.value)} onKeyUp={e=>{if(e.key.startsWith('Arrow'))void changeLimit(k,e.currentTarget.value)}}/>
@@ -64,9 +64,9 @@ export function PaperPanel({call,view,inbox}:{call:StrategyControl,view:string,i
  <a download="模拟成交.csv" href={'data:text/csv;charset=utf-8,'+encodeURIComponent('\uFEFF时间,策略,币种,数量,价格,费用,原因\n'+fills.map((v:R)=>[date(v.stamp),v.strategy,v.detail.coin,v.detail.qty,v.detail.price,v.detail.fee,v.detail.reason].map(x=>'"'+String(x).replace(/^([=+@-])/,"'$1").replaceAll('"','""')+'"').join(',')).join('\n'))}>导出当前成交</a>
  </>:events.map((v:R)=><p key={v.seq}>{date(v.stamp)} · {v.kind} · {v.detail}</p>)}
  </>:<>
- <div className="k7 v7-performance"><div>运行中总盈亏 · 最近采样 · USDC<strong>{money(info.curve?.at(-1)?.total)}</strong></div>
+ <div className="k7 v7-performance"><div>总盈亏 · USDC<strong className={Number(netEquity(b))>=0?'v74-gain':'v74-loss'}>{pnlText(netEquity(b))}</strong></div>
  <Curve points={info.curve}/><div>已用本金 · USDC<strong>{money(b.locked)}</strong><Meter label="已用本金" value={percent(b.locked,10000)}/></div></div>
- <div className="ma-numbers"><div>账户余额<strong>{money(b.cash)}</strong></div><div>占用<strong>{money(b.locked)}</strong></div><div>浮动盈亏<strong>{money(b.floating)}</strong></div><div>可用 USDC<strong>{money(b.available)}</strong></div>
+ <div className="ma-numbers"><div>账户余额<strong>{money(b.cash)}</strong></div><div>占用<strong>{money(b.locked)}</strong></div><div>浮动盈亏<strong className={Number(b.floating)>=0?'v74-gain':'v74-loss'}>{pnlText(b.floating)}</strong></div><div>可用 USDC<strong>{money(b.available)}</strong></div>
  <button className="tc-danger" onClick={()=>confirm('pauseAll')}>全部暂停</button></div>
  </>}
  {what&&<section className="ma-review" role="group">

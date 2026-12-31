@@ -53,3 +53,12 @@ export function displayNumber(raw:unknown,kind:'price'|'size'|'pct'|'funding',st
  const s=new Decimal(step), rounded=n.div(s).round().mul(s)
  return amount(kind==='size'?rounded.toFixed():rounded.toFixed(s.decimalPlaces()))
 }
+
+export function pnlText(raw:unknown){
+ const text=displayMoney(raw)
+ return Number(raw)>0?'+'+text:text
+}
+export function netEquity(balance:{cash:string|number,floating:string|number}){
+ return new Decimal(balance.cash).add(balance.floating).sub(10000).toString()
+}
+export function quoteUnit(f:{source?:string}){return f.source==='binance'?'USDT':'USDC'}

@@ -449,14 +449,17 @@ export class Paper{
    for(const d of this.rows().filter(open)){
     const f=d.fields,s=d.paper;
     if(now<s.threshold&&num(s.qty).isZero())continue;
+    let pricing=false;
     try{
      rejectExternal(f.source==='binance'?{...f,source:undefined}:f);
+     pricing=true;
      const t={...await this.feed(f)};
      s.route=paperObservation(f,t,undefined,s.route);
      ensure(num(t.mark).isFinite()&&num(t.mark).gt(0),'无效标记价');
      if(t.source==='binance')ensure(t.symbol===f.symbol+'USDT'&&t.identity&&t.identity===d.preview.identity&&t.step===d.preview.step&&t.minimum===d.preview.minimum&&t.size===d.preview.precision&&t.kind==='crypto','币安规格不符');
      ensure(t.source===d.preview.source&&t.source===(f.source??'hyperliquid')&&t.at<=Date.now()&&Date.now()-t.at<=10000,'行情不新鲜');
      if(t.at<=s.last || (s.lost&&t.at<=s.lost))continue;
+     pricing=false;
      let rule:boolean|undefined;
      if(d.kind==='rule'&&d.state==='运行中'&&s.index<(f.times??1)){
       try{
@@ -473,11 +476,13 @@ export class Paper{
        rule=undefined;s.matched=undefined
       }
      }
-     if(d.state==='运行中'||d.state==='正在停止'||s.stop||s.qty!=='0'&&!s.spot)t.depth=await this.depth(f,t);
+     if(d.state==='运行中'||d.state==='正在停止'||s.stop||s.qty!=='0'&&!s.spot){pricing=true;t.depth=await this.depth(f,t);pricing=false}
      this.book.tx(()=>{
        if(this.book.get(d.id,'strategies').rev!==d.rev)return;
+       pricing=true;
        ensure(Date.now()-t.at<=10000,'行情已过期');
        paperObservation(f,t,t.depth,s.route);
+       pricing=false;
        if(s.lost||!this.checked.has(d.id)){
         const fills=this.book.db.prepare('SELECT detail FROM fills WHERE strategy=? ORDER BY rowid').all(d.id);
         let qty=num(s.initialQty??0),fees=num(0)
@@ -494,7 +499,12 @@ export class Paper{
     }catch(e){
      this.book.tx(()=>{
       const row=this.book.get(d.id,'strategies');if(row.rev!==d.rev)return;
-      const message=(e as Error).message;
+      const message=e instanceof Error?e.message:'';
+      if(!pricing&&!/模拟发单过快|超出确认本金|备用币不足|网格需要核对/.test(message)){
+       row.state='需要你处理';row.next='程序错误，已暂停';row.paper.orders=[];row.paper.disputed=true;
+       this.book.log(row.id,'模拟盘','程序错误，已暂停');
+       this.alert(row,row.next);this.save(row);return
+      }
       if(!row.paper.lost){
        row.paper.lost=now;row.next='模拟盘数据不可用，暂停判断';
        if(/模拟发单过快|超出确认本金|备用币不足|网格需要核对/.test(message)){row.state='需要你处理';row.next=message}
