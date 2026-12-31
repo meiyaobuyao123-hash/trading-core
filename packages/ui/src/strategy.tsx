@@ -22,7 +22,7 @@ function Sketch({row}:{row:Row}){
   ['止盈',p?.takeProfit??f.takeProfit],['上限',f.upper],['下限',f.lower]
  ];
  for(const o of p?.levels??[])levels.push([o.side===1?'买单':'卖单',o.price])
- return <Lines data={levels}/>
+ return <Lines data={levels} tick={q?.tick??q?.tickSize}/>
 }
 function MarketNotice({row,busy,error}:{row:Row,busy:boolean,error:string}){
  const p=row.preview;
@@ -107,7 +107,7 @@ export function Drafts({call,go}:{call:StrategyControl,go?:(source:string)=>void
    <div className="ma-title"><strong>{f.symbol} {show(f.kind&&f.kind!=='single'?f.kind:row.kind)}</strong>
    {waiting&&['spot','perp'].includes(f.market)&&<button disabled={busy} onClick={()=>doAction('switch')}>改为{f.market==='perp'?'现货':'永续'}</button>}</div>
    <small>模拟盘 · {show(f.market)} · 第 {row.rev} 版 · {row.state}</small>
-   <label>行情来源 · {row.sources?.source==='你设定'?'你设定':'默认'}　
+   <label className="ma-source-choice">行情来源 · {row.sources?.source==='你设定'?'你设定':'默认'}　
    {waiting&&!row.replaces&&['spot','perp'].includes(f.market)?<select disabled={busy} value={f.source??'hyperliquid'} onChange={()=>void doAction('toggleSource')}>
     <option value="hyperliquid">Hyperliquid</option><option value="binance" disabled={!available}>{available?'币安':'币安 · 当前网络无法访问'}</option></select>:show(f.source??p?.source)}</label>
    {f.source==='binance'&&p?.kind==='stock'&&f.market==='perp'&&<p>合约价，不是股价</p>}
@@ -122,7 +122,10 @@ export function Drafts({call,go}:{call:StrategyControl,go?:(source:string)=>void
    {p?.worst!=null&&<div className="k7 ma-worst"><span>最坏亏损<strong>{displayMoney(p.worst)} {quoteUnit(f)}</strong></span><span>本金<strong>{displayMoney(p.capital)}</strong></span></div>}
    <Sketch row={row}/>
    {f.market==='spot'&&row.kind!=='alert'&&<p className="ma-warning">现货止损依赖本机运行。关闭软件、断网或 Mac 睡眠期间无法执行。</p>}
-   {p?.capital!=null&&<dl className="ma-grid">{[['本金上限',p.capital],['杠杆',String(f.leverage??1)+' 倍'],['最大仓位',p.notional],['每格净收益',p.netPct?.join(' – ')+(p.netPct?'%':'')],['在线时止损',p.onlineLoss],['预估强平价',p.liquidation],['止损参考价',p.stopPrice],['止损基准',p.stopBasis],['预计单数',p.slices],['每单 USDC',p.sliceAmount],['间隔（秒）',p.intervalSeconds],['月资金费 USDC',p.monthlyFunding],['每小时资金费',p.ratePct!=null?p.ratePct+'%':null]].map(([label,value])=>value!=null&&value!=='undefined'&&<div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>}
+   {p?.capital!=null&&<dl className="ma-grid">{[['本金上限',p.capital],['杠杆',String(f.leverage??1)+' 倍'],['最大仓位',p.notional],['每格净收益',p.netPct?.join(' – ')+(p.netPct?'%':'')],['在线时止损',p.onlineLoss],['预估强平价',p.liquidation],['止损参考价',p.stopPrice],['止损基准',p.stopBasis],['预计单数',p.slices],['每单 '+quoteUnit(f),p.sliceAmount],['间隔（秒）',p.intervalSeconds],['月资金费 '+quoteUnit(f),p.monthlyFunding],['每小时资金费',p.ratePct!=null?p.ratePct+'%':null]].map(([label,value])=>value!=null&&value!=='undefined'&&<div key={label}><dt>{label}</dt><dd>{['预估强平价','止损参考价'].includes(label)
+     ?displayNumber(value,'price',p.tick??p.tickSize)
+     :['本金上限','最大仓位','在线时止损','每单 '+quoteUnit(f),'月资金费 '+quoteUnit(f)].includes(label)
+       ?displayMoney(value):show(value)}</dd></div>)}</dl>}
    {p?.capital!=null&&<small>金额单位 {quoteUnit(f)} · 含手续费，滑点按 0.5% 估算</small>}
    <dl>{Object.entries(f).map(([key,value])=><div className="ma-param" key={key}><dt>{names[key]??key}</dt><dd>{value==='market'?'市价':show(value)}</dd><small data-origin={row.sources[key]}>{row.sources[key]==='用户原话'?'你设定':row.sources[key]}</small></div>)}</dl>
    {row.warnings.map((w:string)=><p className="ma-warning" key={w}>{w}</p>)}
@@ -219,18 +222,24 @@ export function WatchPanel({page,call,go,summary,focusId}:{focusId?:string,page:
    <button className="tc-primary" onClick={go}>{filter==='交易策略'?'新建策略':'新建提醒'}</button></header>
    {!d?<div className="tc-empty"><strong>没有符合条件的策略</strong><p>在聊天里说出想盯的标的和触发条件，再到卡片上确认。</p><button onClick={go}>前往 Agent</button></div>:
    <div className={details===d.id?'ma-list ma-expanded':'ma-list'}><div>{rows.map((r:Row)=><button key={r.id} aria-pressed={r.id===d.id} onClick={()=>{pick(r.id);confirm('')}}><span className="v7-name"><strong>{r.fields.symbol} · {show(r.kind)}</strong><small>{r.testData?'测试数据':r.state} · {show(r.fields.source??r.preview?.source)} · {show(r.fields.market)}</small></span>
-       {r.paper?<><span className="v7-row-price"><span>标记价</span><strong>{displayNumber(r.paper.mark,'price',r.preview?.tick??r.preview?.tickSize)}</strong></span><span className="v7-row-price"><span>盈亏 · {quoteUnit(r.fields)}</span><strong className={Number(r.paper.net)>=0?'v74-gain':'v74-loss'}>{pnlText(r.paper.net)}</strong></span></>:<span>{show(r.fields.metric??r.fields.conditions??r.fields.kind??r.kind)} {show(r.fields.compare??'')} {r.fields.value}</span>}</button>)}</div>
+       {r.paper?<><span className="v7-row-price"><span>标记价</span><strong>{displayNumber(r.paper.mark,'price',r.preview?.tick??r.preview?.tickSize)}</strong></span><span className="v7-row-price"><span>盈亏 · {quoteUnit(r.fields)}</span><strong className={Number(r.paper.net)>=0?'v74-gain':'v74-loss'}>{pnlText(r.paper.net)}</strong></span></>:<span>{show(r.fields.metric??r.fields.conditions??r.fields.kind??r.kind)} {show(r.fields.compare??'')} {show(r.fields.value)}</span>}</button>)}</div>
     <section className="v7-detail"><header><h2>{d.fields.symbol} · {show(d.kind)}</h2>
      <button onClick={()=>expand(details===d.id?'':d.id)}>{details===d.id?'返回策略':'查看详情'}</button></header>
      <div className="v74-price"><Mark small id={d.fields.source==='binance'?'binance':d.fields.source==='futu'?'futu':d.fields.source==='ths'?'ths':'hyperliquid'}/><div><b>{show(d.fields.source??d.preview?.source)}</b><small>{d.testData?'测试数据':d.state}</small></div>{d.paper&&<strong>{displayNumber(d.paper.mark,'price',d.preview?.tick??d.preview?.tickSize)} {quoteUnit(d.fields)}</strong>}</div><p>{d.fields.metric==='price'&&!d.paper?show(d.fields.metric)+show(d.fields.compare)+Number(d.fields.value).toLocaleString('zh-CN',{maximumFractionDigits:16})+' 时通知，'+(d.fields.repeat?'再次满足时提醒':'仅提醒一次')+'，不下单':d.next}</p>
      {d.paper&&<><Sketch row={d}/><Breakdown paper={d.paper} unit={quoteUnit(d.fields)}/></>}
      {d.kind==='recurring'&&d.fields.times&&<><p>计划进度（含跳过） {d.paper?.index??0} / {d.fields.times}</p><Meter value={percent(d.paper?.index??0,d.fields.times)} label="定投计划进度"/></>}
-     {!d.paper&&d.fields.metric==='price'&&(d.observation?<Lines data={[['现价',d.observation.price],['触发价',d.fields.value]]}/>:<p>当前无新鲜行情，暂不计算距离。</p>)}
+     {!d.paper&&d.fields.metric==='price'&&(d.observation?<Lines tick={d.preview?.tick??d.preview?.tickSize} data={[['现价',d.observation.price],['触发价',d.fields.value]]}/>:<p>当前无新鲜行情，暂不计算距离。</p>)}
      {details===d.id&&(d.paper||d.fields.metric!=='price')&&<dl>{Object.entries(d.fields).map(([k,v])=><div key={k}><dt>{names[k]??k}</dt><dd>{show(v)}</dd></div>)}</dl>}
      {d.fields.market==='cn_stock'&&<p>非实时 · 快照为查询时间，未核实成交延迟</p>}
      {details===d.id&&<p>启动时间 {date(d.created)} · 有效至 {d.until?date(d.until):'长期'}</p>}
      {details===d.id&&d.paper&&<><strong>模拟盘 · {d.id.slice(0,8)}</strong>
-     <dl>{[['持仓',d.paper.qty],['均价',d.paper.avg],['最近标记价',d.paper.mark],['模拟挂单',d.paper.orderCount],['已实现',d.paper.realized],['浮动盈亏',d.paper.floating],['手续费',d.paper.fees],['资金费',d.paper.funding],['合计',d.paper.net],['保护止损',d.paper.stop??'无']].map(([k,v])=><div key={k}><dt>{k}</dt><dd>{show(v)}</dd></div>)}</dl>
+     <dl>{[['持仓',d.paper.qty],['均价',d.paper.avg],['最近标记价',d.paper.mark],['模拟挂单',d.paper.orderCount],['已实现',d.paper.realized],['浮动盈亏',d.paper.floating],['手续费',d.paper.fees],['资金费',d.paper.funding],['合计',d.paper.net],['保护止损',d.paper.stop??'无']].map(([k,v])=>{
+       const signed=['已实现','浮动盈亏','资金费','合计'].includes(k)
+       const price=['均价','最近标记价','保护止损'].includes(k)
+       return <div key={k}><dt>{k}</dt><dd className={signed&&v!=null?(Number(v)>=0?'v74-gain':'v74-loss'):undefined}>
+        {signed?pnlText(v):price&&v!=='无'?displayNumber(v,'price',d.preview?.tick??d.preview?.tickSize):show(v)}
+       </dd></div>
+     })}</dl>
      {!d.testData&&Number(d.paper.qty)!==0&&<button onClick={()=>confirm('flatten-'+d.id)}>停止并模拟平仓</button>}
      </>}
      {d.lastTrigger&&<p>上次触发 {date(d.lastTrigger)}</p>}

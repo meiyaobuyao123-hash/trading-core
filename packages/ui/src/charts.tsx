@@ -1,4 +1,5 @@
 import React from 'react'
+import {displayNumber,pnlText} from './format.js'
 import Decimal from 'decimal.js'
 type R=Record<string,any>
 export function percent(part:unknown,total:unknown){
@@ -43,8 +44,8 @@ export function Curve({points=[]}:{points?:{stamp:number,total:string}[]}){
 export function Meter({value,label}:{value:number|null,label:string}){
  return value==null?<span>{label} · 未知</span>:<div className="v7-meter" role="meter" aria-label={label} aria-valuenow={value} aria-valuemin={0} aria-valuemax={100}><i style={{width:value+'%'}}/></div>
 }
-export function Lines({data}:{data:[string,unknown][]}){
- const rows=positions(data)
+export function Lines({data,tick}:{data:[string,unknown][],tick?:string}){
+ const rows=positions(data).map(p=>({...p,n:displayNumber(p.n,'price',tick)}))
  if(!rows.length)return null
  const text=rows.map(p=>p.label+' '+p.n).join(' · ')
  return <figure className="v7-levels" title={text}><div role="img" aria-label={text}>{rows.map(({label,left,n},i)=><i key={i} title={label+' '+n} data-side={label} style={{left:left+'%'}}/>)}</div>
@@ -63,8 +64,8 @@ export function Hours({data,length=24}:{data:R[],length?:number}){
 export function Breakdown({paper:p,unit='USDC'}:{paper:R,unit?:string}){
  const {ok,values,sum}=components(p)
  if(!ok)return <p role="alert">收益构成与总额不符，请核对记录。</p>
- return <div className="v7-parts"><strong>收益构成 · {sum} {unit}</strong>
- {['已实现盈亏','浮动盈亏','手续费','资金费'].map((name,i)=><div key={name}><span>{name}</span><span className="v7-contribution" aria-hidden><i style={{width:Math.abs(Number(values[i]))/Math.max(...values.map(v=>Math.abs(Number(v))),Number.MIN_VALUE)*100+'%',background:Number(values[i])<0?'var(--down)':'var(--up)'}}/></span><span>{values[i]}</span></div>)}</div>
+ return <div className="v7-parts"><strong>收益构成 · <span className={Number(sum)>=0?'v74-gain':'v74-loss'}>{pnlText(sum)}</span> {unit}</strong>
+ {['已实现盈亏','浮动盈亏','手续费','资金费'].map((name,i)=><div key={name}><span>{name}</span><span className="v7-contribution" aria-hidden><i style={{width:Math.abs(Number(values[i]))/Math.max(...values.map(v=>Math.abs(Number(v))),Number.MIN_VALUE)*100+'%',background:Number(values[i])<0?'var(--down)':'var(--up)'}}/></span><span className={Number(values[i])>=0?'v74-gain':'v74-loss'}>{pnlText(values[i])}</span></div>)}</div>
 }
 export function daysLeft(start:number|undefined,end:number|null,now:number){
  return start!=null&&end!=null&&end>start?percent(end-now,end-start):null
