@@ -18,11 +18,11 @@ const app=await build({bundle:true,platform:'browser',format:'iife',write:false,
  return {id:'qa'+i,rev:1,kind:watch?'alert':['grid','dca','recurring'][i%3],state:i>=6?'已结束':'运行中',fields:{symbol,source:i%2?'binance':'hyperliquid',market:'perp',lower:mark*.95,upper:mark*1.04,amount:200,metric:watch?'price':undefined,value:mark*.86,compare:'below',times:12},preview:{kind:'crypto',tick:.01},observation:{price:mark,last:now},paper:watch?undefined:{net,mark,qty:.001,realized:net,floating:0,avg:mark,stop:mark*.90,fees:0,levels:[{price:mark*.98}]},next:i>=6?'已停止，模拟仓位已平':'按确认的策略条件执行。'}
  })
  const events=items.slice(0,6).map((r,n)=>({n,stamp:now-18000000*n,id:r.id,msg:r.fields.symbol+(n%2?' 条件已满足，仅发出提醒':' 模拟成交，已设置保护'),seen:false,count:1}))
- const call=async({op})=>op==='events'?(window.empty?{items:[],events:[]}:{items,events}):op==='paper'?{
+ const call=async({op})=>op==='events'?(window.empty?{items:[],events:[]}:{items,events:window.singleNote?events.slice(0,1):events}):op==='paper'?{
  balance:{cash:10018.94,floating:0,locked:2800,available:7218.94},positions:items.slice(0,3).map(r=>({id:r.id,...r.fields,qty:.001,value:r.paper.mark*.001,floating:r.paper.floating})),
  curve:Array.from({length:40},(_,i)=>({stamp:now-i*60000,total:String(19-i/4+Math.cos(i))})),journal:{items:[]},events:[],fills:[]}: {items:[]}
  const view=async()=>({connections:[],snapshots:[],settings:{appearance:'system'}})
- mountTradingShell(document.getElementById('app'),{view,refresh:view},{portal:{strategy:call,status:async()=>'ready',open:async()=>{}},trade:async op=>op==='status'?[]:{strategies:[]},productName:'MoneyAgent'})
+ mountTradingShell(document.getElementById('app'),{view,refresh:view},{portal:{strategy:call,status:async()=>'ready',open:async()=>{}},trade:async op=>op==='status'?[]:{strategies:window.archive?[{id:'demo123',symbol:'ETH',platform:'okx',state:'已结束',market:'perp',orders:[]}]:[]},productName:'MoneyAgent'})
  `}})
 const browser=await chromium.launch({executablePath:process.env.MA_TEST_CHROMIUM,channel:'chromium',headless:true,chromiumSandbox:true,args:['--use-mock-keychain','--no-proxy-server','--disable-sync','--disable-component-update','--disable-background-networking']})
 try{
@@ -84,6 +84,19 @@ try{
  await page.getByText('还没有事件',{exact:true}).waitFor()
  await page.locator('.v73-health').getByText('暂无订阅').or(page.getByText('暂无订阅',{exact:true})).first().waitFor()
  await capture('26')
+ const inbox=page.locator('.v73-bell')
+ await page.locator('.v73-bell[aria-label="通知，未读 0"]').waitFor()
+ await page.evaluate(()=>{window.empty=false;window.archive=true;window.singleNote=true})
+ await page.locator('.v73-bell[aria-label="通知，未读 1"]').waitFor()
+ const notify=detail=>page.evaluate(detail=>window.dispatchEvent(new CustomEvent('ma-notice',{detail})),detail)
+ await nav('策略')
+ await page.locator('#order-demo123').waitFor()
+ await notify('qa4')
+ await page.locator('.entry15[aria-pressed=true]').filter({hasText:'DOGE'}).waitFor()
+ await notify('order-demo123')
+ await page.locator('#order-demo123').waitFor()
+ assert.equal(await inbox.getAttribute('aria-label'),'通知，未读 1')
+ console.log('PASS badge 0 to 1, paper alert from platform page and platform order from paper page')
  assert.deepEqual(errors,[])
  console.log('PASS 1160 × 800 strategy, alerts, ended, paper holdings, timeline, notifications, empty and disabled environments')
 }finally{await browser.close()}

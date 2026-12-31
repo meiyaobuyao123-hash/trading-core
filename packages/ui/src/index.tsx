@@ -265,13 +265,17 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
     const open=(e:Event)=>{
       const id=(e as CustomEvent).detail
       if(typeof id!=='string'||modal)return
-      setPage(id?'strategies':'events')
-      if(!id.startsWith('order-')){setFocusId(id);return}
       window.clearInterval(timer)
+      const order=id.startsWith('order-')
+      selectDemo(order)
+      setNotes(false)
+      setPage(id?'strategies':'events')
+      if(!order){setFocusId(id);return}
       let attempts=0
       timer=window.setInterval(()=>{
         const row=document.getElementById(id)
         if(row||++attempts>=30)window.clearInterval(timer)
+        if(row instanceof HTMLDetailsElement)row.open=true
         row?.scrollIntoView({block:'center'})
       },100)
     }
