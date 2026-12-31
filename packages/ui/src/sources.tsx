@@ -11,7 +11,7 @@ export function useAccounts(call?:Sources,visible=false){
   let closed=false,busy=false;
   const read=async()=>{
    if(busy)return;busy=true;
-   try{const v=await call({op:'view'});if(!closed)set(v)}catch{if(!closed)set(v=>({...v,error:'证券和基金数据未更新'}))}finally{busy=false}
+   try{const v=await call({op:'view'});if(!closed)set(v)}catch{if(!closed)set(v=>({...v,error:'连接状态未更新'}))}finally{busy=false}
   };
   void read();
   const timer=setInterval(read,5000);

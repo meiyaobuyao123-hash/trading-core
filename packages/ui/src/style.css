@@ -480,3 +480,30 @@ body,h1,h2,h3,p,ol{margin:0}
 .tc-shell .v73-notes>button:hover{background:#f5f8ff}
 .ma-watch>header select{margin-left:auto;max-width:120px}
 
+.v73-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(245px,29%);align-items:start;gap:18px;margin:0 0 20px}
+.v73-grid>div>header,.v73-grid .v73-abilities>header,.v73-abilities>div{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 0}
+.v73-grid h3{margin:0;font-size:15px}
+.v73-box,.v73-grid .k7{background:#fff;border-radius:16px;padding:16px;border:1px solid #e2e6ee;box-shadow:0 3px 8px #14213d08}
+.v73-grid .k7,.tc-shell .v73-dialog>.k7{background:linear-gradient(155deg,#1c304f,#0d1423);color:white}
+.v73-grid>aside{display:grid;gap:12px;margin-top:10px}
+.v73-abilities>div+div,.v73-abilities>div{border-top:1px solid #ffffff26}
+.v73-built,.v73-list{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.v73-built>div,.v73-list section>div,.v73-account{display:flex;align-items:center;gap:9px;min-width:0}
+.v73-list section{display:flex;flex-direction:column;justify-content:space-between;gap:10px;min-width:0}
+.v73-list p,.tc-shell .v73-box p{color:#546178;line-height:1.65;font-size:13px;margin:4px 0}
+.v73-mark,.v73-mini{display:inline-grid;place-items:center;min-width:0;background:white;border-radius:10px;color:#203456;font-size:11px;overflow-wrap:anywhere}
+.v73-mark img{width:34px;height:34px;object-fit:contain}
+.v73-mini img{width:20px;height:20px;object-fit:contain}
+.tc-shell .v73-box small{display:block;color:#586680;font-size:12px;line-height:1.6}
+.tc-shell .v73-abilities small{color:#c3d6f7}
+.v73-account{min-height:63px;padding:9px 0}
+.v73-account+.v73-account{border-top:1px solid #e7ebf2}
+.v73-account>small{margin-left:auto}
+.tc-shell .v73-dialog{display:grid;grid-template-columns:180px 1fr;max-width:710px;min-height:410px;padding:0;overflow:auto}
+.v73-dialog>div,.v73-dialog>aside{padding:26px}
+.v73-dialog aside p{padding:10px;color:#c1cde3}
+.v73-dialog aside [aria-current=true]{color:white;background:#ffffff1c;border-radius:10px}
+.v73-dialog button{margin:8px 8px 8px 0}
+@media(max-width:1019px){.v73-grid{grid-template-columns:minmax(0,1fr)}.v73-list{gap:8px}.v73-list section{padding:12px}}
+@media(max-width:720px){.v73-list,.v73-built{grid-template-columns:minmax(0,1fr)}}
+

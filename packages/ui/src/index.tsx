@@ -1,3 +1,5 @@
+import {Connections,Mark} from './connections.js'
+import type {SourceId} from '../../core/src/registry.js'
 import {Lines} from './charts.js';
 import {LicensePanel,type LicenseClient} from './license.js';
 import {PaperPanel} from './paper.js';
@@ -210,7 +212,11 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
   const portfolio=useAccounts(extra,page==='assets'||page==='exchanges');
   const hasOther=!!extra&&(portfolio.opend?.configured||environment==='live'&&portfolio.fund?.state&&portfolio.fund?.state!=='未连接');
   const useOther=stocks&&hasOther&&page==='assets';
-  const modal = !!(wizard || disconnect || more);
+  const [chosen,choose]=useState<SourceId|null>(null)
+  const [paperAssets,showPaper]=useState(true)
+  const [askReal,ask]=useState(false)
+  useEffect(()=>{const go=()=>showPaper(true);window.addEventListener('ma:paper',go);return()=>window.removeEventListener('ma:paper',go)},[])
+  const modal = !!(wizard || disconnect || more || chosen || askReal);
   const pane = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLElement | null>(null);
   const [online,setOnline] = useState(navigator.onLine);
@@ -337,7 +343,7 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
     ? '测试网无法校验权限（测试网无真实资金）' : '权限已校验 · 只读';
 
   const management=visible.find(c=>c.id===manage);
-  const showEnv=page==='exchanges'||page==='assets';
+  const showEnv=page==='exchanges'||page==='assets'&&!paperAssets;
   const connect=<button className="tc-primary" onClick={e=>start(e.currentTarget)}>{extra?'连接账户':'连接交易所'}</button>;
   const hl=input.venue==='hyperliquid';
   const steps=hl?['选账户','填地址','读取校验','核对保存']:['选账户','创建 Key','安全输入','核对保存'];
@@ -355,6 +361,7 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
       <header className="tc-heading"><h1>{nav[page][0]}</h1>
         {options.authorization&&<LicensePanel call={options.authorization} header/>}
         {options.portal?.strategy&&<Notify call={options.portal.strategy} open={notes} toggle={setNotes} go={id=>{setFocusId(id);setPage('strategies')}}/>}
+        {page==='assets'&&<div className="tc-segments"><button aria-pressed={paperAssets} onClick={()=>showPaper(true)}>模拟盘</button><button aria-pressed={!paperAssets} onClick={()=>ask(true)}>实盘</button></div>}
         {showEnv && <><span data-testid="environment-bar" className={'tc-tag '+environment}>{envName(environment)}</span>
           <span className="tc-muted">{environment==='test'?'测试币，没有真实资金':'真实账户，这里只能看，不能下单'}</span></>}
       </header>
@@ -369,7 +376,7 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
           {error && !modal && <p role="alert" className="tc-error">{error}</p>}
           {showEnv && <div className="tc-toolbar">
             <div className="tc-segments" role="group" aria-label="查看环境">
-              {(['test','live'] as const).map(v=><button key={v} aria-pressed={environment===v} onClick={()=>{setEnvironment(v);setSelected('all');setManage('');}}>{envName(v)}</button>)}
+              {(['test','live'] as const).map(v=><button key={v} aria-pressed={environment===v} onClick={()=>{if(v==='live'&&environment!=='live'){ask(true);return}setEnvironment(v);setSelected('all');setManage('');}}>{envName(v)}</button>)}
             </div>
             {page==='assets'&&hasOther&&<div className="tc-segments"><button aria-pressed={!stocks} onClick={()=>setStocks(false)}>加密</button><button aria-pressed={stocks} onClick={()=>setStocks(true)}>证券和基金</button></div>}
             {page==='assets' && !useOther && !!visible.length && (visible.length>4 ?
@@ -382,32 +389,25 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
               {page==='exchanges' && (!!visible.length||hasOther) && connect}</div>
           </div>}
           {loading ? <div aria-label="加载中" className="tc-skeleton"><div/><div/><div/></div> :
-          showEnv && !visible.length && !useOther && !(page==='exchanges'&&hasOther) && <div className="tc-empty">
-            <h2>{page==='exchanges'?'连接你的第一个交易所':'还没有可查看的资产'}</h2>
-            <p>{page==='exchanges'?'添加只读连接后，即可在本机查看资产。':'请先连接一个交易所，或切换查看环境。'}</p>{connect}</div>}
+          showEnv&&(page==='exchanges'||!visible.length&&!useOther)&&<Connections options={options} portfolio={portfolio} active={visible} start={start} manage={id=>{setPage('exchanges');setManage(id)}} other={setMore} assets={page==='assets'} choose={choose} chosen={chosen}/>}
+          {page==='assets'&&paperAssets&&options.portal?.strategy&&<PaperPanel call={options.portal.strategy} view="assets"/>}
           {!loading && page==='exchanges' && <>
-            <div className="v7-link-info"><section className="c7"><h3>只读连接</h3><p>这里仅查询资产。无法确认提现权限的实盘凭据不会保存。</p></section><section className="k7"><p>交易 Key 剩余时间</p><strong>未知</strong><p>模拟盘无需交易权限</p></section></div>
-            <div className="tc-table-wrap"><table className="tc-links">
+            {(!!visible.length||hasOther)&&            <div className="tc-table-wrap"><table className="tc-links">
               <thead><tr><th>账户</th><th>只读连接 · 提现权限</th><th>最近检查</th><th>操作</th></tr></thead>
               <tbody>{extra&&hasOther&&!!visible.length&&<tr className="ma-group"><th colSpan={4}>加密交易所</th></tr>}{visible.map(c=>{
                 const unknown=c.state==='connected' && c.permission.source==='binance_test_unverified';
                 const line=c.error?.message ?? (c.venue==='hyperliquid'?'地址观察，只能看':
                   c.permission.source==='binance_test_unverified'?'测试网查不到权限':'权限已校验，只读');
                 return <tr key={c.id}>
-                  <td><div className="tc-identity"><b>{codes[c.venue]}</b><div><strong title={c.alias}>{short(c.alias)}</strong><p>{names[c.venue]} · {kindNames[c.kind]}</p></div></div></td>
+                  <td><div className="tc-identity"><Mark id={c.venue} small/><div><strong title={c.alias}>{short(c.alias)}</strong><p>{names[c.venue]} · {kindNames[c.kind]}</p></div></div></td>
                   <td><i className={'tc-dot '+(unknown?'degraded':c.state)}/>{unknown?'权限未校验':states[c.state]}
                     <p title={line} className={c.error?'tc-wrong':undefined} role={c.error?'alert':undefined}>{line}</p><p>提现权限 · {c.permission.withdraw===false?'未开通':c.permission.withdraw==='not_applicable'?'不适用':'未知'} · 到期日未知</p></td>
                   <td><time>{localTime(c.checkedAt,now)}</time></td>
                   <td><button aria-expanded={manage===c.id} onClick={()=>setManage(manage===c.id?'':c.id)}>管理</button></td>
                 </tr>;
               })}
-              {(Object.keys(names) as Venue[]).filter(v=>!visible.some(c=>c.venue===v)).map(v=><tr key={v}>
-                <td><div className="tc-identity"><b className="tc-missing">{codes[v]}</b><div><strong>{names[v]}</strong>
-                  <p>还没有连接</p></div></div></td>
-                <td>—</td><td>—</td><td><button className="tc-link" onClick={e=>start(e.currentTarget,v)}>连接</button></td>
-              </tr>)}
               {extra&&<AccountRows data={portfolio} env={environment} call={extra} browser={!!options.portal?.handoff}/>}</tbody>
-            </table></div>
+            </table></div>}
             {management && <section className="tc-manage">
               <h2>管理 {management.alias}</h2>
               <div>
@@ -422,13 +422,13 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
             </section>}
             <footer className="tc-notes"><span>凭据仅存本 App 钥匙串，不会交给 Agent</span><span>能提现的 Key 一律不保存</span></footer>
           </>}
-          {showEnv&&portfolio.error&&<p role="alert">{portfolio.error}</p>}
-          {useOther&&<EquityView data={portfolio} env={environment}/>}
-          {!loading && !useOther && page==='assets' && !!visible.length && <Assets active={active} snapshots={snapshots} now={now}/>}
+          
+          {!paperAssets&&useOther&&<EquityView data={portfolio} env={environment}/>}
+          {!loading && !paperAssets && !useOther && page==='assets' && !!visible.length && <Assets active={active} snapshots={snapshots} now={now}/>}
           {page==='settings' && <div className="tc-preferences" data-view={section}><aside>
             {[...(options.portal?.strategy?['限额','通用']:[]),...(options.portal?.ths?['数据源','网页版','刷新','模型']:options.portal?['网页版','刷新','模型']:['刷新','模型']),...(options.authorization?['授权','关于']:[])].map(v=><button key={v} aria-pressed={section===v} onClick={()=>{setSection(v);const target=document.getElementById('pref-'+v);target?.focus({preventScroll:true});target?.scrollIntoView({block:'start'});}}>{v}</button>)}
           </aside><div>
-            <section tabIndex={-1} id="pref-通用"><h2>通用</h2><div className="kv7"><span>时区</span><strong>{Intl.DateTimeFormat().resolvedOptions().timeZone}</strong></div><div className="kv7"><span>提醒方式</span><strong>窗口内横幅与记录</strong></div><div className="kv7"><span>策略运行方式</span><strong>仅模拟盘</strong></div><p>交易所连接与模型设置独立管理。</p></section>
+            <section tabIndex={-1} id="pref-通用"><h2>通用</h2><div className="kv7"><span>时区</span><strong>{Intl.DateTimeFormat().resolvedOptions().timeZone}</strong></div><div className="kv7"><span>提醒方式</span><strong>右上角通知与记录</strong></div><div className="kv7"><span>策略运行方式</span><strong>仅模拟盘</strong></div><p>交易所连接与模型设置独立管理。</p></section>
             {options.authorization&&<LicensePanel call={options.authorization} web={!!options.portal?.handoff}/>}
             {options.portal?.ths && <ThsSection call={options.portal.ths}/>}
             {options.portal?.strategy&&<PaperPanel view="settings" call={options.portal.strategy}/>}
@@ -443,11 +443,12 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
             <div><h3>账户数据</h3><p>前台30秒、后台120秒；可随时手动刷新。断网暂停，恢复后重新校验。</p></div></section>
             <section tabIndex={-1} id="pref-模型"><h2>模型</h2><div><button aria-label="打开原有模型设置" onClick={()=>options.openAgentSettings?.()}>去设置</button>
               <h3>模型与 Agent</h3><p>模型凭据与交易所凭据相互独立，交易所凭据不会发送给模型。</p></div></section>
-            {options.authorization&&<section id="pref-关于" tabIndex={-1}><img width="64" height="64" src={appLogo} alt="MoneyAgent"/><h2>关于 MoneyAgent</h2><p>版本 0.14.0 · 体验版</p><p>策略演练只用模拟盘，不会操作真实账户。</p></section>}
+            {options.authorization&&<section id="pref-关于" tabIndex={-1}><img width="64" height="64" src={appLogo} alt="MoneyAgent"/><h2>关于 MoneyAgent</h2><p>版本 0.14.0 · 体验版</p><p>策略演练只用模拟盘，不会操作真实账户。</p><p>各平台的名称和标志归其所有者所有。MoneyAgent 与这些平台没有合作或从属关系。</p></section>}
           </div></div>}
         </main>}
       </div>
     </div>
+    {askReal&&<div className="tc-overlay"><section className="tc-dialog" role="dialog" aria-label="切换到实盘"><h2>查看实盘账户</h2><p>这一版还没有经过代码审查，请先用小额资金</p><p>此处仅查看真实账户，不会启动交易策略。</p><footer><button onClick={()=>ask(false)}>取消</button><button className="tc-primary" onClick={()=>{ask(false);showPaper(false);setEnvironment('live');setSelected('all');setManage('')}}>确认查看</button></footer></section></div>}
     {extra&&more&&<SourceDialog which={more} env={environment} call={extra} close={()=>setMore('')} guide={options.openGuide}/>}
     {wizard>0 && <div className="tc-overlay"><section className="tc-dialog" role="dialog" aria-modal="true" aria-labelledby="tc-wizard-title">
       <div className="tc-dialog-heading"><h2 id="tc-wizard-title">连接{wizard===1?(extra?'账户':'交易所'):names[input.venue].replace(/^[A-Za-z]/,' $&')}</h2>
