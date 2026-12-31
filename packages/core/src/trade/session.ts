@@ -24,7 +24,7 @@ export class Session{
  private checked=0
  private stale=true
  private next=0
- constructor(private db:Ledger,private live:boolean,private notify:(ref:string,message:string)=>void){
+ constructor(private db:Ledger,private live:boolean,private notify:(ref:string,message:string)=>void,private demo=false){
   this.broker=new TradeBroker(db,{
    time:Date.now,active:()=>this.licence.state()==='ACTIVE'&&!this.stale,
    enabled:g=>this.channels.has(binding(g)),
@@ -78,10 +78,17 @@ export class Session{
   return result
  }
  summary(){
-  return venues.map(platform=>({platform,ready:[] as Environment[],environments:[...this.channels.values()].filter(c=>c.platform===platform&&!this.db.get('stop/'+binding(c))).map(c=>c.environment)}))
+  return venues.map(platform=>({platform,ready:(this.demo&&platform==='binance'&&![...this.channels.values()].some(c=>c.platform===platform)?['demo']:[]) as Environment[],environments:[...this.channels.values()].filter(c=>c.platform===platform&&!this.db.get('stop/'+binding(c))).map(c=>c.environment)}))
  }
+ valid(){return this.licence.state()==='ACTIVE'&&this.licence.module('binance')}
+ restore(channel:Channel){
+  const k=binding(channel)
+  ensure(channel.environment==='demo'&&this.db.get<{phase:string}>('trial/'+k)?.phase==='done'&&!this.db.get('stop/'+k),'本机开通记录不一致')
+  this.channels.set(k,channel);this.stale=true
+ }
+ cancelTrial(channel:Channel){this.trials.delete(binding(channel));channel.destroy()}
  orders(id:string){
-  return this.db.rows(id).slice(-20).map(({id,intent,response,stamp})=>({id,purpose:intent.purpose,symbol:intent.symbol,at:stamp,state:response.state,filled:response.filled,average:response.avg}))
+  return this.db.rows(id).slice(-20).map(({id,intent,response,stamp})=>({id,purpose:intent.purpose,symbol:intent.symbol,at:stamp,state:response.state,filled:response.filled,average:response.avg,fee:response.fee,external:response.external,child:response.childId}))
  }
  async control(x:{op:string;value:unknown}){
   shape(x,'op value')
@@ -89,6 +96,17 @@ export class Session{
    case 'ticket':this.licence.update(x.value as Ticket);return true
    case 'status':return this.summary()
    case 'orders':ensure(typeof x.value==='string','策略编号无效');return this.orders(x.value)
+   case 'manage':{
+    const p=x.value as {op:'stop'|'close'|'cancel'|'changeStop';strategy:string;value?:string}
+    shape(p,'op strategy value')
+    return this.broker.manage(p.strategy,p.op,p.value)
+   }
+   case 'halt':return this.broker.halt()
+   case 'resume':ensure(this.valid()&&await this.poll(true),'请先核对');this.db.set('halt',false);return true
+   case 'history':return {halt:this.db.get('halt')===true,strategies:this.db.grants().reverse().slice(0,40).map(g=>({
+    id:g.strategy,platform:g.platform,environment:g.environment,symbol:g.symbol,stop:g.stop,takeProfit:g.takeProfit,
+    state:this.db.ended(g.strategy)?'已结束':this.db.getGrant(g.strategy).stopped?'已停止':'运行中',orders:this.orders(g.strategy)
+   }))}
    case 'wake':this.stale=true;return this.poll(true)
    case 'limits':{
     const p=x.value as {group:Group;limits:number[]}

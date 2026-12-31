@@ -1,4 +1,4 @@
-import {TradeSettings,type TradeClient} from './trade.js'
+import {TradeSettings,PlatformRecords,type TradeClient} from './trade.js'
 import {Connections,Mark} from './connections.js'
 import type {SourceId} from '../../core/src/registry.js'
 import {Lines} from './charts.js';
@@ -22,6 +22,7 @@ export interface AgentRect { x:number; y:number; width:number; height:number }
 export interface ShellOptions {
   trade?:TradeClient;
   authorization?:LicenseClient;
+  noticeMode?:(mode?:number)=>Promise<number>;
   testNotification?:()=>Promise<void>;
   onAgentLayout?: (rect:AgentRect, visible:boolean) => void;
   agentPane?: HTMLElement;
@@ -180,6 +181,8 @@ function ThsSection({call}:{call:NonNullable<NonNullable<ShellOptions['portal']>
 function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
   const [notes,setNotes]=useState(false),[focusId,setFocusId]=useState('');
   const [page, setPage] = useState<Page>('agent'); const [environment, setEnvironment] = useState<Environment>('live');
+
+
   const [view, setView] = useState<View>(empty); const [loading, setLoading] = useState(true);
   const [error, setError] = useState(''); const [manage,setManage] = useState('');
   const [busy, setBusy] = useState(false); const [wizard, setWizard] = useState(0);
@@ -230,6 +233,32 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
   const [testNote,setNotice]=useState('')
   useEffect(()=>{const go=()=>showPaper(true);window.addEventListener('ma:paper',go);return()=>window.removeEventListener('ma:paper',go)},[])
   const modal = !!(wizard || disconnect || more || chosen);
+  const [alertMode,setAlertMode]=useState(0)
+  const [alertResult,setAlertResult]=useState('')
+  const prefer=(mode?:number)=>void options.noticeMode?.(mode).then(v=>{
+    setAlertMode(v);setAlertResult((v&3)===1?'已允许':'')
+  }).catch(e=>setAlertResult(typeof e==='string'?e:'无法保存提醒偏好'))
+  useEffect(()=>{
+    if(page==='settings')prefer()
+  },[page])
+  useEffect(()=>{
+    let timer:number|undefined
+    const open=(e:Event)=>{
+      const id=(e as CustomEvent).detail
+      if(typeof id!=='string'||modal)return
+      setPage(id?'strategies':'events')
+      if(!id.startsWith('order-')){setFocusId(id);return}
+      window.clearInterval(timer)
+      let attempts=0
+      timer=window.setInterval(()=>{
+        const row=document.getElementById(id)
+        if(row||++attempts>=30)window.clearInterval(timer)
+        row?.scrollIntoView({block:'center'})
+      },100)
+    }
+    window.addEventListener('ma-notice',open)
+    return ()=>{window.removeEventListener('ma-notice',open);window.clearInterval(timer)}
+  },[modal])
   const pane = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLElement | null>(null);
   const [online,setOnline] = useState(navigator.onLine);
@@ -390,12 +419,13 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
       </header>
       {!online && <div className="tc-offline" role="status">当前离线。保留的数据可能已经过期，网络恢复后会重新校验。</div>}
       <div className="tc-stage">
-        {page==='agent'&&options.portal?.strategy&&<Drafts call={options.portal.strategy} go={k=>{setPicker(false);setPage("exchanges");if(k==="ths"||k==="ht"||k==="futu")choose(k)}}/>}
+        {page==='agent'&&options.portal?.strategy&&<Drafts trade={options.trade} call={options.portal.strategy} go={k=>{setPicker(false);setPage("exchanges");if(k==="ths"||k==="ht"||k==="futu")choose(k)}}/>}
         <div ref={pane} className="tc-agent" aria-hidden={page!=='agent' || modal}/>
         {page!=='agent' && <main className="tc-main" key={page}>
+          {(page==='strategies'||page==='events')&&options.trade&&<PlatformRecords client={options.trade} events={page==='events'}/>}
           {page==='events'&&options.portal?.strategy&&<PaperPanel view={page} call={options.portal.strategy} inbox={<WatchPanel page="events" call={options.portal.strategy} go={()=>setPage('agent')}/>}/>}
           {page==='strategies'&&options.portal?.strategy&&<WatchPanel focusId={focusId} page={page} call={options.portal.strategy} summary={<PaperPanel view={page} call={options.portal.strategy}/>} go={()=>setPage('agent')}/>}
-          {page==='settings'&&options.testNotification&&<div className="tc-tools"><button onClick={()=>{void options.testNotification!().then(()=>setNotice('已提交系统通知，请查看通知中心。'),()=>setNotice('系统未接收通知，请检查通知权限。'))}}>发送测试通知</button><span role="status">{testNote}</span></div>}
+          {page==='settings'&&options.testNotification&&<div className="tc-tools"><button onClick={()=>{void options.testNotification!().then(()=>setNotice('已按当前提醒方式发送。'),()=>setNotice('系统未接收通知，请检查通知权限。'))}}>发送测试通知</button><span role="status">{testNote}</span></div>}
           {error && !modal && <p role="alert" className="tc-error">{error}</p>}
           {showEnv && <div className="tc-toolbar">
             {page==='exchanges'?<span className="tc-muted">真实账户，只读。仅查看余额、持仓和挂单，不能下单。</span>:<div className="tc-segments" role="group" aria-label="查看环境">
@@ -452,7 +482,10 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
             {[...(options.trade?['交易']:[]),...(options.portal?.strategy?['限额','通用']:[]),...(options.portal?.ths?['数据源','网页版','刷新','模型']:options.portal?['网页版','刷新','模型']:['刷新','模型']),...(options.authorization?['授权','关于']:[])].map(v=><button key={v} aria-pressed={section===v} onClick={()=>{setSection(v);const target=document.getElementById('pref-'+v);target?.focus({preventScroll:true});target?.scrollIntoView({block:'start'});}}>{v}</button>)}
           </aside><div>
             {options.trade&&<TradeSettings client={options.trade}/>}
-            <section tabIndex={-1} id="pref-通用"><h2>通用</h2><div className="kv7"><span>时区</span><strong>{Intl.DateTimeFormat().resolvedOptions().timeZone}</strong></div><div className="kv7"><span>提醒方式</span><strong>右上角通知与记录</strong></div><div className="kv7"><span>策略运行方式</span><strong>仅模拟盘</strong></div><p>交易所连接与模型设置独立管理。</p></section>
+            <section tabIndex={-1} id="pref-通用"><h2>通用</h2>{options.noticeMode&&<div className="kv7">
+      <label>提醒方式 <select value={alertMode%4} onChange={e=>prefer((alertMode&4)+Number(e.target.value))}><option value="0">悬浮提醒</option><option value="1">系统通知</option><option value="2">只显示角标</option></select></label>
+      <label><input type="checkbox" checked={!(alertMode&4)} onChange={()=>prefer(alertMode^4)}/>紧急提醒播放声音</label>
+      <span role="status">{alertResult}</span></div>}<div className="kv7"><span>时区</span><strong>{Intl.DateTimeFormat().resolvedOptions().timeZone}</strong></div><div className="kv7"><span>提醒方式</span><strong>右上角通知与记录</strong></div><div className="kv7"><span>策略运行方式</span><strong>仅模拟盘</strong></div><p>交易所连接与模型设置独立管理。</p></section>
             {options.authorization&&<LicensePanel call={options.authorization} web={!!options.portal?.handoff}/>}
             {options.portal?.ths && <ThsSection call={options.portal.ths}/>}
             {options.portal?.strategy&&<PricePreferences call={options.portal.strategy}/>}

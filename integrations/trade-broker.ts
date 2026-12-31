@@ -1,42 +1,96 @@
-// The private stdin is created by the desktop host. No listener, shell or URL input.
-import {fstatSync} from 'node:fs'
+// The supervisor owns stdin. Secrets arrive only from the native helper on a separate FIFO.
+import {fstatSync,writeSync} from 'node:fs'
+import {Socket} from 'node:net'
 import {Session} from '../packages/core/src/trade/session.js'
 import {Ledger} from '../packages/core/src/trade/ledger.js'
-import {shape} from '../packages/core/src/trade/types.js'
+import {shape,LIVE_REVIEWED} from '../packages/core/src/trade/types.js'
+import {DesktopTrading} from '../packages/core/src/trade/desktop.js'
+import {direct,type Wire} from '../packages/core/src/trade/adapters/transport.js'
+import {ensure} from '../packages/core/src/market/metrics.js'
 
 declare const LIVE_TRADING:boolean
+declare const LOCAL_BINANCE_FIXTURE:string
 process.umask(0o077)
 if(process.execArgv.length||process.argv.length!==3||!fstatSync(0).isFIFO()||!fstatSync(1).isFIFO())process.exit(64)
 const emit=(x:unknown)=>process.stdout.write(JSON.stringify(x)+'\n')
-const app=new Session(new Ledger(process.argv[2]),LIVE_TRADING,(ref,message)=>emit({event:'notice',ref,message}))
-// This frame follows opening and locking the private ledger. No request,
-// order or account data is needed to tell the host it may begin querying.
+const fifo=(n:number)=>{try{return fstatSync(n).isFIFO()}catch{return false}}
+const demo=LIVE_TRADING&&fifo(14)&&fifo(15)
+const vault=demo?new Socket({fd:14,readable:true,writable:false}):undefined
+const db=new Ledger(process.argv[2])
+const app=new Session(db,LIVE_TRADING&&LIVE_REVIEWED,(ref,message)=>emit({event:'notice',ref,message}),demo)
+let wire:Wire=direct
+if(typeof LOCAL_BINANCE_FIXTURE!=='undefined'){
+ const base=LOCAL_BINANCE_FIXTURE
+ ensure(/^http:\/\/127\.0\.0\.1:[1-9]\d{3,4}$/.test(base))
+ wire=(r,s)=>{
+  const u=new URL(r.url)
+  ensure(u.origin==='https://demo-fapi.binance.com')
+  return direct({...r,url:base+u.pathname+u.search},s)
+ }
+}
+const desktop=new DesktopTrading(app,db,wire)
+let exchange=false
+async function receive(restore:boolean){
+ ensure(vault&&!exchange,'正在处理凭证')
+ exchange=true
+ try{
+  const data=await new Promise<Buffer>((resolve,reject)=>{
+   const parts:Buffer[]=[]
+   let total=0
+   const clear=()=>{clearTimeout(timer);vault.off('data',part);vault.pause();for(const b of parts)b.fill(0)}
+   const timer=setTimeout(()=>{clear();reject(Error())},120000)
+   function part(b:Buffer){
+    total+=b.length;parts.push(b)
+    if(total>16384){clear();reject(Error());return}
+    if(b.includes(10)){const v=Buffer.concat(parts);clear();resolve(v)}
+   }
+   vault.on('data',part);vault.resume()
+  })
+  try{
+   const value=JSON.parse(data.toString())
+   const result=await desktop.credentials(value,restore)
+   if(!restore)writeSync(15,Buffer.of(1))
+   return result
+  }finally{data.fill(0)}
+ }finally{exchange=false}
+}
 emit({event:'ready',protocol:1})
-const timer=setInterval(()=>void app.poll().catch(()=>emit({event:'unavailable'})),1000)
+let last=0
+const timer=setInterval(()=>void app.poll().catch(()=>{if(Date.now()-last>30000){last=Date.now();emit({event:'unavailable'})}}),1000)
 async function dispatch(line:string){
  let seq=0
  try{
   const x=JSON.parse(line)
   shape(x,'seq op value')
-  if(!Number.isSafeInteger(x.seq)||x.seq<1)throw Error()
+  ensure(Number.isSafeInteger(x.seq)&&x.seq>0)
   seq=x.seq
-  const data=x.op==='intent'?await app.intent(x.value):await app.control({op:x.op,value:x.value})
+  let data
+  if(['status','orders','ticket','wake'].includes(x.op))data=await app.control({op:x.op,value:x.value})
+  else{
+   ensure(demo&&x.op==='desktop')
+   const {op,body}=x.value
+   if(op==='load'||op==='authorize')data=await receive(op==='load')
+   else{
+    data=await desktop.action(op,body)
+    if(op==='disable')writeSync(15,Buffer.of(2))
+   }
+  }
   emit({seq,data})
- }catch(e){
-  emit({seq,error:e instanceof Error&&/^[\u4e00-\u9fff，。、]{2,40}$/.test(e.message)?e.message:'交易请求已拒绝'})
- }
+ }catch(e){emit({seq,error:e instanceof Error&&/^[\u4e00-\u9fff，。、：]{2,48}$/.test(e.message)?e.message:'交易请求已拒绝'})}
 }
 let buffer=''
+const pending=new Set<Promise<void>>()
 process.stdin.setEncoding('utf8')
 try{
  for await(const chunk of process.stdin){
   buffer+=chunk
   let end
   while((end=buffer.indexOf('\n'))>=0){
-   if(end>16384)throw Error()
-   await dispatch(buffer.slice(0,end));buffer=buffer.slice(end+1)
+   ensure(end<=16384&&pending.size<128)
+   const job=dispatch(buffer.slice(0,end));buffer=buffer.slice(end+1)
+   pending.add(job);void job.finally(()=>pending.delete(job))
   }
-  if(buffer.length>16384)throw Error()
+  ensure(buffer.length<=16384)
  }
 }catch{process.exitCode=65}
-finally{clearInterval(timer);app.close()}
+finally{clearInterval(timer);vault?.destroy();await Promise.allSettled(pending);app.close()}

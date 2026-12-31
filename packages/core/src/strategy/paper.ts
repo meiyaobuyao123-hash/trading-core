@@ -487,6 +487,7 @@ export class Paper{
       const row=this.book.get(d.id,'strategies');if(row.rev!==d.rev)return;
       const message=e instanceof Error?e.message:'';
       if(!pricing&&!/模拟发单过快|超出确认本金|备用币不足|网格需要核对/.test(message)){
+       if(row.state==='需要你处理'&&row.next==='程序错误，已暂停')return;
        row.state='需要你处理';row.next='程序错误，已暂停';row.paper.orders=[];row.paper.disputed=true;
        this.book.log(row.id,'模拟盘','程序错误，已暂停');
        this.alert(row,row.next);this.save(row);return

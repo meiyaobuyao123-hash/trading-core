@@ -127,6 +127,31 @@ export class Strategy{
     d.state='已放弃';d.next='不用操作';d.rev++;
     this.book.tx(()=>this.book.save(d));return this.response(d)
   }
+  // Private supervisor-only operations. Neither method is exposed in the model tool list.
+  tradeDraft(id:string,rev:number){
+    this.access?.require('create')
+    const d=this.book.get(id),f=d.fields
+    ensure(liveDraft(d)&&d.rev===rev&&Date.now()-d.changed<86400000&&!d.missing?.length&&
+      d.kind==='order'&&f.kind==='single'&&f.market==='perp'&&(!d.executionPlatform||d.executionPlatform==='binance')&&
+      ['open_long','open_short'].includes(f.action)&&!d.replaces&&f.stopLossPrice,'请核对合约、金额和止损价')
+    ensure(!f.stopLossPct&&!f.takeProfitPct&&(!f.amountType||f.amountType==='margin'||f.leverage===1),'请明确本金和保护价')
+    return {draft:id,rev,symbol:f.symbol,action:f.action,amount:String(f.amount),leverage:f.leverage??1,
+     stop:String(f.stopLossPrice),orderType:f.orderType,...(f.takeProfitPrice?{takeProfit:String(f.takeProfitPrice)}:{}),
+     ...(f.orderType==='limit'?{price:String(f.limitPrice)}:{})}
+  }
+  async issueTrade(id:string,rev:number,proposal:import('../trade/types.js').Intent){
+    const d=this.tradeDraft(id,rev),row=this.book.get(id)
+    ensure(proposal.symbol===d.symbol&&proposal.strategy===id&&proposal.version===rev&&proposal.purpose==='open'&&
+     proposal.orderType===d.orderType&&proposal.side===(d.action==='open_long'?'buy':'sell'),'策略与草稿不匹配')
+    const {LivePort}=await import('./ports.js')
+    let sent
+    const port=new LivePort(async intent=>{sent=intent;return {state:'recorded',filled:'0',avg:'0',fee:'0'}})
+    this.tradeDraft(id,rev)
+    row.state='平台委托待核对';row.rev++;row.next='请在交易策略中核对平台状态'
+    this.book.tx(()=>this.book.save(row))
+    await port.submit({...proposal,strategy:id,version:rev,symbol:d.symbol,side:d.action==='open_long'?'buy':'sell',purpose:'open'})
+    return sent
+  }
   async control(input:Fields){
     this.access?.require(input.op);
     this.book.daily();

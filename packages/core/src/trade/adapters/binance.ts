@@ -13,7 +13,7 @@ const access=[
  'POST /fapi/v1/marginType','POST /fapi/v1/leverage'
 ]
 type Params=Record<string,string>
-type Config={live:boolean;api:string;secret:Buffer;pair:string;grid:string;orderTypes:string[];maxWeight:number;maxOrders:number}
+type Config={windows?:Record<string,number>;live:boolean;api:string;secret:Buffer;pair:string;grid:string;orderTypes:string[];maxWeight:number;maxOrders:number}
 export function signBinance(data:string,c:Pick<Config,'secret'|'live'>){
  if(!c.live)return createHmac('sha256',c.secret).update(data).digest('hex')
  ensure(c.secret.length===32,'签名材料无效')
@@ -33,7 +33,7 @@ export class Binance extends BoundVenue{
   super(ctx,wire)
   ensure(/^[A-Z0-9]{2,22}USDT$/.test(c.pair)&&c.maxWeight>0&&c.maxOrders>0)
  }
- private async request(method:Request['method'],path:string,params:Params,signal=AbortSignal.timeout(8000),priority=false){
+ async request(method:Request['method'],path:string,params:Params,signal=AbortSignal.timeout(8000),priority=false){
   const now=this.ctx.time()
   ensure(this.blockUntil<=now&&(priority||this.slowUntil<=now),'平台限流')
   const futures=path.startsWith('/fapi/')
@@ -48,21 +48,28 @@ export class Binance extends BoundVenue{
    throw Error('平台限流')
   }
   for(const [k,v] of r.headers.entries()){
-   if((k.startsWith('x-mbx-used-weight')&&+v>=this.c.maxWeight*0.6)||(k.startsWith('x-mbx-order-count')&&+v>=this.c.maxOrders*0.6))this.slowUntil=now+60000
+   const match=/^x-mbx-(used-weight|order-count)-(\d+)([smhd])$/.exec(k.toLowerCase())
+   if(!match)continue
+   const window=match[2]+match[3],cap=this.c.windows?.[match[1]+'-'+window]??
+    (match[1]==='used-weight'&&window==='1m'?this.c.maxWeight:match[1]==='order-count'&&window==='10s'?this.c.maxOrders:undefined)
+   if(cap&&+v>=cap*0.6){
+    const width=+match[2]*({s:1000,m:60000,h:3600000,d:86400000}[match[3]]!)
+    this.slowUntil=Math.max(this.slowUntil,now+width-now%width)
+   }
   }
   if(r.status===400&&r.body?.code===-2013&&method==='GET'&&['/api/v3/order','/fapi/v1/order','/fapi/v1/algoOrder'].includes(path))return null
   if(r.status===400&&path==='/fapi/v1/marginType'&&r.body?.code===-4046)return {}
   ensure(r.status===200&&r.body&&!(r.body.code<0),'结果待查询')
   return r.body
  }
- async verify(sample:{quantity:string;price:string}){
+ async verify(sample:{quantity:string;price:string},perpOnly=false){
   this.ready=false
   if(this.c.live)checkBinance(await this.request('GET','/sapi/v1/account/apiRestrictions',{}))
   const position=await this.request('GET','/fapi/v1/positionSide/dual',{})
   const margin=await this.request('GET','/fapi/v1/multiAssetsMargin',{})
   ensure(position.dualSidePosition===false&&margin.multiAssetsMargin===false,'请先改为单向持仓和单币种保证金')
   number(sample.quantity);number(sample.price)
-  await this.request('POST','/api/v3/order/test',{symbol:this.c.pair,quantity:sample.quantity,price:sample.price,type:'LIMIT',side:'BUY',timeInForce:'GTC'})
+  await this.request('POST',perpOnly?'/fapi/v1/order/test':'/api/v3/order/test',{symbol:this.c.pair,quantity:sample.quantity,price:sample.price,type:'LIMIT',side:'BUY',timeInForce:'GTC'})
   this.ready=true
  }
  private check(g:Grant){
@@ -127,7 +134,7 @@ export class Binance extends BoundVenue{
  }
  private parse(x:any,algo:boolean):Receipt{
   const state=algo?x.algoStatus:x.status,id=algo?x.algoId:x.orderId
-  if(algo&&state==='NEW')return receipt('pending',id,'0','0')
+  if(algo&&['NEW','TRIGGERING','TRIGGERED'].includes(state))return receipt('pending',id,'0','0')
   const qty=number(x.executedQty??'0',true)
   const avg=qty.gt(0)?(x.avgPrice??number(x.cummulativeQuoteQty).div(qty).toDP(18).toFixed()):'0'
   const map={NEW:'pending',PARTIALLY_FILLED:'partial',FILLED:'filled',CANCELED:'cancelled',EXPIRED:'expired',REJECTED:'rejected'} as const
@@ -138,7 +145,7 @@ export class Binance extends BoundVenue{
   this.check(g)
   const target=row.intent.purpose==='cancel'?this.target(g,row):row
   const algo=g.market==='perp'&&target.intent.purpose==='protect'
-  const params:Params={symbol:this.c.pair,[algo?'clientAlgoId':'origClientOrderId']:target.id}
+  const params:Params=algo?{clientAlgoId:target.id}:{symbol:this.c.pair,origClientOrderId:target.id}
   const x=await this.request('GET',g.market==='spot'?'/api/v3/order':algo?'/fapi/v1/algoOrder':'/fapi/v1/order',params,undefined,true)
   if(!x)return null
   const out=await this.decode(g,x,algo)
@@ -149,7 +156,7 @@ export class Binance extends BoundVenue{
   const i=row.intent,perp=g.market==='perp',symbol=this.c.pair,base=perp?'/fapi/v1/order':'/api/v3/order'
   if(i.purpose==='cancel'){
    const t=this.target(g,row),algo=perp&&t.intent.purpose==='protect'
-   const r=await this.request('DELETE',algo?'/fapi/v1/algoOrder':base,{symbol,[algo?'clientAlgoId':'origClientOrderId']:t.id},signal,true)
+   const r=await this.request('DELETE',algo?'/fapi/v1/algoOrder':base,algo?{clientAlgoId:t.id}:{symbol,origClientOrderId:t.id},signal,true)
    ensure(r.status==='CANCELED'||r.algoStatus==='CANCELED'||algo&&String(r.code)==='200','撤单未确认')
    return initial('cancelled')
   }

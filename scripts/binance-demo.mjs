@@ -1,0 +1,119 @@
+// Synthetic exchange, loopback only. No proxies or upstream connections.
+import {createServer} from 'node:http'
+import {createHmac,randomBytes} from 'node:crypto'
+import {createInterface} from 'node:readline'
+const key=randomBytes(24).toString('hex'), secret=randomBytes(32).toString('hex')
+const orders=new Map(),algos=new Map(),fills=new Map(),positions=new Map(),leverage=new Map(),isolated=new Set()
+let serial=101,event=0,fault='',price=2500,period='',mode=false
+const pack=(n)=>String(Number(n.toFixed(8)))
+const events=[]
+const conditional=x=>x.algoStatus==='NEW'
+const resting=x=>['NEW','PARTIALLY_FILLED'].includes(x.status)
+function trade(q,kind,avg=price){
+ const direction=q.side==='BUY'?1:-1,qty=Number(q.quantity),o=positions.get(q.symbol)||0
+ const f=kind==='empty'?0:kind==='partial'?Math.floor(qty*500)/1000:qty
+ const done=q.reduceOnly==='true'?(o*direction<0?Math.min(Math.abs(o),f):0):f
+ const orderId=serial++
+ const r={symbol:q.symbol,orderId,clientOrderId:q.newClientOrderId||'trigger'+orderId,origQty:q.quantity,
+  avgPrice:done?String(avg):'0',executedQty:pack(done),side:q.side,type:q.type,price:q.price||'0',reduceOnly:q.reduceOnly==='true',
+  status:done===qty?'FILLED':q.timeInForce==='GTC'?(done?'PARTIALLY_FILLED':'NEW'):'EXPIRED',timeInForce:q.timeInForce||'GTC',updateTime:Date.now()}
+ positions.set(q.symbol,Number(pack(o+direction*done)))
+ if(done)fills.set(orderId,[{orderId,id:serial++,symbol:q.symbol,qty:pack(done),price:pack(avg),commission:pack(done*avg*.0004),commissionAsset:'USDT',time:Date.now()}])
+ orders.set(r.clientOrderId,r)
+ return r
+}
+function trigger(){
+ for(const a of algos.values())if(conditional(a)){
+  const t=trade({...a,type:'MARKET'},'full',Number(a.triggerPrice)-.1)
+  a.algoStatus='FINISHED';a.actualOrderId=String(t.orderId);a.actualPrice=t.avgPrice;a.triggerTime=Date.now()
+ }
+}
+const server=createServer((req,res)=>{
+ function end(x,status=200,extra={}){
+  res.writeHead(status,{'Content-Type':'application/json','X-MBX-ORDER-COUNT-10S':'3','X-MBX-ORDER-COUNT-1D':'80',...extra})
+  res.end(JSON.stringify(x))
+ }
+ try{
+  const u=new URL(req.url,'http://localhost'),q=Object.fromEntries(u.searchParams),path=u.pathname
+  const symbol=q.symbol,now=Date.now(),method=req.method
+  const pub=['time','premiumIndex','ticker/24hr','exchangeInfo'].includes(path.slice(9))
+  if(!pub){
+   const sig=createHmac('sha256',secret).update(u.search.slice(1).split('&signature=')[0]).digest('hex')
+   if(req.headers['x-mbx-apikey']!==key||sig!==q.signature||Math.abs(now-Number(q.timestamp))>5000||q.recvWindow!=='5000')return end({code:-1022},400)
+  }else if(req.headers['x-mbx-apikey']||q.signature)return end({code:-2015},401)
+  events.push({path,method,type:q.type,side:q.side,when:now,reduce:q.reduceOnly==='true'})
+  if(fault==='rate'){fault='';return end({code:-1003},429,{'Retry-After':'1'})}
+  if(fault==='offline')return req.socket.destroy()
+  if(method==='GET'){
+   if(path==='/fapi/v1/time')return end({serverTime:now})
+   if(path==='/fapi/v1/exchangeInfo')return end({timezone:'UTC',serverTime:now,rateLimits:[
+      {rateLimitType:'REQUEST_WEIGHT',interval:'MINUTE',intervalNum:1,limit:2400},
+      {rateLimitType:'ORDERS',interval:'SECOND',intervalNum:10,limit:100},
+      {rateLimitType:'ORDERS',interval:'DAY',intervalNum:1,limit:200000}],
+    symbols:['ETHUSDT','BTCUSDT','SOLUSDT'].map(symbol=>({symbol,baseAsset:symbol.slice(0,-4),quoteAsset:'USDT',marginAsset:'USDT',
+    status:'TRADING',contractType:'PERPETUAL',orderTypes:['LIMIT','MARKET','STOP_MARKET'],filters:[
+     {filterType:'PRICE_FILTER',tickSize:'0.10'},{filterType:'LOT_SIZE',minQty:'0.001',maxQty:'10000',stepSize:'0.001'},
+     {filterType:'MIN_NOTIONAL',notional:'5'}]}))})
+   if(path==='/fapi/v1/ticker/24hr')return end({symbol,closeTime:now,lastPrice:String(price),quoteVolume:'55500000.5'})
+   if(path==='/fapi/v1/premiumIndex')return end({symbol,time:now,markPrice:String(price)})
+   if(path==='/fapi/v1/positionSide/dual')return end({dualSidePosition:mode})
+   if(path==='/fapi/v1/multiAssetsMargin')return end({multiAssetsMargin:false})
+   if(path==='/fapi/v3/account')return end({assets:[{asset:'USDT',walletBalance:'1000',availableBalance:fault==='low'?'0':'950',openOrderInitialMargin:'50'}]})
+   if(path==='/fapi/v3/positionRisk')return end(positions.get(symbol)?[{symbol,positionAmt:String(positions.get(symbol)),positionSide:'BOTH',markPrice:String(price),isolatedMargin:'10'}]:[])
+   if(path==='/fapi/v1/openOrders')return end([...orders.values()].filter(x=>x.symbol===symbol&&resting(x)))
+   if(path==='/fapi/v1/openAlgoOrders')return end([...algos.values()].filter(x=>x.symbol===symbol&&conditional(x)))
+   if(path==='/fapi/v1/userTrades')return end(fills.get(+q.orderId)??[])
+   if(path==='/fapi/v1/order'){
+    const row=q.orderId?[...orders.values()].find(x=>x.orderId===+q.orderId):orders.get(q.origClientOrderId)
+    return row?end(row):end({code:-2013},400)
+   }
+   if(path==='/fapi/v1/algoOrder')return algos.has(q.clientAlgoId)?end(algos.get(q.clientAlgoId)):end({code:-2013},400)
+  }
+  if(method==='POST'){
+   if(path==='/fapi/v1/order/test')return end({})
+   if(path==='/fapi/v1/marginType'&&q.marginType==='ISOLATED'){isolated.add(symbol);return end({code:200,msg:'success'})}
+   if(path==='/fapi/v1/leverage'){leverage.set(symbol,+q.leverage);return end({symbol,leverage:+q.leverage})}
+   if(!leverage.has(symbol)||!isolated.has(symbol))return end({code:-4047},400)
+   if(path==='/fapi/v1/order'){
+    if(orders.has(q.newClientOrderId))return end({code:-4116},400)
+    const crosses=q.type==='MARKET'||(q.side==='BUY'?+q.price>=price:+q.price<=price)
+    const row=trade(q,crosses?(fault==='partial'?'partial':'full'):'empty')
+    if(fault==='lost'){fault='';return end({msg:'Unknown error'},503)}
+    if(fault==='partial')fault=''
+    return end(row)
+   }
+   if(path==='/fapi/v1/algoOrder'&&q.type==='STOP_MARKET'&&q.reduceOnly==='true'&&q.workingType==='MARK_PRICE'){
+    if(fault==='noStop')return end({code:-2021},400)
+    const row={algoId:serial++,clientAlgoId:q.clientAlgoId,symbol,side:q.side,quantity:q.quantity,triggerPrice:q.triggerPrice,reduceOnly:true,algoStatus:'NEW',createTime:now}
+    algos.set(row.clientAlgoId,row);return end(row)
+   }
+  }
+  if(method==='DELETE'){
+   if(path==='/fapi/v1/order'){
+    const r=orders.get(q.origClientOrderId)
+    if(r&&resting(r)){r.status='CANCELED';return end(r)}
+   }
+   if(path==='/fapi/v1/algoOrder'){
+    const r=algos.get(q.clientAlgoId)
+    if(r&&conditional(r)){r.algoStatus='CANCELED';return end({code:'200',msg:'success'})}
+   }
+   return end({code:-2011},400)
+  }
+  end({code:-1000},404)
+ }catch{end({code:-1000},500)}
+})
+server.listen(0,'127.0.0.1',()=>{
+ const answer=x=>process.stdout.write(JSON.stringify(x)+'\n')
+ answer({port:server.address().port})
+ // Auth material is random per process and handed to the synthetic native helper via pipe only.
+ createInterface({input:process.stdin}).on('line',line=>{
+  const p=JSON.parse(line)
+  if(p.op==='fixture')return answer({api:key,secret})
+  if(p.op==='trigger')trigger()
+  if(p.op==='fault')fault=p.kind
+  if(p.op==='mode')mode=p.dual
+  if(p.op==='position')positions.set('ETHUSDT',p.size)
+  answer({events,positions:Object.fromEntries(positions),open:[...orders.values()].filter(resting).length,
+   protected:[...algos.values()].filter(conditional).map(x=>x.quantity),trades:fills.size})
+ }).on('close',()=>{server.closeAllConnections();server.close()})
+})

@@ -35,7 +35,10 @@ export interface Venue {
  cancelOrphan?(g:Grant,id:string):Promise<void>
 }
 export const group=(g:Grant):Group=>g.market==='spot'||g.market==='perp'?'crypto':g.market
-export const day=(ms:number)=>new Date(ms+28800000).toISOString().slice(0,10)
+export const day=(ms:number)=>{
+ const d=new Date(ms)
+ return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')
+}
 export const number=(v:unknown,zero=false)=>{
  ensure(typeof v==='string'&&/^(0|[1-9]\d{0,15})(\.\d{1,18})?$/.test(v)&&(zero||+v>0),'数量或价格无效')
  return new D(v)

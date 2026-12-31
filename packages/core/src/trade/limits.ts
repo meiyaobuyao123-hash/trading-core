@@ -1,3 +1,5 @@
+// Personal preview: demo enrollment only, never selected by an environment variable.
+export const LIVE_REVIEWED=false
 export const venues=['hyperliquid','binance','okx','futu','fund'] as const
 export type Platform=typeof venues[number]
 export type Environment='live'|'demo'

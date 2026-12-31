@@ -125,6 +125,11 @@ if(process.argv[2]){
       seq=message.seq;
       ensure(Number.isSafeInteger(seq)&&seq>0);
       ensure(engine,'策略数据库不可用，请先核对备份');
+      if(message.input.op==='tradeDraft'||message.input.op==='issueTrade'){
+        const {op,id,rev,proposal}=message.input
+        const result=op==='tradeDraft'?engine.tradeDraft(id,rev):await engine.issueTrade(id,rev,proposal)
+        process.stdout.write(JSON.stringify({seq,result})+'\n');return
+      }
       if(message.input.op==='dismissCard'){sessions?.finish(message.input.id);process.stdout.write(JSON.stringify({seq,result:{ok:true}})+'\n');return}
       if(message.input.op==='chooseBinance'||message.input.op==='toggleSource'&&engine.book.get(message.input.id).fields.source!=='binance'){
         const status=await catalog.call('status',{}).catch(()=>null)

@@ -21,6 +21,8 @@ try{
   const frames=r.stdout.trim().split('\n').map(line=>JSON.parse(line))
   assert.deepEqual(frames.shift(),{event:'ready',protocol:1})
   assert.equal(frames.length,inputs.length)
+  frames.sort((a,b)=>a.seq-b.seq)
+  assert.deepEqual(frames.map(v=>v.seq),inputs.map((_,j)=>j+1))
   assert.equal(frames[0].data.length,5)
   assert(frames[0].data.every(x=>x.environments.length===0))
   assert(frames.slice(1,-1).every(x=>x.error))

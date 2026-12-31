@@ -22,8 +22,8 @@ if(process.env.MA_PERSONAL_BUILD==='1'&&!process.env.MONEYAGENT_SALE){
  }
 }
 await Promise.all([
-  build({...common,entryPoints:['integrations/trade-broker.ts'],outfile:'dist/trade-broker.mjs',platform:'node',
-    define:{LIVE_TRADING:JSON.stringify(process.env.MA_PERSONAL_BUILD==='1'&&!process.env.MONEYAGENT_SALE&&process.env.LIVE_TRADING==='1')}}),
+  build({...common,minifySyntax:true,entryPoints:['integrations/trade-broker.ts'],outfile:'dist/trade-broker.mjs',platform:'node',
+    define:{LOCAL_BINANCE_FIXTURE:'undefined',LIVE_TRADING:JSON.stringify(process.env.MA_PERSONAL_BUILD==='1'&&!process.env.MONEYAGENT_SALE&&process.env.LIVE_TRADING==='1')}}),
   build({...common,entryPoints:['packages/core/src/registry.ts'],outfile:'dist/source-registry.mjs',platform:'node'}),
   build({ ...common, minifySyntax:true, define:{PERSONAL_RUNTIME:'true'},entryPoints:['integrations/data-broker.ts'], outfile:'dist/data-personal.mjs',platform:'node',packages:'external'}),
   build({ ...common, entryPoints: ['integrations/data-broker.ts'], outfile: 'dist/data-broker.mjs', platform: 'node', packages:'external' }),
