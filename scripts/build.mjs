@@ -1,5 +1,6 @@
 import { build } from 'esbuild';
-import { mkdir, copyFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { readFile, mkdir, copyFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -33,7 +34,15 @@ await Promise.all([
 ]);
 if (process.platform === 'darwin') {
   await mkdir(path.join(root, '.build/clang'), { recursive: true });
-  execFileSync('/usr/bin/xcrun', ['swiftc','-O','-module-cache-path',path.join(root,'.build/clang'),path.join(root,'native/provider-helper.swift'),'-o',path.join(root,'dist/provider-helper')],{stdio:'inherit'});
+  // 个人版沿用已发布的钥匙串访问者，禁止构建时自动生成新身份。
+  const hash=async p=>createHash('sha256').update(await readFile(p)).digest('hex');
+  const pin=path.join(root,'.build/pinned/provider-helper');
+  const dest=path.join(root,'dist/provider-helper');
+  const want='1c7a30c0175e336a393681436a7f4bd6696d25a84ceb269ff7adbae61a808691';
+  if(await hash(path.join(root,'native/provider-helper.swift'))!=='7674fd8df82ab38bf3216712bfc03795ba203ea1e8e82a49318a7bda89772fdb') throw Error('数据源助手变更需要评审');
+  if(await hash(pin)!==want) throw Error('数据源助手未封存或指纹不符');
+  await copyFile(pin,dest);
+  if(await hash(dest)!==want) throw Error('数据源助手复制失败');
   execFileSync('/usr/bin/xcrun', ['swiftc','-O','-module-cache-path',path.join(root,'.build/clang'),path.join(root,'native/data-helper.swift'),'-o',path.join(root,'dist/data-helper')],{stdio:'inherit'});
   execFileSync('/usr/bin/xcrun', ['swiftc', '-O', '-module-cache-path', path.join(root, '.build/clang'),
     path.join(root, 'native/exchange-helper.swift'), '-o', path.join(root, 'dist/exchange-helper')], { stdio: 'inherit' });
