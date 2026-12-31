@@ -2,7 +2,7 @@ import Decimal from 'decimal.js'
 import {createHmac} from 'node:crypto'
 import {ensure} from '../../market/metrics.js'
 import {initial,resting,number,type Grant,type Order,type Receipt} from '../types.js'
-import {BoundVenue,route,receipt,type Context,type Wire} from './transport.js'
+import {AccountUnavailable,BoundVenue,route,receipt,type Context,type Wire} from './transport.js'
 const allowed=[
  ...['public/time','public/instruments','account/config','account/balance','account/positions','account/trade-fee','account/leverage-info','trade/order','trade/orders-pending','trade/orders-history','trade/fills','trade/order-algo','trade/orders-algo-pending','trade/orders-algo-history'].map(x=>'GET /api/v5/'+x),
  ...['account/set-leverage','trade/order','trade/cancel-order','trade/order-algo','trade/cancel-algos'].map(x=>'POST /api/v5/'+x)
@@ -18,7 +18,7 @@ export class Okx extends BoundVenue{
  constructor(ctx:Context,private c:Config,wire?:Wire){
   super(ctx,wire);ensure(/^[A-Z0-9]{1,22}-USDT(-SWAP)?$/.test(c.symbol))
  }
- private async request(method:'GET'|'POST',path:string,obj:any,signal=AbortSignal.timeout(8000),expires?:number){
+ async request(method:'GET'|'POST',path:string,obj:any,signal=AbortSignal.timeout(8000),expires?:number,many=false){
   const base=route('https://www.okx.com',path,method,allowed)
   const now=this.ctx.time(),ts=new Date(now).toISOString()
   const qs=method==='GET'&&Object.keys(obj).length?'?'+new URLSearchParams(obj).toString():''
@@ -29,7 +29,10 @@ export class Okx extends BoundVenue{
   if(!this.c.live)headers['x-simulated-trading']='1'
   if(expires)headers.expTime=String(expires)
   const r=await this.wire({method,url:base+qs,headers,body},signal)
+  if(r.status===401||['50101','50105','50110','50113','50114','50119'].includes(r.body?.code))throw new AccountUnavailable()
   ensure(r.status===200,'平台响应待核对')
+  if(many){ensure(r.body.code==='0'&&Array.isArray(r.body.data));return r.body.data}
+  if(method==='POST'&&r.body.code==='1'&&r.body.data?.length===1&&/^\d+$/.test(r.body.data[0].sCode)&&r.body.data[0].sCode!=='0')return {refused:true}
   if(method==='GET'&&r.body.code==='51603'&&path.startsWith('/api/v5/trade/order'))return null
   ensure(r.body.code==='0'&&Array.isArray(r.body.data)&&r.body.data.length>0,'平台未确认')
   this.c.lastUse=now
@@ -77,6 +80,7 @@ export class Okx extends BoundVenue{
    actual=await this.request('GET','/api/v5/trade/order',{instId:this.c.symbol,ordId:childId})
    ensure(actual&&String(actual.ordId)===childId,'实际委托编号不匹配')
   }
+  if(sl&&data.state==='live')return row===target?receipt('pending',data.algoId,'0','0'):initial('unknown')
   ensure(Object.hasOwn(map,actual.state),'等待核实实际成交')
   if(row!==target)return initial(actual.state==='canceled'?'cancelled':'unknown')
   const qty=number(actual.accFillSz||'0',true).mul(g.market==='perp'?this.c.ctVal:1)
@@ -89,7 +93,8 @@ export class Okx extends BoundVenue{
    ensure(currency&&this.ctx.feeRate,'手续费币种不明')
    fee=fee.mul(number(await this.ctx.feeRate(currency)))
   }
-  return {...receipt(map[actual.state as keyof typeof map],sl?data.algoId:actual.ordId,qty.toFixed(),actual.avgPx||'0',fee.toFixed()),
+  const state=actual.state==='canceled'&&target.intent.tif==='IOC'&&qty.gt(0)?'expired':map[actual.state as keyof typeof map]
+  return {...receipt(state,sl?data.algoId:actual.ordId,qty.toFixed(),actual.avgPx||'0',fee.toFixed()),
     ...(childId?{childId}:{}),...(currency?{feeCurrency:currency}:{}),...(base&&target.intent.side==='buy'?{baseFee:raw.toFixed()}:{} )}
  }
  async place(g:Grant,row:Order,signal:AbortSignal):Promise<Receipt>{
@@ -105,7 +110,7 @@ export class Okx extends BoundVenue{
   }
   const base={instId,tdMode:perp?'isolated':'cash',side:i.side,sz:perp?contracts(i.qty,this.c):i.qty,...(perp&&i.purpose!=='open'?{reduceOnly:true}:{})}
   const sl=i.purpose==='protect'
-  const args=sl?{...base,algoClOrdId:row.id,ordType:'conditional',slTriggerPx:i.price,slTriggerPxType:perp?'mark':'last',slOrdPx:'-1'}:
+  const args=sl?{...base,algoClOrdId:row.id,...(g.takeProfit&&!perp?{ordType:'oco',tpTriggerPx:g.takeProfit,tpTriggerPxType:'last',tpOrdPx:'-1'}:{ordType:'conditional'}),slTriggerPx:i.price,slTriggerPxType:perp?'mark':'last',slOrdPx:'-1'}:
    {...base,clOrdId:row.id,ordType:resting(g,i)?'limit':'ioc',px:i.price}
   const ack=await this.request('POST',sl?'/api/v5/trade/order-algo':'/api/v5/trade/order',args,signal,expires)
   if(ack.refused)return initial('rejected')

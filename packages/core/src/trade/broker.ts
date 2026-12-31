@@ -298,7 +298,7 @@ export class TradeBroker{
   ensure(r.state==='cancelled'&&this.db.find(stop.id)?.response.state==='cancelled','止损撤销未确认')
  }
  private settleRemainder(g:Grant,step:string){
-  if(g.market!=='spot'||g.platform!=='binance')return false
+  if(g.market!=='spot'||!['binance','okx'].includes(g.platform))return false
   const qty=this.position(g).qty,rows=this.db.rows(g.strategy)
   if(!qty.gt(0)||qty.gte(step)||!rows.every(r=>closed(r.response.state))||
     !rows.some(r=>['protect','reduce'].includes(r.intent.purpose)&&number(r.response.filled,true).gt(0)))return false

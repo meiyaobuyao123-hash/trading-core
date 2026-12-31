@@ -43,7 +43,7 @@ export function TradeSettings({client}:{client:TradeClient}){
  const count=rows.filter(x=>x.environments.length).length
  return <section id="pref-交易" tabIndex={-1} className="trade15">
  <header><h2>交易</h2><span>已开通 {count} / 5 个平台</span>{!!count&&<button disabled={busy} onClick={()=>{if(confirm('停止全部新订单，撤销开仓挂单并保留止损。删除凭证后本机不能再撤单。'))void run('disable','all')}}>停用全部交易</button>}</header>
- <article>{rows.map(row=><main key={row.platform}><Mark id={row.platform}/><span><b>{sources[row.platform].name}</b><small>{detail[row.platform]}</small></span>
+ <article>{rows.map(row=><main data-trade-platform={row.platform} key={row.platform}><Mark id={row.platform}/><span><b>{sources[row.platform].name}</b><small>{detail[row.platform]}</small></span>
  <span>{row.environments.length?row.environments.map(mode).join('、'):'未开通'}</span>
  {row.ready.length||row.environments.length?<button onClick={()=>{select(row.platform);go(0);environment(row.ready[0]??row.environments[0]);setTradeMessage('')}}> {row.phase==='verified'?'继续开通':row.phase==='deleting'?'继续停用':row.environments.length?'管理':'开通'} </button>:<small>后续版本提供</small>}</main>)}
  <main><Mark id="ths"/><span><b>同花顺 A 股</b><small>没有面向个人的下单接口，仅提供行情与提醒</small></span><span>仅行情</span></main></article>
@@ -70,7 +70,7 @@ export function OrderReview({client,review,onDone}:{client:TradeClient;review:Re
   if(locked.current)return
   locked.current=true;set('正在提交')
   const timer=setTimeout(()=>set('正在核对结果'),10000)
-  try{const r=await client('confirm',{hash:review.hash});if(r?.done)onDone?.();if(r?.state)update(r);else set('正在核对结果')}
+  try{const r=await client('confirm',{hash:review.hash,platform:review.platform,environment:review.environment});if(r?.done)onDone?.();if(r?.state)update(r);else set('正在核对结果')}
   catch{set('正在核对结果，请到平台核实，不要重复提交')}finally{clearTimeout(timer)}
  }
  const fund=review.platform==='fund',complete=!fund||(review.agreements?.length===3&&review.agreements.every(s=>/^https:\/\/trade\.5ifund\.com\//.test(s)))
@@ -86,26 +86,37 @@ export function OrderStatus({report:r}:{report:Report}){
  return <article role="status" className="trade15-card"><strong>{labels[r.state]??'等待核实'}</strong><h2>{r.symbol}</h2><p>成交数量 {r.quantity}　成交均价 {r.price}</p><p>{r.stop}</p></article>
 }
 
-export function PlatformOrder({client,draft,rev,spot}:{client:TradeClient;spot?:boolean;draft:string;rev:number}){
+export function PlatformOrder({client,draft,rev,spot,requested,source}:{client:TradeClient;requested?:string;source?:string;spot?:boolean;draft:string;rev:number}){
  const [card,review]=useState<any>(),[tradeNotice,note]=useState(''),[busy,lock]=useState(false)
+ const [channels,setChannels]=useState<Platform[]>([])
+ const [choice,choose]=useState<Platform>()
+ useEffect(()=>{
+  let active=true
+  client('status').then((rows:State[])=>{if(active)setChannels(rows.filter(s=>s.environments.includes('demo')&&(!requested||requested===s.platform)).map(s=>s.platform))}).catch(()=>{if(active)note('无法核对开通状态')})
+  return ()=>{active=false}
+ },[client,requested])
+ const platform=choice??channels.find(p=>p===source)??channels[0]
+ const name=platform?sources[platform].name:''
  const pending=useRef(false)
  async function run(op:'preview'|'submit'){
   if(pending.current)return
-  pending.current=true;lock(true);note(spot?'正在核对币安现货':'正在核对币安合约')
+  pending.current=true;lock(true);note('正在核对'+name+(spot?'现货':'合约'))
   try{
-   const data=await client(op,{platform:'binance',environment:'demo',draft,rev,hash:card?.hash})
+   const data=await client(op,{platform,environment:'demo',draft,rev,hash:card?.hash})
    if(op==='preview'){review(data);note('报价有效期最多 10 秒。过期请重新检查。')}
    else{review(undefined);note(labels[data.state]??'请核对平台订单')}
   }catch(e){review(undefined);note(typeof e==='string'?e:'请检查开通状态和最新草稿，勿重复提交')}
   finally{pending.current=false;lock(false)}
  }
+ if(!platform)return <p>{tradeNotice||'请先在设置的交易中开通'+(requested?sources[requested as Platform]?.name??'指定平台':'平台模拟')}</p>
  return <div className="trade15-card">
-  <b>币安 · {spot?'现货':'U 本位合约'}</b> <strong className="demo">平台模拟</strong>
+  <b>{name}{!requested&&!choice?'（默认）':''} · {spot?'现货':'U 本位合约'}</b> <strong className="demo">平台模拟</strong>
+  {channels.length>1&&<select aria-label="下单平台" disabled={busy} value={platform} onChange={e=>{choose(e.target.value as Platform);review(undefined);note('请重新核对')}}>{channels.map(p=><option key={p} value={p}>{sources[p].name}</option>)}</select>}
   {card&&<><h3>{card.symbol} · {card.summary}</h3><p>价格 {card.price} · 名义 {card.cost}</p>
-   <p>止损在币安，{card.stop}。预计损失 {card.loss}。</p><p>{card.maximum}</p>
+   <p>止损在{name}，{card.stop}。预计损失 {card.loss}。</p><p>{card.maximum}</p>
    {card.takeProfit&&<p>止盈 {card.takeProfit}</p>}{card.warning&&<p>{card.warning}</p>}</>}
   <p role="status">{tradeNotice}</p>
-  <button className="tc-primary" disabled={busy} onClick={()=>void run(card?'submit':'preview')}>{card?'确认在币安模拟下单':'核对平台模拟单'}</button>
+  <button className="tc-primary" disabled={busy} onClick={()=>void run(card?'submit':'preview')}>{card?'确认在'+name+'模拟下单':'核对平台模拟单'}</button>
   {!LIVE_REVIEWED&&<button disabled>实盘 · 完成代码复查后开放</button>}
  </div>
 }
@@ -126,7 +137,7 @@ export function PlatformRecords({client,events}:{client:TradeClient;events:boole
   {data.unverified&&<p role="alert">需要你处理 · 账户验证失败，已暂停开仓。下方是上次核对时的成交与挂单，止损状态可能已变化。请在平台核对持仓、挂单和保护单，并检查凭证、权限及 IP 限制。</p>}
   {warning&&<p role="alert">{warning}</p>}
   {data.strategies.map((s:any)=><details key={s.id} id={'order-'+s.id} open>
-   <summary>{s.symbol} · 币安{s.market==='spot'?'现货':'合约'} · {s.state} · 止损 {s.stop}</summary>
+   <summary>{s.symbol} · {sources[s.platform as Platform].name}{s.market==='spot'?'现货':'合约'} · {s.state} · 止损 {s.stop}</summary>
    {s.remainder&&<p>未卖出的零头 {s.remainder} {s.symbol} 低于交易步长，仍在平台账户。</p>}
    {s.orders.map((r:any)=><p key={r.id}>{({open:'开仓',cancel:'撤单',protect:'止损',reduce:'减仓'} as Record<string,string>)[r.purpose]} · {labels[r.state]}　{r.filled} @ {r.average}　手续费 {r.fee} USDT{r.baseFee&&'（已折算，实际扣 '+r.baseFee+' '+s.symbol+'）'}
     {r.purpose==='open'&&['pending','partial'].includes(r.state)&&!events&&<button disabled={busy} onClick={()=>void control('manage',{strategy:s.id,op:'cancel',value:r.id},'撤销这笔挂单？')}>撤单</button>}</p>)}

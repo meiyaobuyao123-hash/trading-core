@@ -90,10 +90,15 @@ export class Session{
   return result
  }
  summary(){
-  const phase=this.db.get<{phase:string}>('connection/binance/demo')?.phase
-  return venues.map(platform=>({platform,...(this.demo&&platform==='binance'&&['verified','deleting'].includes(phase??'')?{phase}:{}),ready:(this.demo&&platform==='binance'&&![...this.channels.values()].some(c=>c.platform===platform)?['demo']:[]) as Environment[],environments:[...this.channels.values()].filter(c=>c.platform===platform&&!this.db.get('stop/'+binding(c))).map(c=>c.environment)}))
+  return venues.map(platform=>{
+   const supported=this.demo&&['binance','okx'].includes(platform)
+   const phase=this.db.get<{phase:string}>('connection/'+platform+'/demo')?.phase
+   const bound=[...this.channels.values()].filter(c=>c.platform===platform&&!this.db.get('stop/'+binding(c)))
+   return {platform,...(supported&&['verified','deleting'].includes(phase??'')?{phase}:{}),
+    ready:(supported&&!bound.length?['demo']:[]) as Environment[],environments:bound.map(c=>c.environment)}
+  })
  }
- valid(){return this.licence.state()==='ACTIVE'&&this.licence.module('binance')}
+ valid(platform:Platform='binance'){return this.licence.state()==='ACTIVE'&&(platform!=='binance'||this.licence.module('binance'))}
  restore(channel:Channel){
   const k=binding(channel)
   ensure(channel.environment==='demo'&&this.db.get<{phase:string}>('trial/'+k)?.phase==='done'&&!this.db.get('stop/'+k),'本机开通记录不一致')

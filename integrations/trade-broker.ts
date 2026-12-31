@@ -24,13 +24,13 @@ if(typeof LOCAL_BINANCE_FIXTURE!=='undefined'){
  ensure(/^http:\/\/127\.0\.0\.1:[1-9]\d{3,4}$/.test(base))
  wire=(r,s)=>{
   const u=new URL(r.url)
-  ensure(u.origin==='https://demo-fapi.binance.com'||u.origin==='https://demo-api.binance.com')
+  ensure(u.origin==='https://demo-fapi.binance.com'||u.origin==='https://demo-api.binance.com'||u.origin==='https://www.okx.com')
   return direct({...r,url:base+u.pathname+u.search},s)
  }
 }
-const desktop=new DesktopTrading(app,db,wire)
+const connections={binance:new DesktopTrading(app,db,wire),okx:new DesktopTrading(app,db,wire,'okx')}
 let exchange=false
-async function receive(restore:boolean){
+async function receive(desktop:DesktopTrading,restore:boolean){
  ensure(vault&&!exchange,'正在处理凭证')
  exchange=true
  try{
@@ -71,8 +71,10 @@ async function dispatch(line:string){
   if(['status','orders','ticket','wake'].includes(x.op))data=await app.control({op:x.op,value:x.value})
   else{
    ensure(demo&&x.op==='desktop')
-   const {op,body}=x.value
-   if(op==='load'||op==='authorize')data=await receive(op==='load')
+   const {op,body,platform='binance'}=x.value
+   ensure(platform==='binance'||platform==='okx')
+   const desktop=connections[platform as keyof typeof connections]
+   if(op==='load'||op==='authorize')data=await receive(desktop,op==='load')
    else{
     data=await desktop.action(op,body)
     if(op==='disable')writeSync(15,Buffer.of(2))

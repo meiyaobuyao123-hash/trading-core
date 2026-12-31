@@ -3,6 +3,8 @@ from pathlib import Path
 import sys
 from decimal import Decimal
 spot='--spot' in sys.argv
+platform_name='okx' if '--okx' in sys.argv else 'binance'
+okx=platform_name=='okx'
 import os,json,subprocess as sp,tempfile,time,shutil,select,contextlib
 os.umask(0o077)
 os.chdir(Path(__file__).resolve().parents[1])
@@ -22,7 +24,7 @@ with tempfile.TemporaryDirectory() as tmp,contextlib.ExitStack() as cleanup:
             except sp.TimeoutExpired:p.terminate();p.wait(timeout=2)
         cleanup.callback(finish)
         return p
-    server=spawn([node,'scripts/binance-demo.mjs'])
+    server=spawn([node,f'scripts/{platform_name}-demo.mjs'])
     port=expect_line(server)['port']
     def rpc(p,data):
         p.stdin.write(json.dumps(data).encode()+b'\n')
@@ -47,7 +49,7 @@ const wallMillis=Date.now, outbound=globalThis.fetch
 Date.now=()=>wallMillis()+Number(qaRead(%s,'utf8'))
 globalThis.fetch=async(u,o)=>{
  if(new URL(u).hostname!=='127.0.0.1')throw Error('unexpected destination')
- if(['/fapi/v1/order','/api/v3/order'].includes(new URL(u).pathname)&&o.method==='POST'&&qaExists(%s)){
+ if(['/fapi/v1/order','/api/v3/order','/api/v5/trade/order'].includes(new URL(u).pathname)&&o.method==='POST'&&qaExists(%s)){
   qaWrite(%s,'blocked')
   await new Promise(()=>{})
  }
@@ -77,7 +79,7 @@ globalThis.fetch=async(u,o)=>{
     def call(op,body=None,fail=False):
         global seq
         seq+=1
-        message=dict(seq=seq,op=op,value=body) if op in ['status','ticket','wake'] else dict(seq=seq,op='desktop',value={'op':op,'body':body})
+        message=dict(seq=seq,op=op,value=body) if op in ['status','ticket','wake'] else dict(seq=seq,op='desktop',value={'platform':platform_name,'op':op,'body':body})
         ans=rpc(worker,message)
         while 'event' in ans:
             notices.append(ans.get('message',''));ans=expect_line(worker)
@@ -119,7 +121,7 @@ globalThis.fetch=async(u,o)=>{
         if partial:platform('fault',kind='partial')
         payload=dict(hash=ref['hash'],intent=intent)
         if crash:
-            worker.stdin.write(json.dumps(dict(seq=seq+1,op='desktop',value=dict(op='execute',body=payload))).encode()+b'\n')
+            worker.stdin.write(json.dumps(dict(seq=seq+1,op='desktop',value=dict(platform=platform_name,op='execute',body=payload))).encode()+b'\n')
             return
         r=call('execute',payload,fail)
         call('execute',payload,True)
@@ -145,9 +147,11 @@ globalThis.fetch=async(u,o)=>{
     first=place('bb',take=True)
     assert first['state']=='filled' and float(first['fee'])>0
     sample=platform()
-    assert sample['protected']==[protected_qty(first)] and sample['open']==1
+    assert sample['protected']==[protected_qty(first)] and sample['open']==(0 if okx and spot else 1)
     issued=[e for e in sample['events'] if e['method']=='POST' and e.get('type')]
-    assert (spot and Decimal(sample['spot']['locked'])==Decimal(protected_qty(first)) or not spot and issued[-2]['type']=='STOP_MARKET' and 0<=issued[-2]['when']-issued[-3]['when']<=5000)
+    if okx and spot:
+        assert sample['spot']['active']==1 and issued[-1]['type']=='oco'
+    assert (spot and Decimal(sample['spot']['locked'])==Decimal(protected_qty(first)) or not spot and issued[-2]['type']==('conditional' if okx else 'STOP_MARKET') and 0<=issued[-2]['when']-issued[-3]['when']<=5000)
     assert manage('bb','changeStop','2425')
     assert row()['stop']=='2425' and platform()['protected']==[protected_qty(first)]
     stop();start();bind(True)
@@ -179,6 +183,7 @@ globalThis.fetch=async(u,o)=>{
     ticket();call('resume')
     def run_recovery():
         def methods(suffix):
+            if okx:return [e for e in platform()['events'] if e['method']=='POST' and e['path']=='/api/v5/trade/'+('order-algo' if suffix=='/algoOrder' else 'order')]
             return [e for e in platform()['events'] if e['method']=='POST' and (e['path'].endswith(suffix) if not spot else (e['path']=='/api/v3/order' and (e.get('type','').startswith('STOP_LOSS') if suffix=='/algoOrder' else not e.get('type','').startswith('STOP_LOSS'))))]
         def fault(name):platform('fault',kind=name)
         def wait(f):
