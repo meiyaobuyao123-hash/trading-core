@@ -65,7 +65,7 @@ export class TradeBroker{
   ensure(!this.db.active().some(other=>exposure(other)===exposure(g)&&(!this.db.getGrant(other.strategy).stopped||this.position(other).qty.gt(0)||this.db.rows(other.strategy).some(r=>!closed(r.response.state)))),'已有策略占用该标的')
   this.db.grant(g,this.host.time())
  }
- private position(g:Grant){
+ position(g:Grant){
   let qty=new D(0),cost=new D(0),reserved=new D(0),reducing=new D(0)
   for(const row of this.db.rows(g.strategy)){
    const r=row.response,i=row.intent
@@ -211,7 +211,7 @@ export class TradeBroker{
   }
   if(i.purpose==='open'){
    ensure(!this.db.get('local/'+g.strategy)||g.platform==='hyperliquid'||g.environment==='demo','请处理本地保护')
-   ensure(!stopped,'策略已停止')
+   ensure(!stopped&&!this.db.get('paused/'+g.strategy),'策略已停止')
    ensure(all.filter(r=>r.stamp>now-60000).length<30,'每分钟最多三十单')
    if(g.kind==='single'&&g.orderType)ensure(all.every(r=>r.intent.purpose!=='open'||r.response.state==='expired'&&this.db.get('absent/'+r.id)),'单笔授权已使用')
    if(g.market==='fund')ensure(all.length===0,'每笔基金委托都要确认')
@@ -222,7 +222,7 @@ export class TradeBroker{
    this.risk(g,i,s,now)
    await this.margin(g,api)
    this.risk(g,i,s,this.host.time())
-   ensure(!this.db.getGrant(g.strategy).stopped,'策略已停止')
+   ensure(!this.db.getGrant(g.strategy).stopped&&!this.db.get('paused/'+g.strategy),'策略已停止')
   }else if(g.market==='fund'){
    ensure(!stopped&&this.host.active()&&this.host.enabled(g)&&g.expires>now&&s.authorized&&!all.length&&api.verifyFundExit,'该笔基金委托尚未确认')
    api.verifyFundExit(g,i)
@@ -285,10 +285,11 @@ export class TradeBroker{
  }
  private finish(g:Grant){
   const rows=this.db.rows(g.strategy)
+  if(!rows.length&&this.db.getGrant(g.strategy).stopped){this.db.end(g.strategy,this.host.time());return}
   if(!rows.length||rows.some(x=>!closed(x.response.state))||!this.position(g).qty.isZero())return
   const rejected=g.kind==='single'&&rows.every(r=>r.intent.purpose==='open'&&r.response.state==='rejected')
   if(rejected||this.db.getGrant(g.strategy).stopped||rows.some(x=>x.intent.purpose==='protect'&&+x.response.filled>0)||
-    rows.some(x=>x.intent.purpose==='reduce'&&+x.response.filled>0&&(!resting(g,x.intent)||x.intent.orderType==='takeProfit'))){
+    rows.some(x=>x.intent.purpose==='reduce'&&+x.response.filled>0&&((g.kind!=='grid'&&!resting(g,x.intent))||x.intent.orderType==='takeProfit'))){
    this.db.end(g.strategy,this.host.time())
   }
  }
@@ -407,9 +408,10 @@ export class TradeBroker{
   await this.send({strategy:g.strategy,version:g.version,symbol:g.symbol,purpose:'reduce',orderType:'takeProfit',tif:'GTC',
    price:g.takeProfit,qty:position.qty.toFixed(),side:g.side==='buy'?'sell':'buy',round:this.db.rows(g.strategy).length,level:1,attempt:0},false)
  }
- async manage(id:string,op:'close'|'cancel'|'stop'|'changeStop',value?:string){
+ async manage(id:string,op:'close'|'cancel'|'stop'|'changeStop'|'pause',value?:string){
   const {g}=this.db.getGrant(id)
   if(op==='stop'||op==='close')this.db.stop(id)
+  if(op==='pause')this.db.set('paused/'+id,true)
   return this.serial(binding(g),0,async()=>{
    ensure(!this.db.ended(id),'策略已结束')
    if(op==='changeStop'){
@@ -428,7 +430,7 @@ export class TradeBroker{
     if(g.kind==='single')this.db.stop(id)
     await this.protect(g)
    }else{
-    ensure(op==='close'||op==='stop','未知操作')
+    ensure(op==='close'||op==='stop'||op==='pause','未知操作')
     await this.cancelOpening(g)
     if(op==='close'){
      for(const r of this.db.rows(id).filter(x=>x.intent.purpose==='reduce'&&!closed(x.response.state)))await this.drop(g,r,this.host.time()+5000)

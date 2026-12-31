@@ -1,4 +1,5 @@
 import type {Entitlement} from './entitlement.js';
+import {compile} from './program.js'
 import {selectPlatform,fundDraft} from './trade-draft.js';
 import {Paper} from './paper.js';
 import {Journal} from './journal.js';
@@ -131,16 +132,31 @@ export class Strategy{
   tradeDraft(id:string,rev:number){
     this.access?.require('create')
     const d=this.book.get(id),f=d.fields
+    const kind=d.kind==='order'?f.kind:d.kind
+    const schedule=kind!=='single'?compile(kind,f,Date.now()):undefined
+    const trail=kind==='trailing'
+    const action=kind==='single'||kind==='twap'?f.action:f.market==='spot'?'buy':f.direction==='short'?'open_short':'open_long'
     ensure(liveDraft(d)&&d.rev===rev&&Date.now()-d.changed<86400000&&!d.missing?.length&&
-      d.kind==='order'&&f.kind==='single'&&['spot','perp'].includes(f.market)&&(!d.executionPlatform||['binance','okx','hyperliquid'].includes(d.executionPlatform))&&
-      (f.market==='spot'?f.action==='buy':['open_long','open_short'].includes(f.action))&&!d.replaces&&f.stopLossPrice,'请核对合约、金额和止损价')
-    ensure(!f.stopLossPct&&!f.takeProfitPct&&(!f.amountType||f.amountType==='margin'||f.leverage===1),'请明确本金和保护价')
-    return {draft:id,rev,...(d.executionPlatform?{executionPlatform:d.executionPlatform}:{}),market:f.market,symbol:f.symbol,action:f.action,amount:String(f.amount),leverage:f.leverage??1,
-     stop:String(f.stopLossPrice),orderType:f.orderType,...(f.takeProfitPrice?{takeProfit:String(f.takeProfitPrice)}:{}),
+      ['spot','perp'].includes(f.market)&&(!d.executionPlatform||['binance','okx','hyperliquid'].includes(d.executionPlatform))&&
+      (f.market==='spot'?action==='buy':['open_long','open_short'].includes(action))&&!d.replaces,'请核对市场和方向')
+    const stop=f.stopLossPrice??(action==='open_short'?f.upperStop:f.lowerStop)
+    ensure((trail||stop||schedule)&&(!f.stopLossPct||schedule)&&(!f.takeProfitPct||kind==='dca')&&(!f.amountType||f.amountType==='margin'||f.leverage===1),'请明确本金和保护价')
+    ensure(!trail||(!f.amount&&!f.stopLossPrice&&!f.action&&!f.takeProfitPrice),'移动止损只用于已保护的持仓')
+    return {draft:id,rev,...(d.executionPlatform?{executionPlatform:d.executionPlatform}:{}),market:f.market,symbol:f.symbol,action,
+     amount:String(f.firstAmount??schedule?.size??f.amount),leverage:f.leverage??1,stop:stop?String(stop):'',
+     ...(schedule?{schedule,...(f.stopLossPct?{stopPct:f.stopLossPct}:{})}:{}),
+     orderType:schedule?'market':f.orderType,...(f.takeProfitPrice?{takeProfit:String(f.takeProfitPrice)}:{}),
      ...(f.orderType==='limit'?{price:String(f.limitPrice)}:{})}
   }
   async issueTrade(id:string,rev:number,proposal:import('../trade/types.js').Intent){
     const d=this.tradeDraft(id,rev),row=this.book.get(id)
+    if(d.schedule){
+      const plan=proposal as unknown as {arm:string;strategy:string;version:number;symbol:string}
+      ensure(plan.arm===d.schedule.kind&&plan.strategy===id&&plan.version===rev&&plan.symbol===d.symbol,'策略确认单不匹配')
+      row.state='平台委托待核对';row.rev++;row.next='请在策略中核对平台状态'
+      this.book.tx(()=>this.book.save(row))
+      return proposal
+    }
     ensure(proposal.symbol===d.symbol&&proposal.strategy===id&&proposal.version===rev&&proposal.purpose==='open'&&
      proposal.orderType===d.orderType&&proposal.side===(d.action==='open_short'?'sell':'buy'),'策略与草稿不匹配')
     const {LivePort}=await import('./ports.js')

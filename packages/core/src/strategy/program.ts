@@ -1,0 +1,128 @@
+// Deterministic part of platform strategies. No transport, storage, clock or account access.
+import D from 'decimal.js'
+import {ensure} from '../market/metrics.js'
+import type {Intent} from '../trade/types.js'
+type Fields=Record<string,any>
+export type Program={kind:'grid'|'recurring'|'dca'|'twap'|'trailing'|'rule';size:string;total:string;cap:string;count:number;until:number;
+ interval?:number;calendar?:{time:string;weekday?:number;monthDay?:number};maximum?:string;
+ low?:string;high?:string;geo?:boolean;take?:number;step?:number;firstSize?:string;
+ trail?:number;distance?:number;activation?:number;terms?:{above?:boolean;price?:number;time?:number}[];any?:boolean}
+export type Cursor={index:number;next:number;lastPrice?:string;best?:string;latched?:boolean;level?:number;finished?:boolean}
+export type Tick={id:string;rev:number;symbol:string;program:Program;cursor:Cursor;at:number;side:'buy'|'sell';
+ price:string;step:string;tick:string;minimum:string;qty:string;stop:string;first?:string;mean?:string;leverage:number;used:string}
+export type Move={state:Cursor;order?:Intent;tighten?:string;exit?:boolean}
+const positive=(n:number)=>{ensure(Number.isFinite(n)&&n>0,'需要明确的正数');return new D(n)}
+const count=(n:number,max:number)=>{ensure(Number.isInteger(n)&&n>=1&&n<=max,'次数超出允许范围');return n}
+const text=(n:D)=>n.toDP(14,D.ROUND_DOWN).toFixed()
+export function compile(kind:string,f:Fields,now:number):Program {
+ const until=f.expiresAt?Date.parse(f.expiresAt):f.until?Date.parse(f.until+'T23:59:59'):now+366*86400000
+ ensure(Number.isSafeInteger(until)&&until>now,'请检查策略有效期')
+ const p=(kind:Program['kind'],amount:D,n:number,total=amount.mul(n),cap=amount):Program=>
+  ({kind,size:text(amount),total:text(total),count:n,until,cap:text(cap)})
+ switch(kind){
+ case 'recurring':{
+  const r=p('recurring',positive(f.amount),count(f.times??366,366))
+  if(f.maxPrice)r.maximum=positive(f.maxPrice).toFixed()
+  if(f.every==='hours')r.interval=count(f.hours,168)*3600000
+  else {
+   ensure(['day','week','month'].includes(f.every)&&/^([01]\d|2[0-3]):[0-5]\d$/.test(f.time),'定投周期错误')
+   r.calendar={time:f.time,...(f.every==='week'?{weekday:count(f.weekday,7)}:{}),...(f.every==='month'?{monthDay:count(f.monthDay,31)}:{})}
+  }
+  return r
+ }
+ case 'twap':{
+  const m=count(f.durationMinutes,10080),n=Math.min(100,m),total=positive(f.amount)
+  ensure(m>=5,'分批至少五分钟')
+  return {...p('twap',total.div(n),n,total),interval:Math.ceil(m*60000/n),until:Math.min(until,now+m*60000)}
+ }
+ case 'dca':{
+  ensure((f.rounds??1)===1,'平台模拟一次确认只执行一轮')
+  const first=positive(f.firstAmount),add=positive(f.addAmount??f.firstAmount),n=count(f.maxAdds,20)
+  ensure(positive(f.stepPct).mul(n).lt(100)&&positive(f.takeProfitPct).lt(100),'补仓或止盈比例无效')
+  return {...p('dca',add,n+1,first.add(add.mul(n)),D.max(first,add)),firstSize:text(first),step:f.stepPct,take:f.takeProfitPct}
+ }
+ case 'grid':{
+  const lo=positive(f.lower),hi=positive(f.upper),n=count(f.grids,200),total=positive(f.amount)
+  ensure(hi.gt(lo)&&n>1&&['short','long'].includes(f.direction)&&!f.takeProfitAmount,'平台网格需单向且无额外止盈金额')
+  return {...p('grid',total.div(n),n,total),low:lo.toFixed(),high:hi.toFixed(),geo:f.spacing==='geometric'}
+ }
+ case 'trailing':{
+  ensure(!!f.trailDiff!==!!f.trailPct,'请指定一种回撤条件')
+  if(f.trailPct)ensure(positive(f.trailPct).lt(100),'回撤比例无效')
+  if(f.trailDiff)positive(f.trailDiff)
+  if(f.activationPrice)positive(f.activationPrice)
+  return {...p('trailing',new D(1),1),...(f.trailDiff?{distance:f.trailDiff}:{trail:f.trailPct}),...(f.activationPrice?{activation:f.activationPrice}:{})}
+ }
+ case 'rule':{
+  ensure(f.action==='open'&&Array.isArray(f.conditions)&&f.conditions.length>0&&f.conditions.length<=6,'仅限本标的条件开仓')
+  const terms=f.conditions.map((c:Fields)=>{
+   if(c.metric==='time'){const time=Date.parse(c.time);ensure(Number.isFinite(time),'时间无效');return {time}}
+   ensure(c.metric==='price'&&(!c.symbol||c.symbol===f.symbol)&&(!c.market||c.market===f.market)&&!c.source&&['above','below'].includes(c.compare),'平台条件仅支持本标的价格和时间')
+   positive(c.value);return {price:c.value,above:c.compare==='above'}
+  })
+  return {...p('rule',positive(f.amount),count(f.times??1,20)),terms,any:f.join==='any'}
+ }
+ default:throw Error('策略暂不支持')
+ }
+}
+export function calendarAfter(p:Program,at:number){
+ if(!p.calendar)return at+(p.interval??0)
+ const {time,weekday,monthDay}=p.calendar
+ const [h,m]=time.split(':').map(Number),day=new Date(at)
+ for(let i=0;i<65;i++){
+  const d=new Date(day.getFullYear(),day.getMonth(),day.getDate()+i,h,m)
+  if(+d>at&&d.getHours()===h&&(!weekday||weekday===(d.getDay()||7))&&(!monthDay||d.getDate()===monthDay))return +d
+ }
+ throw Error('无法计算下一次日期')
+}
+export function advance(t:Tick):Move{
+ const p=t.program,c={...t.cursor},now=t.at,px=new D(t.price),long=t.side==='buy',sign=long?1:-1
+ const state={state:c}
+ if(c.finished||p.until<=now||c.next>now)return state
+ const qty=new D(t.qty)
+ let action:'open'|'reduce'='open',level=0
+ if(p.kind==='trailing'){
+  if(!qty.gt(0))return state
+  if(!c.best&&p.activation&&px.sub(p.activation).mul(sign).lt(0))return state
+  const best=long?D.max(c.best??px,px):D.min(c.best??px,px)
+  c.best=best.toFixed()
+  const trigger=best.minus((p.distance?new D(p.distance):best.mul(p.trail!).div(100)).mul(sign))
+  const stop=trigger.div(t.tick).toDP(0,long?D.ROUND_UP:D.ROUND_DOWN).mul(t.tick)
+  if(stop.minus(t.stop).mul(sign).lte(0))return state
+  if(stop.sub(px).mul(sign).gte(0))return {state:{...c,finished:true},exit:true}
+  return {...state,tighten:stop.toFixed()}
+ }
+ if(p.kind==='dca'){
+  if(qty.gt(0)&&t.mean&&px.div(t.mean).sub(1).mul(100*sign).gte(p.take!))return {state:{...c,finished:true},exit:true}
+  if(c.index>=p.count||c.index>0&&(!t.first||px.div(t.first).sub(1).mul(-100*sign).lt(p.step!*c.index)))return state
+ }else if(p.kind==='rule'){
+  const hits=p.terms!.map(v=>v.time!=null?now>=v.time:v.above?px.gte(v.price!):px.lte(v.price!))
+  const hit=p.any?hits.some(Boolean):hits.every(Boolean)
+  const prior=c.latched;c.latched=hit
+  if(!hit||prior||c.index>=p.count)return state
+ }else if(p.kind==='grid'){
+  const low=new D(p.low!),high=new D(p.high!)
+  if(px.lt(low)||px.gt(high))return state
+  const x=p.geo?px.div(low).ln().div(high.div(low).ln()):px.sub(low).div(high.sub(low))
+  level=Math.min(p.count,x.mul(p.count).floor().toNumber())
+  const before=c.level;c.level=level
+  if(before==null||before===level)return state
+  if((level-before)*sign>0)action='reduce'
+ }else{
+  if(c.index>=p.count)return state
+  if(p.maximum&&px.gt(p.maximum)){c.next=calendarAfter(p,now);return state}
+  c.next=calendarAfter(p,now)
+ }
+ const buy=(action==='open')===long
+ const price=px.mul(buy?'1.005':'0.995').div(t.tick).toDP(0,buy?D.ROUND_UP:D.ROUND_DOWN).mul(t.tick)
+ if(action==='open'&&px.sub(t.stop).mul(sign).lte(0))return state
+ const size=new D(c.index===0&&p.firstSize?p.firstSize:p.size).mul(t.leverage)
+ const cap=new D(p.total).mul(t.leverage).sub(t.used)
+ const units=(action==='open'?D.min(cap,size).div(price):D.min(qty,size.div(price))).div(t.step).floor().mul(t.step)
+ if(units.lte(0)||units.mul(price).lt(t.minimum))return state
+ const order:Intent={strategy:t.id,version:t.rev,symbol:t.symbol,side:buy?'buy':'sell',purpose:action,round:c.index,attempt:0,level,
+  orderType:'market',tif:'IOC',qty:units.toFixed(),price:price.toFixed()}
+ c.index++
+ if((p.kind==='recurring'||p.kind==='twap'||p.kind==='rule')&&c.index>=p.count)c.finished=true
+ return {state:c,order}
+}

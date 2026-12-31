@@ -74,7 +74,7 @@ async function dispatch(line:string){
   ensure(Number.isSafeInteger(x.seq)&&x.seq>0)
   seq=x.seq
   let data
-  if(['status','orders','ticket','wake'].includes(x.op))data=await app.control({op:x.op,value:x.value})
+  if(['status','orders','ticket','wake','programNext','programSend'].includes(x.op))data=await app.control({op:x.op,value:x.value})
   else{
    ensure(demo&&x.op==='desktop')
    const {op,body,platform='binance'}=x.value

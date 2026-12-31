@@ -86,7 +86,7 @@ globalThis.fetch=async(u,o)=>{
     def call(op,body=None,fail=False):
         global seq
         seq+=1
-        message=dict(seq=seq,op=op,value=body) if op in ['status','ticket','wake'] else dict(seq=seq,op='desktop',value={'platform':platform_name,'op':op,'body':body})
+        message=dict(seq=seq,op=op,value=body) if op in ['status','ticket','wake','programNext','programSend'] else dict(seq=seq,op='desktop',value={'platform':platform_name,'op':op,'body':body})
         ans=rpc(worker,message)
         while 'event' in ans:
             notices.append(ans.get('message',''));ans=expect_line(worker)
@@ -139,7 +139,69 @@ globalThis.fetch=async(u,o)=>{
         call('execute',payload,True)
         return r
     def manage(id,op,value=None):
-        return call('manage',dict(strategy=id,op=op,value=value))
+        return call('manage',dict(strategy=id,op=op,**({} if value is None else dict(value=value))))
+    if '--programs' in sys.argv:
+        assert not spot
+        driver=root/'program.mjs'
+        sp.run([build[0],'scripts/program-driver.mjs',*build[2:6],'--outfile='+str(driver)],check=True)
+        agent=spawn([node,str(driver)])
+        def step(tamper=False):
+            packet=call('programNext')
+            assert packet
+            move=rpc(agent,dict(op='step',tick=packet['tick']))
+            assert 'driverError' not in move,move.get('driverError')
+            if tamper:move['order']['qty']='9999'
+            call('programSend',dict(ref=packet['ref'],move=move),tamper)
+            call('programSend',dict(ref=packet['ref'],move=move),True)
+        def program(name,**f):
+            base='anchor' if name=='trailing' else name
+            if name=='trailing':assert place(base)['state']=='filled'
+            kind='order' if name in ['twap','trailing'] else name
+            d=rpc(agent,dict(op='draft',id=name,kind=kind,fields=dict(symbol='ETH',market='perp',kind=name,**f)))
+            check=call('preview',d)
+            assert check.get('note') or name=='trailing'
+            h=check['hash']
+            proposal=call('approve',dict(hash=h,draft=name,rev=1))
+            intent=rpc(agent,dict(op='approve',id=name,proposal=proposal))
+            assert call('execute',dict(hash=h,intent=intent))['state']=='scheduled'
+            def lookup():return next(r for r in call('history')['strategies'] if r['id']==base)
+            if name=='grid':
+                step()
+                platform('quote',px=2480)
+            if name=='rule':step(True)
+            step()
+            assert platform()['positions']['ETHUSDT']>0 and platform()['protected'],name
+            if name=='dca':
+                platform('quote',px=2470)
+                step()
+                assert lookup()['steps']==2
+            if name=='trailing':assert Decimal(lookup()['stop'])>=2450
+            if name=='twap':
+                stop();start();bind(True)
+                advance(61000);ticket();step()
+                assert lookup()['steps']==2
+            manage(base,'pause')
+            assert lookup()['state']=='已暂停' and platform()['protected'] and call('programNext') is None
+            manage(base,'continue')
+            assert lookup()['state']=='运行中'
+            manage(base,'stop')
+            assert lookup()['state']=='已停止' and platform()['protected']
+            manage(base,'close')
+            assert platform()['positions']['ETHUSDT']==0 and lookup()['state']=='已结束'
+            print('PASS',platform_name,name,'start run protect pause continue stop close',flush=True)
+            platform('quote',px=2500)
+            advance(62000);ticket()
+        program('recurring',amount=35,every='hours',hours=2,times=4)
+        program('grid',amount=300,lower=2400,upper=2600,grids=10,direction='long',lowerStop=2300)
+        program('dca',direction='long',firstAmount=35,stepPct=1,maxAdds=2,takeProfitPct=5,stopLossPrice=2300)
+        program('twap',action='open_long',amount=200,durationMinutes=5,stopLossPrice=2300)
+        program('trailing',trailPct=2)
+        program('rule',amount=40,action='open',times=3,direction='long',stopLossPrice=2300,conditions=[dict(metric='price',compare='above',value=2400)])
+        call('disable')
+        assert os.read(reader,1)==bytes([2])
+        call('forgotten')
+        stop()
+        sys.exit(0)
     def protected_qty(r):
         if not spot:return r['filled']
         assert Decimal(r['baseFee'])==Decimal(r['filled'])*Decimal('.001')

@@ -2,6 +2,7 @@ import {createHash} from 'node:crypto'
 import {ensure} from '../market/metrics.js'
 import {Entitlement,type Ticket} from '../strategy/entitlement.js'
 import {Activation,type TrialPort} from './activation.js'
+import {Scheduler} from './scheduler.js'
 import {TradeBroker} from './broker.js'
 import {AccountUnavailable} from './adapters/transport.js'
 import {Ledger} from './ledger.js'
@@ -21,6 +22,7 @@ export class Session{
  private trials=new Map<string,{flow:Activation;channel:Channel}>()
  private channels=new Map<string,Channel>()
  private broker:TradeBroker
+ readonly scheduler:Scheduler
  private polling=false
  private checked=0
  private stale=true
@@ -33,6 +35,7 @@ export class Session{
    venue:g=>{const c=this.channels.get(binding(g));ensure(c,'尚未开通');return c.api},
    notify,wait:ms=>new Promise(r=>setTimeout(r,ms))
   },live)
+  this.scheduler=new Scheduler(db,this.broker,g=>this.channels.get(binding(g))?.api,g=>this.valid(g.platform)&&!this.stale&&!db.get('stop/'+binding(g)),notify)
  }
  // Only a verified adapter on the separate credential pipe can install a binding.
  begin(channel:Channel,port:TrialPort){
@@ -108,13 +111,29 @@ export class Session{
  orders(id:string){
   return this.db.rows(id).slice(-20).map(({id,intent,response,stamp})=>({id,purpose:intent.purpose,symbol:intent.symbol,at:stamp,state:response.state,filled:response.filled,average:response.avg,fee:response.fee,baseFee:response.baseFee,external:response.external,child:response.childId}))
  }
+ owned(g:Grant){return this.broker.position(g)}
+ register(g:Grant){
+  ensure(draftDigest(g)===g.hash,'草稿已变化')
+  this.broker.confirm(g)
+ }
  async control(x:{op:string;value:unknown}){
   shape(x,'op value')
   switch(x.op){
    case 'ticket':this.licence.update(x.value as Ticket);return true
    case 'status':return this.summary()
    case 'orders':ensure(typeof x.value==='string','策略编号无效');return this.orders(x.value)
+   case 'programNext':return this.demo&&!this.polling?this.scheduler.next():null
+   case 'programSend':{
+    const v=x.value as any
+    shape(v,'ref move')
+    return this.scheduler.send(v.ref,v.move)
+   }
    case 'manage':{
+    const m=x.value as any
+    if(m.op==='pause'||m.op==='continue'){
+     shape(m,'op strategy')
+     return this.scheduler.manage(m.strategy,m.op)
+    }
     const p=x.value as {op:'stop'|'close'|'cancel'|'changeStop';strategy:string;value?:string}
     shape(p,'op strategy value')
     return this.broker.manage(p.strategy,p.op,p.value)
@@ -123,7 +142,8 @@ export class Session{
    case 'resume':ensure(this.valid()&&await this.poll(true),'请先核对');this.db.set('halt',false);return true
    case 'history':return {unverified:this.unavailable.size>0,halt:this.db.get('halt')===true,strategies:this.db.grants().reverse().slice(0,40).map(g=>({
     id:g.strategy,platform:g.platform,market:g.market,local:!!this.db.get('local/'+g.strategy),remainder:this.db.get('dust/'+g.strategy),environment:g.environment,symbol:g.symbol,stop:g.stop,takeProfit:g.takeProfit,
-    state:this.db.ended(g.strategy)?'已结束':this.db.getGrant(g.strategy).stopped?'已停止':'运行中',orders:this.orders(g.strategy)
+    program:this.scheduler.read(g.strategy)?.note,steps:this.scheduler.read(g.strategy)?.c.index,
+    state:this.db.ended(g.strategy)?'已结束':this.db.getGrant(g.strategy).stopped?'已停止':this.db.get('paused/'+g.strategy)?'已暂停':this.scheduler.read(g.strategy)?.c.finished?'守护持仓':'运行中',orders:this.orders(g.strategy)
    }))}
    case 'wake':this.stale=true;return this.poll(true)
    case 'limits':{
@@ -132,8 +152,7 @@ export class Session{
    }
    case 'confirm':{
     const g=x.value as Grant
-    ensure(draftDigest(g)===g.hash,'草稿已变化')
-    this.broker.confirm(g);return true
+    this.register(g);return true
    }
    case 'disable':{
     const id=x.value as Identity

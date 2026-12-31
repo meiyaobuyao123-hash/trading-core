@@ -104,7 +104,7 @@ export function PlatformOrder({client,draft,rev,spot,requested,source}:{client:T
   try{
    const data=await client(op,{platform,environment:'demo',draft,rev,hash:card?.hash})
    if(op==='preview'){review(data);note('报价有效期最多 10 秒。过期请重新检查。')}
-   else{review(undefined);note(labels[data.state]??'请核对平台订单')}
+   else{review(undefined);note(data.state==='scheduled'?'策略已登记，请在策略页查看运行记录':labels[data.state]??'请核对平台订单')}
   }catch(e){review(undefined);note(typeof e==='string'?e:'请检查开通状态和最新草稿，勿重复提交')}
   finally{pending.current=false;lock(false)}
  }
@@ -113,6 +113,7 @@ export function PlatformOrder({client,draft,rev,spot,requested,source}:{client:T
   <b>{name}{!requested&&!choice?'（默认）':''} · {spot?'现货':'U 本位合约'}</b> <strong className="demo">平台模拟</strong>
   {channels.length>1&&<select aria-label="下单平台" disabled={busy} value={platform} onChange={e=>{choose(e.target.value as Platform);review(undefined);note('请重新核对')}}>{channels.map(p=><option key={p} value={p}>{sources[p].name}</option>)}</select>}
   {card&&<><h3>{card.symbol} · {card.summary}</h3><p>价格 {card.price} · 名义 {card.cost}</p>
+   {card.note&&<p>{card.note}</p>}
    <p>{spot&&platform==='hyperliquid'?'止损在本机':'止损在'+name}，{card.stop}。预计损失 {card.loss}。</p><p>{card.maximum}</p>
    {card.takeProfit&&<p>止盈 {card.takeProfit}</p>}{card.warning&&<p>{card.warning}</p>}</>}
   <p role="status">{tradeNotice}</p>
@@ -138,11 +139,13 @@ export function PlatformRecords({client,events}:{client:TradeClient;events:boole
   {warning&&<p role="alert">{warning}</p>}
   {data.strategies.map((s:any)=><details key={s.id} id={'order-'+s.id} open>
    <summary>{s.symbol} · {sources[s.platform as Platform].name}{s.market==='spot'?'现货':'合约'} · {s.state} · 止损 {s.stop}</summary>
+   {s.program&&<p>{s.program} · 已处理 {s.steps} 次</p>}
    {s.local&&<p role="alert">本机监控止损，退出软件、休眠或断网时没有保护。</p>}
    {s.remainder&&<p>未卖出的零头 {s.remainder} {s.symbol} 低于交易步长，仍在平台账户。</p>}
    {s.orders.map((r:any)=><p key={r.id}>{({open:'开仓',cancel:'撤单',protect:'止损',reduce:'减仓'} as Record<string,string>)[r.purpose]} · {labels[r.state]}　{r.filled} @ {r.average}　手续费 {r.fee} {s.platform==="hyperliquid"?"USDC":"USDT"}{r.baseFee&&'（已折算，实际扣 '+r.baseFee+' '+s.symbol+'）'}
     {r.purpose==='open'&&['pending','partial'].includes(r.state)&&!events&&<button disabled={busy} onClick={()=>void control('manage',{strategy:s.id,op:'cancel',value:r.id},'撤销这笔挂单？')}>撤单</button>}</p>)}
    {!events&&s.state!=='已结束'&&<>
+    {s.program&&['运行中','已暂停'].includes(s.state)&&<button disabled={busy} onClick={()=>void control('manage',{strategy:s.id,op:s.state==='运行中'?'pause':'continue'},s.state==='运行中'?'暂停策略并保留止损？':'核对持仓后继续？')}>{s.state==='运行中'?'暂停策略':'继续策略'}</button>}
     <button disabled={busy} onClick={()=>{const value=prompt('新止损价，只能收紧',s.stop);if(value)void control('manage',{strategy:s.id,op:'changeStop',value},'确认收紧止损至 '+value+'？')}}>改止损</button>
     <button disabled={busy} onClick={()=>void control('manage',{strategy:s.id,op:'stop'},'停止开仓，保留现有止损？')}>停止</button>
     <button disabled={busy} onClick={()=>void control('manage',{strategy:s.id,op:'close'},'撤销开仓挂单，平掉本策略的模拟持仓？')}>停止并平仓</button>

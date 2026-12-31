@@ -125,6 +125,11 @@ if(process.argv[2]){
       seq=message.seq;
       ensure(Number.isSafeInteger(seq)&&seq>0);
       ensure(engine,'策略数据库不可用，请先核对备份');
+      if(message.input.op==='programTick'){
+        const {advance}=await import('../packages/core/src/strategy/program.js')
+        const result=advance(message.input.tick)
+        process.stdout.write(JSON.stringify({seq,result})+'\n');return
+      }
       if(message.input.op==='tradeDraft'||message.input.op==='issueTrade'){
         const {op,id,rev,proposal}=message.input
         const result=op==='tradeDraft'?engine.tradeDraft(id,rev):await engine.issueTrade(id,rev,proposal)

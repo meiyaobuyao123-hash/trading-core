@@ -19,7 +19,7 @@ function signer({signature:s,action,nonce,expiresAfter}){
 }
 const events=[],fills=[],book=new Map()
 const token='@151',perp='ETH',asset=10151
-let wallet='',offset=0,skew=0,seq=3000,nonce=0,stale=false,fault='',pressure=false,spotPrice=2500
+let wallet='',offset=0,skew=0,seq=3000,nonce=0,stale=false,fault='',pressure=false,spotPrice=2500,perpPrice=2500
 let eth=new D('2.5'),pos=new D(0),cash=new D(8000)
 const now=()=>Date.now()+offset
 const live=()=>[...book.values()].filter(x=>x.status==='open')
@@ -55,7 +55,7 @@ const server=createServer(async(req,res)=>{
     return send({role:'agent',data:{user:fixture.owner}})
    }
    if(q.type==='l2Book')return send({coin:q.coin,time:ts+skew,levels:[[],[]]})
-   if(q.type==='metaAndAssetCtxs')return send([{universe:[{name:'ETH',szDecimals:4,maxLeverage:25}]},[{markPx:'2500',dayNtlVlm:'55000000'}]])
+   if(q.type==='metaAndAssetCtxs')return send([{universe:[{name:'ETH',szDecimals:4,maxLeverage:25}]},[{markPx:String(perpPrice),dayNtlVlm:'55000000'}]])
    if(q.type==='spotMetaAndAssetCtxs')return send([{tokens:[{name:'USDC',index:0,szDecimals:2},{name:'UETH',index:221,szDecimals:5}],
     universe:[{index:151,name:token,tokens:[221,0]}]},[{coin:token,markPx:String(spotPrice),dayNtlVlm:'34000000'}]])
    if(q.user!==fixture.owner)return send({},401)
@@ -82,7 +82,7 @@ const server=createServer(async(req,res)=>{
    x.status='canceled';return result('cancel','success')
   }
   if(a.type!=='order'||a.orders.length!==1||![0,asset].includes(o.a)||book.has(o.c))return send({},400)
-  const spot=o.a===asset,px=spot?spotPrice:2500
+  const spot=o.a===asset,px=spot?spotPrice:perpPrice
   if(o.t.trigger&&(spot||!o.r||fault==='noStop'))return result('order',{error:'Invalid trigger'})
   if(fault==='rejectTick'||(pressure&&!o.r&&o.b)){fault='';return result('order',{error:'Invalid price'})}
   if(spot&&!o.b&&eth.lt(o.s))return result('order',{error:'Insufficient spot balance'})
@@ -103,6 +103,7 @@ server.listen(0,'127.0.0.1',()=>answer({port:server.address().port}))
 createInterface({input:process.stdin}).on('line',l=>{
  const p=JSON.parse(l)
  if(p.op==='fixture')return answer(fixture)
+ if(p.op==='quote')perpPrice=p.px
  if(p.op==='advance')offset=p.ms
  if(p.op==='clock')skew=p.ms
  if(p.op==='stale')stale=true

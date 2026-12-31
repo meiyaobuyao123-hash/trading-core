@@ -125,6 +125,7 @@ server.listen(0,'127.0.0.1',()=>{
   if(p.op==='trigger')trigger()
   if(p.op==='dropStop')for(const o of algos.values())if(conditional(o))o.algoStatus='CANCELED'
   if(p.op==='manualCancel')for(const o of orders.values())if(resting(o))o.status='CANCELED'
+  if(p.op==='quote')price=p.px
   if(p.op==='advance')offset=p.ms
   if(p.op==='clock')skew=p.ms
   if(p.op==='pressure')pressure=p.enabled

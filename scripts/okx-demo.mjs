@@ -107,6 +107,7 @@ server.listen(0,'127.0.0.1',()=>answer({port:server.address().port}))
 createInterface({input:process.stdin}).on('line',l=>{
  const p=JSON.parse(l)
  if(p.op==='fixture')return answer(fixture)
+ if(p.op==='quote')last=p.px
  if(p.op==='advance')offset=p.ms
  if(p.op==='clock')skew=p.ms
  if(p.op==='stale')stale=true

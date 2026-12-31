@@ -1,0 +1,100 @@
+import {randomUUID} from 'node:crypto'
+import {isDeepStrictEqual} from 'node:util'
+import {ensure} from '../market/metrics.js'
+import {advance,calendarAfter,type Cursor,type Tick,type Program,type Move} from '../strategy/program.js'
+import {type Grant,type Venue,closed} from './types.js'
+import type {Ledger} from './ledger.js'
+import type {TradeBroker} from './broker.js'
+export type Scheduled={p:Program;c:Cursor;note:string}
+const key=(id:string)=>'program/'+id
+export class Scheduler{
+ private offered=new Map<string,{t:Tick;rowCount:number;until:number}>()
+ private rotating=0
+ constructor(private db:Ledger,private broker:TradeBroker,private venue:(g:Grant)=>Venue|undefined,
+  private active:(g:Grant)=>boolean,private notify:(id:string,message:string)=>void){}
+ read(id:string){return this.db.get<Scheduled>(key(id))}
+ attach(g:Grant,p:Program,note:string){
+  const id=g.strategy
+  ensure(!this.read(id)&&g.environment==='demo'&&(p.kind===g.kind||p.kind==='trailing'&&g.kind==='single'),'策略已在运行或环境不匹配')
+  const now=Date.now()
+  const c={index:0,next:p.calendar?calendarAfter(p,now):now}
+  this.db.set(key(id),{p,c,note})
+  this.db.event(now,id,'scheduled')
+ }
+ private can(g:Grant){
+  const id=g.strategy,now=Date.now()
+  return this.active(g)&&!this.db.ended(id)&&!this.db.getGrant(id).stopped&&!this.db.get('paused/'+id)&&
+    !this.db.get('halt')&&g.environment==='demo'&&g.expires>now&&!!this.venue(g)
+ }
+ async manage(id:string,op:'pause'|'continue'){
+  const {g,stopped}=this.db.getGrant(id),run=this.read(id)
+  ensure(run&&!stopped&&!this.db.ended(id),'策略未运行')
+  for(const [k,{t}] of this.offered)if(t.id===id)this.offered.delete(k)
+  if(op==='pause')return this.broker.manage(id,'pause')
+  ensure(this.active(g)&&!this.db.get('halt')&&this.db.get('paused/'+id)&&g.expires>Date.now()&&await this.broker.reconcile(id),'请核对状态后恢复')
+  ensure(!this.db.getGrant(id).stopped&&!this.db.get('inflight/'+id),'上一笔意图状态待核对')
+  this.db.set('paused/'+id,false)
+  return true
+ }
+ private async perform(g:Grant,run:Scheduled,m:Move){
+  const id=g.strategy
+  ensure(this.can(g),'已暂停')
+  this.db.transaction(()=>{
+   this.db.set(key(id),{...run,c:m.state})
+   if(m.order||m.tighten||m.exit)this.db.set('inflight/'+id,true)
+  })
+  try{
+   if(m.exit)await this.broker.manage(id,'close')
+   else if(m.tighten)await this.broker.manage(id,'changeStop',m.tighten)
+   else if(m.order){
+    const r=await this.broker.submit(m.order)
+    ensure(!['unknown','rejected','recorded','sent'].includes(r.state),'委托未确认')
+   }
+   return true
+  }catch{
+   this.db.set('paused/'+id,true)
+   this.notify(id,'策略已暂停，请核对本次委托和保护状态')
+   throw Error('策略未能执行')
+  }finally{this.db.set('inflight/'+id,false)}
+ }
+ async next(){
+  const now=Date.now()
+  for(const [k,q] of this.offered)if(now>=q.until)this.offered.delete(k)
+  const list=this.db.active().filter(g=>this.can(g)&&this.read(g.strategy))
+  for(let j=0;j<list.length;j++){
+   const g=list[this.rotating++%list.length],id=g.strategy
+   const {p,c}=this.read(id)!
+   if(c.next>now||c.finished||p.until<=now||[...this.offered.values()].some(v=>v.t.id===id))continue
+   if(this.db.get('inflight/'+id)){
+    this.db.set('paused/'+id,true)
+    this.notify(id,'上次运行中断，请核对后停止策略')
+    continue
+   }
+   const orders=this.db.rows(id)
+   if(orders.some(r=>!closed(r.response.state)&&r.intent.purpose!=='protect'||r.intent.purpose==='protect'&&+r.response.filled>0))continue
+   const s=await this.venue(g)!.snapshot(g)
+   ensure(s.tradable&&s.at<=Date.now()&&Date.now()-s.at<=10000&&s.platform===g.platform&&s.market===g.market&&s.account===g.account&&s.symbol===g.symbol&&s.environment===g.environment,'行情不可信')
+   if(!this.can(g))continue
+   const pos=this.broker.position(g)
+   const t:Tick={id,rev:g.version,program:p,cursor:c,at:now,price:s.price,step:s.step,minimum:s.minimum,tick:s.tick,symbol:g.symbol,
+    leverage:g.leverage,stop:g.stop!,qty:pos.qty.toFixed(),used:pos.cost.add(pos.reserved).toFixed(),side:g.side}
+   const first=orders.find(r=>r.intent.purpose==='open'&&+r.response.filled>0)
+   if(first)t.first=first.response.avg
+   if(pos.qty.gt(0))t.mean=pos.cost.div(pos.qty).toFixed()
+   const ref=randomUUID()
+   this.offered.set(ref,{t,rowCount:orders.length,until:s.at+10000})
+   return {ref,tick:t}
+  }
+  return null
+ }
+ async send(ref:string,move:Move){
+  const q=this.offered.get(ref)
+  this.offered.delete(ref)
+  ensure(q&&q.until>=Date.now(),'已过期')
+  const id=q.t.id,{g}=this.db.getGrant(id),run=this.read(id)
+  ensure(run&&g.version===q.t.rev&&g.stop===q.t.stop&&isDeepStrictEqual(run.c,q.t.cursor)&&
+   this.db.rows(id).length===q.rowCount&&isDeepStrictEqual(advance(q.t),move),'意图和授权不符')
+  if(isDeepStrictEqual(move,{state:run.c}))return true
+  return this.perform(g,run,move)
+ }
+}
