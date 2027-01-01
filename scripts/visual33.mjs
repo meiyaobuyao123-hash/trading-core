@@ -96,9 +96,9 @@ function mock(mountTradingShell){
  }
  const has=q.get('src')||''
  const acc=q.has('conn')?{opend:{configured:true,state:'已连接',at:new Date().toISOString(),items:[{ref:'a',suffix:'0031',env:'live',market:'HK',currency:1,balance:32000,orders:[],positions:[{symbol:'00700',name:'腾讯控股',qty:100,available:100,cost:410,price:425,value:42500,pnl:1500}]}]},fund:{state:'未连接'}}:{}
- const portal={ths:async()=>({state:has.includes('ths')?'ready':'empty',checked:new Date().toISOString()}),status:async()=>'ready',open:async()=>{},strategy:call,
+ const portal={ths:async()=>({state:q.has('expiredData')?'invalid':q.has('unavailableData')?'offline':has.includes('ths')?'ready':'empty',checked:new Date().toISOString()}),status:async()=>'ready',open:async()=>{},strategy:call,
   sources:async({op})=>op==='view'?acc:op==='privacy'?{enabled:true,securities:false,accounts:{}}:op==='inspect'?{options:[{ref:'a',env:'live',market:'HK',suffix:'0031'}]}:op==='scan'?{expires:Date.now()+90000}:op==='poll'?{state:'等待扫码'}:{ht:has.includes('ht')?'已连接':'未连接',quote:has.includes('futu')?'已连接，延迟未核实':'未连接',equity:'未连接',usage:{plan:'Free',used:12,limit:100}}}
- const pane=document.createElement('div');pane.style.cssText='position:absolute;inset:0;display:grid;place-content:center;color:#94a3b8;font-size:14px';pane.textContent='DeepSeek 原对话区'
+ const pane=document.createElement('div');pane.style.cssText='position:absolute;inset:0;display:grid;place-content:center;color:#5a5f6a;font-size:14px';pane.textContent='DeepSeek 原对话区'
  const order=(id,purpose,state,filled='0',average='0')=>({id,purpose,symbol:'ETH',at:stamp-3600000,state,filled,average,fee:filled==='0'?'0':'0.05'})
  const plat=(id,state,orders,more={})=>({id,protections:orders.filter(o=>o.purpose==='protect').length,quantity:'0.034',platform:'binance',market:'perp',local:false,environment:'demo',symbol:'ETH',stop:'3150',state,orders,...more})
  const history={budget:{used:'148.00',pnl:'-0.66',byVenue:{binance:'98.60',hyperliquid:'49.40'},remaining:'52.00'},unverified:false,halt:false,strategies:[
@@ -187,6 +187,11 @@ const add=(id,no,query,act,see,row,boxes={})=>{
  if(CHECKS[id]) throw Error('重复的检查项 '+id)
  SCENES[id]=[no,query,act];CHECKS[id]={see,row:row??[],boxes}
 }
+add('01','01','',null,['DeepSeek 原对话区'])
+add('16-expired','16','expiredData',nav('连接'),['同花顺','需要更新 Key'])
+add('16-down','16','unavailableData',nav('连接'),['同花顺','暂时无法连接'])
+add('16-new','16','',seq(nav('连接'),async p=>p.locator('.connections34 .ro12 button').first().click()),['连接名称','取消','下一步'])
+add('16-disconnect','16','conn',seq(nav('连接'),hit('断开连接')),['断开','取消'])
 const start=seq(nav('策略'),hit('平台模拟'))
 const at=(s)=>async p=>p.locator(s).first().click()
 for(const [k,title,metric] of [

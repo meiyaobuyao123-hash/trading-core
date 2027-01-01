@@ -372,7 +372,7 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
     focus();
     document.addEventListener('focusin',contain,true);
     return ()=>{document.removeEventListener('focusin',contain,true);const button=trigger.current;queueMicrotask(()=>button?.focus());};
-  },[modal]);
+  },[modal,!!disconnect]);
   useLayoutEffect(()=>{
     if(wizard)document.querySelector<HTMLElement>('.tc-dialog-heading button')?.focus();
   },[wizard]);
@@ -582,15 +582,15 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
     </div>
     {quit&&<DecisionDialog choice={{title:'退出 MoneyAgent',message:'退出后，本机提醒和保护不再运行。平台已有委托不会自动撤销。',details:quit,alternate:'留在后台',other:()=>void options.shellAction?.('hide'),confirmText:'确认退出',danger:true,accept:()=>void options.shellAction?.('exit')}} onClose={()=>{++reviewSerial.current;reviewExit(undefined);void options.shellAction?.("ready").catch(()=>{})}}/>}
     {extra&&more&&<SourceDialog which={more} env={environment} call={extra} close={()=>setMore('')} guide={options.openGuide}/>}
-    {wizard>0 && <div className="tc-overlay"><section className="tc-dialog" role="dialog" aria-modal="true" aria-labelledby="tc-wizard-title">
-      <div className="tc-dialog-heading"><h2 id="tc-wizard-title">连接{wizard===1?(extra?'账户':'交易所'):names[input.venue].replace(/^[A-Za-z]/,' $&')}</h2>
-        <button aria-label="取消连接" onClick={cancel}><svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18"><path d="M4 4l10 10M4 14L14 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/></svg></button></div>
+    {wizard>0 && <div className="tc-overlay"><section className="tc-dialog c7 cf" role="dialog" aria-modal="true" aria-labelledby="tc-wizard-title">
+      <div className="tc-dialog-heading cfh"><h2 id="tc-wizard-title">连接{wizard===1?(extra?'账户':'交易所'):names[input.venue].replace(/^[A-Za-z]/,' $&')}</h2>
+        <button className="b7 g" aria-label="取消连接" onClick={cancel}><svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18"><path d="M4 4l10 10M4 14L14 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/></svg></button></div>
       <ol>{steps.map((v,i)=><li key={v} aria-current={wizard===i+1?'step':undefined} className={i+1<wizard?'tc-done':''}>{v}</li>)}</ol>
-      <div className="tc-dialog-body" key={wizard}>
+      <div className="tc-dialog-body cfb" key={wizard}>
         {error && <p className="tc-error" role="alert">{error}</p>}
       {wizard===1 && <>{extra&&<div className="ma-source-list">
-        <button type="button" onClick={()=>{setEnvironment(input.environment);setWizard(0);setMore('FT')}}><b>FT</b> 富途 <span>证券 · 港股、美股。不用填 Key</span></button>
-        {environment==='live'&&<button type="button" onClick={()=>{setWizard(0);setMore('TF')}}><b>TF</b> 同花顺基金 <span>场外基金 · 同花顺 App 扫码</span></button>}
+        <button type="button" className="b7 o" onClick={()=>{setEnvironment(input.environment);setWizard(0);setMore('FT')}}><b>FT</b> 富途 <span>证券 · 港股、美股。不用填 Key</span></button>
+        {environment==='live'&&<button type="button" className="b7 o" onClick={()=>{setWizard(0);setMore('TF')}}><b>TF</b> 同花顺基金 <span>场外基金 · 同花顺 App 扫码</span></button>}
         </div>}<label>交易所<Select aria-label="连接" value={input.venue} onChange={e => { const v=e.target.value as Venue; setInput({...input,venue:v,kind:v==='binance'?'spot':v==='okx'?'trading':'perpetual',address:undefined}); }}>
         {(Object.keys(names) as Venue[]).map(v => <option key={v} value={v}>{names[v]}</option>)}</Select></label>
         <div className="tc-pair"><label>环境<Select aria-label="连接环境" value={input.environment} onChange={e => setInput({...input,environment:e.target.value as Environment})}><option value="test">测试网 / 模拟盘</option><option value="live">真实账户，只读</option></Select></label>
@@ -610,7 +610,7 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
           <li>交易和划转<span className="tc-muted">关闭</span></li>
           <li>提现<b className="loss">必须关闭</b></li>
         </ul>
-        <button className="tc-doc-link" onClick={()=>options.openGuide?.(guide(input))}>打开官方创建说明<span aria-hidden="true">↗</span></button>
+        <button className="b7 o tc-doc-link" onClick={()=>options.openGuide?.(guide(input))}>打开官方创建说明<span aria-hidden="true">↗</span></button>
         {input.environment==='test' && input.venue==='binance'
           ? <p className="tc-warning">测试网无法校验权限（测试网无真实资金），请自己确认提现已经关闭。</p>
           : <p>保存前会核对当前权限，无法确认时不保存。</p>}
@@ -634,27 +634,34 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
         <p className="tc-muted">数据已取得。保存后仅用于本机，已有环境不能直接切换。</p>
       </>}
       </div>
-      <footer>
+      <footer className="cff">
         {wizard===2 && !hl && <span className="tc-muted">下一步将在 macOS 原生安全面板输入，凭据不会进入聊天或网页表单。</span>}
-        {wizard===2||wizard===3 ? <button disabled={busy} onClick={()=>setWizard(wizard-1)}>上一步</button> : <button onClick={cancel}>取消</button>}
-        {wizard<3 && <button className="tc-primary" disabled={!input.alias.trim() || (wizard===2 && hl && !/^0x[a-fA-F0-9]{40}$/.test(input.address??''))} onClick={()=>setWizard(wizard+1)}>下一步</button>}
-        {wizard===3 && <button className="tc-primary" disabled={busy} onClick={validate}>{busy?'正在校验…':input.venue==='hyperliquid'?'读取公开账户':'打开安全输入面板'}</button>}
-        {wizard===4 && draft && <button className="tc-primary" disabled={busy} onClick={() => void run(async () => { if(extra&&!options.portal?.handoff)await extra({op:'shareOne',id:draft.id,enabled:shareDraft,approved:true});apply(await bridge.save(draft.id)); setWizard(0); setDraft(null); setSelected('all'); setPage('exchanges'); setEnvironment(draft.input.environment); })}>{busy?'保存中…':draft.input.venue==='hyperliquid'?'保存观察地址':'保存到钥匙串'}</button>}
+        {wizard===2||wizard===3 ? <button className="b7 g" disabled={busy} onClick={()=>setWizard(wizard-1)}>上一步</button> : <button className="b7 g" onClick={cancel}>取消</button>}
+        {wizard<3 && <button className="b7 p tc-primary" disabled={!input.alias.trim() || (wizard===2 && hl && !/^0x[a-fA-F0-9]{40}$/.test(input.address??''))} onClick={()=>setWizard(wizard+1)}>下一步</button>}
+        {wizard===3 && <button className="b7 p tc-primary" disabled={busy} onClick={validate}>{busy?'正在校验…':input.venue==='hyperliquid'?'读取公开账户':'打开安全输入面板'}</button>}
+        {wizard===4 && draft && <button className="b7 p tc-primary" disabled={busy} onClick={() => void run(async () => { if(extra&&!options.portal?.handoff)await extra({op:'shareOne',id:draft.id,enabled:shareDraft,approved:true});apply(await bridge.save(draft.id)); setWizard(0); setDraft(null); setSelected('all'); setPage('exchanges'); setEnvironment(draft.input.environment); })}>{busy?'保存中…':draft.input.venue==='hyperliquid'?'保存观察地址':'保存到钥匙串'}</button>}
       </footer>
     </section></div>}
-    {disconnect && <div className="tc-overlay"><section className="tc-dialog" role="dialog" aria-modal="true" aria-label="确认断开">
-      <h2>断开 {disconnect.alias}？</h2>
-      <div className="tc-dialog-body">{replacing&&<p>更换 Key 需要先断开原连接。确认后会打开新连接表单，取消录入也不会恢复原连接。</p>}<p>将停止更新并删除本机连接凭据和资产缓存。不会删除交易所的 Key，请在官网自行管理。</p>
-        {error&&<p role="alert" className="tc-error">{error}</p>}</div>
-      <footer><button onClick={()=>{ setDisconnect(null); setReplacing(false); setError(''); }}>取消</button>
-        <button className="tc-danger" disabled={busy} onClick={()=>void run(async()=>{
+    {disconnect && <div className="tc-overlay"><section className="tc-dialog c7 cf" role="dialog" aria-modal="true" aria-label="确认断开">
+      <header className="cfh"><Mark id={disconnect.venue}/><div className="co">
+        <h2 className="f18 b6">断开 {disconnect.alias}？</h2>
+        <span className="f13 su">{names[disconnect.venue]} · {kindNames[disconnect.kind]} · {envName(disconnect.environment)}</span>
+      </div></header>
+      <div className="cfb">
+        <dl><div className="kv7"><dt>资产页</dt><dd>停止更新余额与持仓</dd></div></dl>
+        {replacing&&<p className="nt">更换 Key 需要先断开原连接。确认后会打开新连接表单，取消录入也不会恢复原连接。</p>}
+        <p className="nt">将删除本机的连接凭据和资产缓存。公开行情不受影响。{disconnect.venue!=='hyperliquid'&&'不会删除交易所的 Key，请在官网自行管理。'}</p>
+        {error&&<p role="alert" className="tc-error">{error}</p>}
+      </div>
+      <div className="cff"><button type="button" className="b7 g" disabled={busy} onClick={()=>{ setDisconnect(null); setReplacing(false); setError(''); }}>取消</button>
+        <button type="button" className="b7 d" style={{flex:1}} disabled={busy} onClick={()=>void run(async()=>{
           apply(await bridge.disconnect(disconnect.id));setManage('');setSelected('all');setDisconnect(null);
           if(replacing){
             setReplacing(false);
             const {venue,environment,kind,alias,region}=disconnect;
             setInput({venue,environment,kind,alias,region});setWizard(1);
           }
-        })}>断开</button></footer>
+        })}>{disconnect.venue==='hyperliquid'?'断开并删除本机记录':'断开并删除 Key'}</button></div>
     </section></div>}
   </div>;
 }
