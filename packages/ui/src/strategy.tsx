@@ -48,9 +48,12 @@ export function PricePreferences({call}:{call:StrategyControl}){
  const [current,update]=useState(''),[issue,error]=useState('')
  const ready=useBinance(call).perp
  useEffect(()=>{void call({op:'defaultSource'}).then(r=>update(r.source),()=>error('暂时无法读取'))},[call])
- return <section className="tc-ths"><h3>通用 · 行情来源</h3><label>加密货币　<select value={current} disabled={!current} onChange={e=>{const op=e.target.value==='binance'?'chooseBinance':'chooseHL';void call({op}).then(r=>{update(r.source);error('')},()=>error('无法更新，已保留原设置'))}}>
- <option value="hyperliquid">Hyperliquid</option><option value="binance" disabled={!ready}>{ready?'币安':'币安 · 当前网络无法访问'}</option></select></label>
- <p>美股和港股 · 富途　　A 股 · 同花顺</p><small>只影响新建的提醒和模拟策略，已有策略沿用确认时的来源。</small>{issue&&<p role="alert">{issue}</p>}</section>
+
+ return <section className="c7 block34"><h3>默认行情来源</h3>
+ <div className="kv7"><span>加密货币</span><Pick value={current} label="加密货币" disabled={!current} items={ready?[['hyperliquid','Hyperliquid'],['binance','币安']]:[['hyperliquid','Hyperliquid']]} choose={id=>void call({op:id==='binance'?'chooseBinance':'chooseHL'}).then(v=>{update(v.source);error('')},()=>error('无法更新，已保留原设置'))}/></div>
+ {['美股','港股','A 股','基金'].map((k,i)=><div className="kv7" key={k}><span>{k}</span><span>{i<2?'富途':'同花顺'}　<button className="b7 o" onClick={()=>window.dispatchEvent(new Event('ma:connections'))}>去连接</button></span></div>)}
+ <small>已有策略沿用确认时的来源。</small>{issue&&<p role="alert">{issue}</p>}</section>
+
 }
 import {Code,Field,Ticket,Risk,PriceStrip,Pick,elapsed} from './ticket.js'
 import {Ladder,Schedule} from './ticket.js'
@@ -387,15 +390,18 @@ export function Notify({call,go,open,toggle,settings}:{settings?:boolean;call:St
  <button className="bl7 v73-bell" aria-label={'通知，未读 '+unread} aria-expanded={open&&!sources} onClick={()=>choose(false)}>
  <svg width="21" height="21" viewBox="0 0 22 22" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M11 4a4.500 4.500 0 0 0-4.500 4.500c0 4-1.700 5.200-1.700 5.200h12.400s-1.700-1.200-1.700-5.200A4.500 4.500 0 0 0 11 4zM9.400 16.500a1.700 1.700 0 0 0 3.200 0"></path></svg>
  {!!unread&&<i>{unread>99?'99+':unread}</i>}</button>
- {open&&<><button aria-label="关闭面板" className="v73-mask" onClick={()=>toggle(false)}/><aside className="v73-notes" aria-label={sources?'行情状态':'通知'}>
- <header><h2>{sources?'行情状态':'通知'}</h2>{!sources&&<button disabled={!unread} onClick={()=>void call({op:'seen'})}>全部标为已读</button>}</header>
+ {open&&<><button aria-label="关闭面板" className="v73-mask" onClick={()=>toggle(false)}/><aside className="c7 po7" aria-label={sources?'行情状态':'通知'}>
+ <header className="sb hd7"><h2>{sources?'行情状态':'通知'}</h2>{!sources&&<button className="b7 g" disabled={!unread} onClick={()=>void call({op:'seen'})}>全部已读</button>}</header>
  {sources?(items.filter((x:Row)=>x.state==='运行中').length?items.filter((x:Row)=>x.state==='运行中').map((v:Row)=>{
  const at=v.observation?.last??v.paper?.last;
  return <p key={v.id}>{show(v.fields.source??v.preview?.source)} · {v.fields.symbol}<br/>{at&&!v.paper?.lost?new Date(at).toLocaleTimeString('zh-CN')+' · 距更新 '+Math.max(0,Math.round((Date.now()-at)/1000))+' 秒':'暂无新鲜报价'}</p>}):<p>创建策略或提醒后，在这里查看各来源的更新。</p>):
- list.length?list.map(e=><button key={e.n} onClick={()=>{toggle(false);go(e.id)}}><strong>{items.find((r:Row)=>r.id===e.id)?.fields.symbol??'盯盘'} · {e.seen?'提醒':'新提醒'}</strong><span>{e.msg}</span><small>{e.count>1?'已触发 '+e.count+' 次，最近 ':''}{new Date(e.stamp).toLocaleString('zh-CN')} · {e.msg.includes('下单')?'':'仅通知，未下单'}</small></button>):<p>暂无通知。提醒触发和行情异常会显示在这里。</p>}
+
+ list.length?list.map((e,i)=><React.Fragment key={e.n}>{(!i||dateLabel(list[i-1].stamp)!==dateLabel(e.stamp))&&<h4 className="hd7 su">{dateLabel(e.stamp)}</h4>}<button className="nr" onClick={()=>{toggle(false);go(e.id)}}><i className={'dot '+(e.seen?'off':'')}/><div className="co sp0"><div className="sb"><b>{items.find((x:Row)=>x.id===e.id)?.fields.symbol??'行情'} · {e.count>1?e.count+' 次提醒':'提醒'}</b><time>{new Date(e.stamp).toTimeString().slice(0,5)}</time></div><span>{e.msg}</span></div></button></React.Fragment>):<p>暂无通知</p>}
+ {!sources&&<footer className="hd7"><button className="b7" onClick={()=>{toggle(false);window.dispatchEvent(new Event('ma:records'))}}>查看全部记录</button></footer>}
  </aside></>}
  </div>
 }
+import {dateLabel} from './paper.js'
 import {createPortal} from 'react-dom'
 export function TopActions({children}:{children:React.ReactNode}){
  const host=document.getElementById('page-actions')
@@ -513,7 +519,7 @@ export function WatchPanel({call,go,focusId,tab:filter,change:set,heading}:{call
  {ended&&!d.testData&&<button className="b7 a" onClick={()=>void act('copyDraft',d)}>以相同参数新建</button>}
  </section>
  {detail&&<><section className="c7 tile"><header className="sb"><h2>参数</h2><span>第 {d.parameterVersion??1} 版</span></header>
- <dl>{Object.keys(f).map(k=><Field key={k} label={show(k)}>{show(f[k])}</Field>)}</dl></section>
+ <details><summary>{show(f.source)} · {f.symbol} · 查看全部参数</summary><dl>{Object.keys(f).map(k=><Field key={k} label={show(k)}>{show(f[k])}</Field>)}</dl></details></section>
  <section className="c7 tile"><h2>经过</h2>{logs.slice(0,full?logs.length:4).map((e:Row)=><p key={e.seq}>{day(e.stamp)} {e.kind}</p>)}<button className="b7 g" onClick={()=>all(!full)}>{full?'收起':'全部记录'}</button></section></>}
  </aside>}
  </section>

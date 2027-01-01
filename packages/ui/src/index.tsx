@@ -1,4 +1,5 @@
 import {DecisionDialog,DiagnosticExport,TradeSettings,PlatformRecords,type TradeClient} from './trade.js'
+import {Pick} from './ticket.js'
 import {Connections,Mark} from './connections.js'
 import type {SourceId} from '../../core/src/registry.js'
 import {Lines} from './charts.js';
@@ -31,7 +32,7 @@ export interface ShellOptions {
   portal?: { sources?:Sources; strategy?:StrategyControl; ths?:(action:ThsAction)=>Promise<ThsState>; status:()=>Promise<string>; open:()=>Promise<void>; handoff?:(entry:EntryRequest)=>Promise<void> };
   bindConnectionDialog?: (open:(trigger:HTMLElement)=>void) => void;
   productName: string; onPage?: (page: Page) => void;
-  openAgentSettings?: () => void; openGuide?: (url: string) => void;
+  version?:string; openAgentSettings?: () => void; openGuide?: (url: string) => void;
 }
 const names: Record<Venue,string> = { binance: '币安', okx: 'OKX', hyperliquid: 'Hyperliquid' };
 const states: Record<string,string> = { disconnected: '未连接', validating: '校验中', connected: '已连接', degraded: '部分异常', invalid: '已失效', permission_mismatch: '权限不符' };
@@ -116,25 +117,21 @@ export function Assets({active,now,snapshots}:{active:Connection[];now:number;sn
     if(['USD','USDC','USDT'].includes(q.currency)) omitted.set(q.currency,(omitted.get(q.currency)??new Decimal(0)).add(q.amount));
   return <>
     {(old || unhealthy.length>0 || snapshots.some(s => s.partial) || snapshots.length<active.length) &&
-      <p className="tc-warning">当前连接异常、数据部分缺失或可能过期，估算总值不完整。请刷新后核对。</p>}
-    <div className="tc-summary k7">
-      <section><p>估算总值</p><strong data-testid="estimate" title={total??undefined}>{money(total)} <small>USDT</small></strong>
-        <p>{active.length} 个账户里有 {priced.length} 个能换算，不等于可提金额</p></section>
-      {!!omitted.size && <section><p>没有换算的</p>
-        {[...omitted].sort().map(([currency,v])=><strong key={currency} title={v.toFixed()}>{money(v.toFixed())} <small>{currency}</small></strong>)}
-        <p>{[...new Set(snapshots.filter(s=>!priced.includes(s)).flatMap(s=>s.estimate.excluded.map(e=>reason[e.reason])))].join('、') || '不在当前可估值账户内'}</p>
-      </section>}
+      <p className="tc-warning">当前连接异常、数据部分缺失或可能过期，估算结果不完整。请刷新后核对。</p>}
+
+    <div className="k7 as">
+     <div className="co"><span>可换算资产 · USDT 估算</span><strong className="big" data-testid="estimate" title={total??undefined}>{money(total)}</strong><span>已计入 {priced.length} / {active.length} 个账户</span></div>
+     <div className="as2 co"><b>单独列示</b>{[...omitted].map(([unit,v])=><span key={unit}>{money(v.toFixed())} {unit}</span>)}<span>{excluded.length} 项未折算</span></div>
+     <div className="as2 co"><b>未实现盈亏</b>{snapshots.map(s=><span key={s.connectionId}>{alias(s)}　{money(s.positions.reduce((v,r)=>v.add(r.unrealizedPnl??0),new Decimal(0)).toFixed())}</span>)}</div>
     </div>
-    <div className="v7-portfolio"><AssetsTable title="余额" widths={[11,21,14,14,14,14,12]} columns={['币种','账户','总量','净额','可用','占用','负债']} received={!!snapshots.length}
-      numeric={[2,3,4,5,6]} rows={snapshots.flatMap(s=>s.balances.map(r=>[r.asset,alias(s),r.total,r.net,r.free,r.used,r.debt]))}/>
-    {snapshots.flatMap(s=>s.positions.map((r,i)=><section className="v7-level-card c7" key={s.connectionId+'-'+i}><h3>{r.market} · {alias(s)}</h3>
-     <Lines data={[['强平',r.liquidationPrice],['入场',r.entryPrice],['标记',r.markPrice],...s.orders.filter(o=>o.market===r.market).map(o=>['挂单',o.price] as [string,unknown])]}/></section>))}
-    </div><AssetsTable title="持仓"  widths={[10,15,6,8,6,10,10,10,8,6,11]} columns={['标的','账户','方向','数量','张数','入场价','标记价','强平价','保证金','杠杆','未实现盈亏']}
-      numeric={[3,4,5,6,7,9,10]} pnl={10} received={!!snapshots.length}
-      rows={snapshots.flatMap(s=>s.positions.map(r=>[r.market,alias(s),r.side==='long'?'多':'空',r.quantity,r.contracts,r.entryPrice,r.markPrice,r.liquidationPrice,marginMode(r.marginMode),leverage(r.leverage),r.unrealizedPnl]))}/>
-    <AssetsTable title="普通挂单" widths={[11,17,8,8,11,10,10,10,15]} columns={['标的','账户','方向','类型','价格','数量','剩余','状态','下单时间']}
-      numeric={[4,5,6]} received={!!snapshots.length}
-      rows={snapshots.flatMap(s=>s.orders.map(r=>[r.market,alias(s),orderLabel(r.side),orderLabel(r.type),r.price,r.quantity,r.remaining,orderLabel(r.status),localTime(r.createdAt,now)]))}/>
+    <div className="g7 g2s tools34"><section className="c7"><h3 className="hd7">余额</h3>{snapshots.flatMap(s=>s.balances.map((r,i)=><div className="ba" key={s.connectionId+i}>
+     <b className="cb7">{r.asset}</b><div className="co"><b>{alias(s)}</b><small>占用 {r.used} {Number(r.debt)>0?' · 负债 '+r.debt:''}</small><span className="meter34"><i style={{width:Math.min(100,Math.max(0,100*Number(r.used)/(Number(r.total)||1)))+'%'}}/></span></div><div className="rt co"><b>{r.total}</b><small>可用 {r.free}</small></div>
+    </div>))}</section>
+    <div className="g7"><section className="c7 block34 g7"><h3>持仓</h3>
+    {snapshots.flatMap(s=>s.positions.map((r,i)=><article key={s.connectionId+i}><div className="sb"><b>{r.market} · {alias(s)}</b><span className="t7">{r.side==='long'?'多':'空'} {r.quantity} {marginMode(r.marginMode)} {leverage(r.leverage)}</span></div>
+     <Lines data={[['强平',r.liquidationPrice],['入场',r.entryPrice],['标记',r.markPrice],...s.orders.filter(o=>o.market===r.market).map(o=>['挂单',o.price] as [string,unknown])]}/>
+     <small>未实现盈亏 {r.unrealizedPnl} {r.contracts&&' · '+r.contracts+' 张'}</small></article>))}</section>
+     <section className="c7 block34"><h3>普通挂单</h3>{snapshots.flatMap(s=>s.orders.map((r,i)=><div className="kv7" key={s.connectionId+i}><span>{r.market} · {alias(s)}<br/>{orderLabel(r.side)} {orderLabel(r.type)} · {r.price} × {r.quantity}</span><span>{orderLabel(r.status)} · 剩余 {r.remaining}<br/>{localTime(r.createdAt,now)}</span></div>))}</section></div></div>
     <details className="tc-more">
       <summary>换算明细（{new Set(excluded.map(e=>e.asset)).size} 个币种没计入）</summary>
       {snapshots.some(s=>Array.isArray(s.estimate.sources)&&s.estimate.sources.some(p=>typeof p==='string'&&p.includes('(USDT0)'))) && <p>Hyperliquid 的 USDT0 按 USDT 计价，使用 USDT0/USDC 现货中间价换算。</p>}
@@ -465,6 +462,15 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
   const hl=input.venue==='hyperliquid';
   const steps=hl?['选账户','填地址','读取校验','核对保存']:['选账户','创建 Key','安全输入','核对保存'];
   const [strategyTab,tabStrategy]=useState('交易策略'),[heading,detailTitle]=useState('')
+  const [guideText,explain]=useState('')
+  useEffect(()=>{
+    const assets=()=>{showPaper(false);setEnvironment('live')}
+    const visits=()=>{setPage('events');records('事件');selectDemo(false)}
+    const connect=()=>setPage('exchanges')
+    const guide=(e:Event)=>explain(String((e as CustomEvent).detail))
+    window.addEventListener('ma:assets',assets);window.addEventListener('ma:records',visits);window.addEventListener('ma:guide',guide);window.addEventListener('ma:connections',connect)
+    return()=>{window.removeEventListener('ma:assets',assets);window.removeEventListener('ma:records',visits);window.removeEventListener('ma:guide',guide);window.removeEventListener('ma:connections',connect)}
+  },[])
   const [recordTab,records]=useState('事件')
   useEffect(()=>{detailTitle('')},[page,platformView])
   const visitStrategy=(id='')=>{setFocusId(id);selectDemo(false);setPage('strategies')}
@@ -491,10 +497,12 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
         <span className="sp0"/>
         {options.portal?.strategy&&<Notify call={options.portal.strategy} open={notes} toggle={setNotes} go={visitStrategy} settings={page==='settings'}/>}
         {page==='strategies'&&(!heading||platformView)&&<button className="b7 p" onClick={()=>setPage('agent')}>{!platformView&&strategyTab==='盯盘提醒'?'新建提醒':'新建策略'}</button>}
+        {page==='exchanges'&&<button className="b7 p" onClick={()=>{setPicker(true);choose('ths')}}>添加连接</button>}
         <div id="page-actions"/>
       </header>}
       {options.authorization&&<LicensePanel call={options.authorization} header/>}
       {!online && <div className="tc-offline" role="status">当前离线。保留的数据可能已经过期，网络恢复后会重新校验。</div>}
+      {guideText&&<button className="b7" onClick={()=>explain("")}>{guideText}　×</button>}
       <div className="tc-stage">
         {page==='agent'&&options.portal?.strategy&&<Drafts visit={visitStrategy} edit={()=>{pane.current?.querySelector('iframe')?.focus();options.onAgentFocus?.()}} trade={options.trade} call={options.portal.strategy} go={k=>{setPicker(false);setPage("exchanges");if(k==="ths"||k==="ht"||k==="futu")choose(k)}}/>}
         <div ref={pane} className="tc-agent" aria-hidden={page!=='agent' || modal}/>
@@ -503,55 +511,22 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
           {page==='events'&&!platformView&&options.portal?.strategy&&<PaperPanel view="events" call={options.portal.strategy} tab={recordTab}/>}
           {page==='strategies'&&!platformView&&options.portal?.strategy&&<WatchPanel focusId={focusId} call={options.portal.strategy} go={()=>setPage('agent')} tab={strategyTab} change={tabStrategy} heading={detailTitle} />}
           {error && !modal && <p role="alert" className="tc-error">{error}</p>}
-          {showEnv && <div className="tc-toolbar">
-            {page==='exchanges'?<span className="tc-muted">连接只用于查看，下单在设置的交易中开通。</span>:<div className="tc-segments" role="group" aria-label="查看环境">
-              {(['test','live'] as const).map(v=><button key={v} aria-pressed={environment===v} onClick={()=>{setEnvironment(v);setSelected('all');setManage('')}}>{envName(v)}</button>)}
-            </div>}
-            {page==='assets'&&hasOther&&<div className="tc-segments"><button aria-pressed={!stocks} onClick={()=>setStocks(false)}>加密</button><button aria-pressed={stocks} onClick={()=>setStocks(true)}>证券和基金</button></div>}
-            {page==='assets' && !useOther && !!visible.length && (visible.length>4 ?
-              <Select aria-label="查看账户" title={visible.find(c=>c.id===selected)?.alias??'全部账户'} value={selected} onChange={e=>setSelected(e.target.value)}>
-                <option value="all">全部账户</option>{visible.map(c=><option key={c.id} value={c.id} title={c.alias}>{short(c.alias)}</option>)}
-              </Select> :
-              <div className="tc-segments" role="group" aria-label="查看账户"><button aria-pressed={selected==='all'} onClick={()=>setSelected('all')}>全部账户</button>
-                {visible.map(c=><button key={c.id} aria-pressed={selected===c.id} title={c.alias} onClick={()=>setSelected(c.id)}>{short(c.alias)}</button>)}</div>)}
-            <div className="tc-tools"><button onClick={()=>useOther&&extra?void run(async()=>{await extra({op:'refresh'})}):void run(refresh)} disabled={busy}>刷新</button>
-              {page==='exchanges' && <button onClick={()=>{setPicker(true);choose('ths')}}>添加连接</button>}</div>
-          </div>}
+          {showEnv&&page==='assets'&&(hasOther||visible.length>0)&&<div className="fx tools34">
+            {hasOther&&<div className="s7"><button className={!stocks?'on':''} onClick={()=>setStocks(false)}>加密</button><button className={stocks?'on':''} onClick={()=>setStocks(true)}>证券和基金</button></div>}
+            {!useOther&&!!visible.length&&<Pick label="查看账户" value={selected} choose={setSelected} items={[['all','全部账户'],...visible.map(c=>[c.id,c.alias] as [string,string])]}/>}
+            <button className="b7" onClick={()=>useOther&&extra?void run(async()=>{await extra({op:'refresh'})}):void run(refresh)} disabled={busy}>刷新</button></div>}
           {loading ? <div aria-label="加载中" className="tc-skeleton"><div/><div/><div/></div> :
-          showEnv&&(page==='exchanges'||!visible.length&&!useOther)&&<Connections category={page==='assets'?'全部':category} options={options} portfolio={portfolio} active={visible} start={start} manage={id=>{setPage('exchanges');setManage(id)}} other={setMore} assets={page==='assets'} choose={id=>{setPicker(false);choose(id)}} chosen={chosen} picker={picker}/>}
+          showEnv&&(page==='exchanges'||!visible.length&&!useOther)&&<Connections category={page==='assets'?'全部':category} options={options} portfolio={portfolio} active={visible} start={start} manage={id=>{setPage('exchanges');setManage(id)}} other={setMore} assets={page==='assets'} choose={id=>{setPicker(false);choose(id)}} chosen={chosen} picker={picker} selectedId={manage} trade={openTrade}
+              replace={(el,c)=>start(el,c.venue,c.environment,c)}
+              disconnect={(el,c)=>{trigger.current=el;setReplacing(false);setDisconnect(c);setError('')}}
+              tools={<>
+              {extra&&hasOther&&category!=='加密'&&<table className="tbl"><tbody><AccountRows data={portfolio} env={environment} call={extra} browser={!!options.portal?.handoff}/></tbody></table>}
+              <details className="c7 block34"><summary>管理行情与隐私</summary>
+              {options.portal?.ths&&<ThsSection call={options.portal.ths}/>}
+              {extra&&<Privacy call={extra} browser={!!options.portal?.handoff}/>}
+              {options.portal?.strategy&&<BinanceMarkets call={options.portal.strategy}/>}
+              {extra&&<TrackerSection call={extra} browser={!!options.portal?.handoff}/>}</details></>}/>}
           {page==='assets'&&paperAssets&&options.portal?.strategy&&<PaperPanel call={options.portal.strategy} view="assets"/>}
-          {!loading && page==='exchanges' && <>
-            {(!!visible.length||hasOther&&category!=='加密')&&            <div className="tc-table-wrap"><table className="tc-links">
-              <thead><tr><th>账户</th><th>只读连接 · 提现权限</th><th>最近检查</th><th>操作</th></tr></thead>
-              <tbody>{extra&&hasOther&&!!visible.length&&<tr className="ma-group"><th colSpan={4}>加密交易所</th></tr>}{visible.map(c=>{
-                const unknown=c.state==='connected' && c.permission.source==='binance_test_unverified';
-                const line=c.error?.message ?? (c.venue==='hyperliquid'?'地址观察，只能看':
-                  c.permission.source==='binance_test_unverified'?'测试网查不到权限':'权限已校验，只读');
-                return <tr key={c.id}>
-                  <td><div className="tc-identity"><Mark id={c.venue} small/><div><strong title={c.alias}>{short(c.alias)}</strong><p>{names[c.venue]} · {kindNames[c.kind]} · {envName(c.environment)}</p></div></div></td>
-                  <td><i className={'tc-dot '+(unknown?'degraded':c.state)}/>{unknown?'权限未校验':states[c.state]}
-                    <p title={line} className={c.error?'tc-wrong':undefined} role={c.error?'alert':undefined}>{line}</p><p>提现权限 · {c.permission.withdraw===false?'未开通':c.permission.withdraw==='not_applicable'?'不适用':'未知'} · 到期日未知</p></td>
-                  <td><time>{localTime(c.checkedAt,now)}</time></td>
-                  <td><button aria-expanded={manage===c.id} onClick={()=>setManage(manage===c.id?'':c.id)}>管理</button></td>
-                </tr>;
-              })}
-              {extra&&category!=='加密'&&<AccountRows data={portfolio} env={environment} call={extra} browser={!!options.portal?.handoff}/>}</tbody>
-            </table></div>}
-            {management && <section className="tc-manage">
-              <h2>管理 {management.alias}</h2>
-              <div>
-                <section><h3>连接权限</h3><p>{notice(management)}</p>
-                  {options.portal && management.venue!=='hyperliquid' && <button onClick={e=>start(e.currentTarget,management.venue,management.environment,management)}>更换 Key</button>}
-                  {management.error && <p className="tc-wrong" role="alert">{management.error.message}</p>}
-                </section>
-                <section><h3>断开只读连接</h3><p>不再更新余额和持仓，删除本机凭据与资产缓存。环境不可直接切换。断开后，交易所的 Key 仍然有效。</p>
-                  <button className="tc-danger" onClick={e=>{trigger.current=e.currentTarget;setReplacing(false);setDisconnect(management);setError('');}}>断开</button>
-                </section>
-              </div>
-            </section>}
-            <footer className="tc-notes"><span>凭据仅存本 App 钥匙串，不会交给 Agent</span><span>能提现的 Key 一律不保存</span></footer>
-          </>}
-
           {!paperAssets&&useOther&&<EquityView data={portfolio} env={environment}/>}
           {!loading && !paperAssets && !useOther && page==='assets' && !!visible.length && <Assets active={active} snapshots={snapshots} now={now}/>}
           {page==='settings' && <div className="preferences74 stg" data-view={section}>
@@ -559,31 +534,31 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
           {[...(options.trade?['交易']:[]),...(options.portal?.strategy?['限额']:[]),'通用',...(options.authorization?['授权','关于']:[])].map(v=><button key={v} aria-pressed={section===v} className={section===v?'on':''} onClick={()=>setSection(v)}>{settingsIcons[v]}{v}</button>)}
           </nav><div>
             {options.trade&&section==='交易'&&<TradeSettings client={options.trade}/>}
-            {section==='通用'&&<><section className="c7" tabIndex={-1} id="pref-通用"><h2>通用</h2>
-            {options.testNotification&&<><button className="b7" onClick={()=>void options.testNotification!().then(()=>setNotice('已按当前提醒方式发送。'),()=>setNotice('系统未接收通知，请检查通知权限。'))}>测试</button><span role="status">{testNote}</span></>}
-            {options.noticeMode&&<div className="kv7">
-      <label>提醒方式 <select value={alertMode%4} onChange={e=>prefer((alertMode&4)+Number(e.target.value))}><option value="0">悬浮提醒</option><option value="1">系统通知</option><option value="2">只显示角标</option></select></label>
-      <label><input type="checkbox" checked={!(alertMode&4)} onChange={()=>prefer(alertMode^4)}/>紧急提醒播放声音</label>
-      <span role="status">{alertResult}</span></div>}<div className="kv7"><span>时区</span><strong>{Intl.DateTimeFormat().resolvedOptions().timeZone}</strong></div><div className="kv7"><span>提醒方式</span><strong>右上角通知与记录</strong></div><div className="kv7"><span>策略运行方式</span><strong>仅模拟盘</strong></div><p>交易所连接与模型设置独立管理。</p></section>
 
-            {options.portal?.ths && <ThsSection call={options.portal.ths}/>}
+            {section==='通用'&&<div id="pref-通用" className="g7">
+            <div className="g7 g2s">
             {options.portal?.strategy&&<PricePreferences call={options.portal.strategy}/>}
-
-            {extra&&<Privacy call={extra} browser={!!options.portal?.handoff}/>}
-            {options.portal?.strategy&&<BinanceMarkets call={options.portal.strategy}/>}
-            {extra&&<TrackerSection call={extra} browser={!!options.portal?.handoff}/>}
-            {options.portal && <section tabIndex={-1} id="pref-网页版"><h2>网页版</h2><div>
-              <button disabled={webState!=='ready'||busy} onClick={()=>void run(options.portal!.open)}>打开</button>
-              <h3>在浏览器中打开</h3><p>{webState==='busy'?'网页入口不可用：端口被占用':webState==='offline'?'网页入口不可用':webState==='starting'?'正在启动网页版':'只能在这台 Mac 上访问，功能和客户端一样'}</p>
-            </div></section>}
-            <section tabIndex={-1} id="pref-刷新"><h2>刷新</h2>
-            <div><h3>账户数据</h3><p>前台30秒、后台120秒；可随时手动刷新。断网暂停，恢复后重新校验。</p></div></section>
-            <section tabIndex={-1} id="pref-模型"><h2>模型</h2><div><button aria-label="打开原有模型设置" onClick={()=>options.openAgentSettings?.()}>去设置</button>
-              <h3>模型与 Agent</h3><p>模型凭据与交易所凭据相互独立，交易所凭据不会发送给模型。</p></div></section>
-            </>}
+            <section className="c7 block34"><div className="sb"><h3>通知</h3>
+            {options.testNotification&&<button className="b7" onClick={()=>void options.testNotification!().then(()=>setNotice('已按当前提醒方式发送。'),()=>setNotice('系统未接收通知，请检查通知权限。'))}>测试</button>}</div>
+            <div className="kv7"><b>紧急事件</b><span>止损、持仓与授权</span></div>
+            <div className="kv7"><b>重要事件</b><span>行情中断和恢复</span></div>
+            <div className="kv7"><b>提醒方式</b>{options.noticeMode?<Pick label="提醒方式" value={String(alertMode%4)} items={['悬浮提醒','系统通知','只显示角标'].map((v,i)=>[String(i),v])} choose={v=>prefer((alertMode&4)+Number(v))}/>:<span>右上角通知与记录</span>}</div>
+            <span role="status">{testNote||alertResult}</span></section></div>
+            <div className="g7 g2s">
+            <section className="c7 block34"><h3>资产刷新</h3><p>前台每 30 秒，后台每 120 秒。断网暂停，恢复后重新校验。</p></section>
+            <section className="c7 block34"><div className="sb"><h3>模拟盘</h3><button className="b7 o" onClick={()=>setSection('限额')}>管理</button></div><p>模拟本金 10,000 USDC，不使用真实资金。</p></section>
+            {options.portal&&<section className="c7 block34" id="pref-网页版"><div className="sb"><h3>网页版</h3><button className="b7 o" disabled={webState!=='ready'||busy} onClick={()=>void run(options.portal!.open)}>打开</button></div>
+            <p>{webState==='busy'?'端口被占用':webState==='offline'?'网页入口不可用':webState==='starting'?'正在启动网页版':'只能在这台 Mac 上访问'}</p></section>}
+            <section className="c7 block34" id="pref-模型"><div className="sb"><h3>模型</h3><button className="b7 o" aria-label="打开原有模型设置" onClick={()=>options.openAgentSettings?.()}>去设置</button></div><p>模型与交易所凭据分开保管。</p></section></div></div>}
             {section==='限额'&&options.portal?.strategy&&<PaperPanel view="settings" call={options.portal.strategy}/>}
             {section==='授权'&&options.authorization&&<LicensePanel call={options.authorization} web={!!options.portal?.handoff}/>}
-            {section==='关于'&&options.authorization&&<section id="pref-关于" tabIndex={-1}><img width="64" height="64" src={appLogo} alt="MoneyAgent"/><h2>关于 MoneyAgent</h2><p>版本 0.15.2</p>{options.trade&&<><DiagnosticExport client={options.trade}/><DiagnosticExport client={options.trade} copy/></>}<p>策略演练只用模拟盘，不会操作真实账户。</p><p>各平台的名称和标志归其所有者所有。MoneyAgent 与这些平台没有合作或从属关系。</p></section>}
+
+            {section==='关于'&&options.authorization&&<section id="pref-关于" className="g7">
+            <div className="k7 about34 fx"><img width="64" height="64" src={appLogo} alt=""/><div><h2>MoneyAgent</h2><p>版本 {options.version??'见应用程序信息'}</p></div></div>
+            <div className="g7 g2s"><div className="c7 block34"><h3>运行信息</h3><p className="kv7">本机服务 <b>{webState==='ready'?'可用':'等待连接'}</b></p><p className="kv7">实盘交易 <b>未开放</b></p></div>
+            <div className="c7 block34"><h3>支持</h3>{options.trade&&<div className="fx"><DiagnosticExport client={options.trade}/><DiagnosticExport client={options.trade} copy/></div>}<p>操作遇到问题时可保留诊断记录。</p></div></div>
+            <div className="fx foot34">{[['用户协议','terms'],['隐私政策','privacy'],['退款规则','refund'],['风险说明','risk'],['开源许可','licenses']].map(([title,path])=><button className="b7 g" key={path} onClick={()=>path==='licenses'?explain('本机开源组件包括 Tauri（MIT 或 Apache-2.0）、React（MIT）、Node.js（MIT）。'):options.openGuide?.('https://www.ai100trading.cn/moneyagent/'+path)}>{title}</button>)}</div>
+            <small>各平台的名称和标志归其所有者所有。MoneyAgent 与这些平台没有合作或从属关系。</small></section>}
           </div></div>}
         </main>}
       </div>

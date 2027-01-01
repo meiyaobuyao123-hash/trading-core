@@ -1,13 +1,14 @@
 import {Mark} from './connections.js';
 import {Lines,Meter,percent,Curve,Hours} from './charts.js';
 import React,{useEffect,useState} from 'react';
-import type {StrategyControl} from './strategy.js';
+import {useInbox,TopActions,strategyName,type StrategyControl} from './strategy.js';
 type R=Record<string,any>;
 const labels:R={single:'单笔名义金额',gross:'总投入',leverage:'最大杠杆',loss:'单日最大亏损',count:'运行策略数'};
 import {displayMoney as money,displayNumber,pnlText,netEquity} from './format.js';
 const date=(n:number)=>new Date(n).toLocaleString('zh-CN',{hour12:false});
-export function PaperPanel({call,view,inbox}:{call:StrategyControl,view:string,tab?:string,inbox?:React.ReactNode}){
- const [info,set]=useState<R>(),[prefs,edit]=useState<R>(),[what,confirm]=useState(''),[msg,report]=useState(''),[tab,pick]=useState('事件');
+export function PaperPanel({call,view,tab='事件'}:{call:StrategyControl,view:string,tab?:string,inbox?:React.ReactNode}){
+ const [info,set]=useState<R>(),[prefs,edit]=useState<R>(),[what,confirm]=useState(''),[msg,report]=useState('');
+ const feed=useInbox(call);
  useEffect(()=>{
   let closed=false;
   const poll=async()=>{
@@ -39,47 +40,37 @@ export function PaperPanel({call,view,inbox}:{call:StrategyControl,view:string,t
   }catch{report('操作未完成，请检查参数和当前状态')}
   confirm('')
  };
- return <section className="ma-paper c7" id={view==='settings'?'pref-限额':undefined} tabIndex={-1}>
- {view==='settings'&&<header><h3>模拟盘</h3><span>使用各策略确认的行情来源</span></header>}
+ return <section className="book34 g7" id={view==='settings'?'pref-限额':undefined} tabIndex={-1}>
+
  {msg&&<p role="status">{msg}</p>}
  {view==='settings'?<>
- <div className="v7-limit-summary k7">{['gross','loss','leverage'].map(k=><div key={k}>{labels[k]}<strong>{k==='leverage'?info.limits?.[k]??'—':money(info.limits?.[k])} {k==='leverage'?'倍':'USDC'}</strong></div>)}</div><h3>参考限额</h3><p>超出时模拟盘仍可运行，卡片会提示。本页不会开启实盘。模拟账户以 USDC 计价，USDT 与 USDC 按 1 比 1 计算。</p>
- <div className="ma-settings">{Object.entries(labels).map(([k,label])=>{
+
+ <div className="k7 limitHead34">{[['实盘最多投入','gross'],['单日最多亏损','loss'],['最多同时运行','count']].map(([label,k])=><div className="co" key={k}>{label}<b>{k==='count'?info.limits?.[k]+' 个':money(info.limits?.[k])+' USDC'}</b></div>)}</div>
+ <section className="c7 block34"><p>模拟盘限额仅提示，平台模拟按照开通时的限额校验。实盘未开放。</p>
+ {Object.keys(labels).map((k,i)=>{
  const ceiling=({leverage:100,count:100} as R)[k]??Math.max(10000,Number(info.limits?.[k]??0))
- return <div key={k}><label htmlFor={'num-'+k}>{label}</label><input type="range" min={1} max={ceiling} aria-label={label+'滑块'} value={prefs?.[k]||1} onChange={e=>edit({...prefs,[k]:e.target.value})} onPointerUp={e=>void changeLimit(k,e.currentTarget.value)} onKeyUp={e=>{if(e.key.startsWith('Arrow'))void changeLimit(k,e.currentTarget.value)}}/>
+ const label=['单笔最大金额','总投入上限','最大杠杆','单日最大亏损','同时运行的策略'][i]
+ return <div key={k} className="lm34"><label htmlFor={'num-'+k}>{label}<small>{['新单名义金额','所有运行中策略的本金','合约适用','当日亏损达到后停止新开仓','不含盯盘提醒'][i]}</small></label>
+ <input type="range" min={1} max={ceiling} aria-label={label+'滑块'} value={prefs?.[k]||1} onChange={e=>edit({...prefs,[k]:e.target.value})} onPointerUp={e=>void changeLimit(k,e.currentTarget.value)} onKeyUp={e=>{if(e.key.startsWith('Arrow'))void changeLimit(k,e.currentTarget.value)}}/>
  <input type="number" min="0" id={'num-'+k} value={prefs?.[k]??''} onBlur={e=>void changeLimit(k,e.target.value)} onChange={e=>edit({...prefs,[k]:e.target.value})}/></div>
- })}</div>
- <button className="tc-primary" onClick={()=>confirm('limits')}>保存限额</button> <button className="tc-danger" onClick={()=>confirm('resetPaper')}>重置模拟盘</button>
- </>:view==='events'?<>
- <div className="tc-segments">{['事件','模拟成交','判断','策略过程'].map(n=><button key={n} aria-pressed={tab===n} onClick={()=>pick(n)}>{n}</button>)}</div>
- {tab==='事件'?inbox:tab==='判断'?<>
- <div className="ma-numbers v7-stats k7"><div>判断记录<strong>{j.total} 条</strong></div><div>已判定<strong>{j.judged} 条</strong></div><div>正确率<strong>{j.judged<20||j.correctPct==null?'—':j.correctPct+'%'}</strong></div></div><Meter value={percent(j.judged,20)} label="距统计胜率所需样本"/><p>{j.next}</p>
- {entry?<div className="ma-list"><div>{j.items.map((v:R)=><button key={v.id} aria-pressed={entry.id===v.id} onClick={()=>focusRow(v.id)}><strong>{v.symbol} · {v.direction==='short'?'看空':v.direction==='long'?'看多':'震荡'}</strong><span>{v.state}</span><small>{date(v.created)} · {v.basis}</small></button>)}</div>
- <section><h3>{entry.symbol} · {entry.state}</h3><Lines data={[['记录价',entry.start.price],['结算价',entry.last?.price]]}/><p>{entry.basis}</p><p>{date(entry.created)} 至 {date(entry.due)}</p><p>当时 {displayNumber(entry.start.price,'price')} · 结算 {displayNumber(entry.last?.price,'price')}</p><p>{entry.next}</p></section></div>:<p>还没有判断记录。</p>}
- </>:tab==='模拟成交'?<>
- {Array.from(new Set<string>(fills.map((r:R)=>String(r.strategy)))).map(id=><div key={id}>{id.slice(0,8)} · 近 28 小时<Hours length={28} data={fills.filter((r:R)=>r.strategy===id)}/></div>)}
- {!fills.length&&<p>还没有模拟成交。</p>}
- {fill&&<div className="ma-list v7-trades"><div className="tc-table-wrap"><table aria-label="模拟成交明细"><thead><tr>{['时间','标的','方向','数量','价格','手续费','策略','原因'].map(v=><th key={v}>{v}</th>)}</tr></thead>
- <tbody>{fills.map((r:R)=><tr key={r.id}><td><button aria-pressed={fill.id===r.id} onClick={()=>focusRow(r.id)}>{date(r.stamp)}</button></td><td>{r.detail.coin}</td><td>{r.detail.side}</td><td>{displayNumber(r.detail.qty,'size')}</td><td>{displayNumber(r.detail.price,'price')}</td><td>{displayNumber(r.detail.fee,'size')}</td><td>{r.strategy.slice(0,8)}</td><td>{r.detail.reason}</td></tr>)}</tbody></table></div><section><h3>{fill.detail.coin} · {fill.detail.side}</h3>
- <p>{date(fill.stamp)}</p><dl>{[['来源',fill.detail.source==='binance'?'币安':'Hyperliquid'],['价格',displayNumber(fill.detail.price,'price')],['数量',displayNumber(fill.detail.qty,'size')],['手续费',displayNumber(fill.detail.fee,'size')],['策略',fill.strategy.slice(0,8)],['原因',fill.detail.reason]].map(([key,v])=><div key={key}><dt>{key}</dt><dd>{v??'—'}</dd></div>)}</dl></section></div>}
- <a download="模拟成交.csv" href={'data:text/csv;charset=utf-8,'+encodeURIComponent('\uFEFF时间,策略,币种,数量,价格,费用,原因\n'+fills.map((v:R)=>[date(v.stamp),v.strategy,v.detail.coin,v.detail.qty,v.detail.price,v.detail.fee,v.detail.reason].map(x=>'"'+String(x).replace(/^([=+@-])/,"'$1").replaceAll('"','""')+'"').join(',')).join('\n'))}>导出当前成交</a>
- </>:events.map((v:R)=><p key={v.seq}>{date(v.stamp)} · {v.kind} · {v.detail}</p>)}
- </>:view==='assets'?<>
+ })}
+ <footer className="fx"><button className="b7" onClick={()=>edit(info.limits)}>还原</button><span className="sp0"/><button className="b7 p" onClick={()=>confirm('limits')}>保存限额</button></footer></section>
+ </>:view==='events'?<Records {...{feed,tab,info}}/>:view==='assets'?<>
  <div className="k7 equity15">
   <div>模拟资产 · USDC<strong>{money(Number(b.cash)+Number(b.floating))}</strong></div>
   <div>可用<strong>{money(b.available)}</strong></div><div>策略占用<strong>{money(b.locked)}</strong></div>
   <div>累计盈亏<strong>{pnlText(netEquity(b))}</strong></div>
  </div>
- <section className="holdings15"><h3>持仓</h3>
- {!info.positions?.length?<p>暂无模拟持仓。模拟策略成交后可在这里查看。</p>:<>
+ <section className="holdings15 c7 block34"><h3>持仓</h3>
+ {!info.positions?.length?<p>暂无模拟持仓。成交后可在这里查看数量和市值 USDC。</p>:<>
  {info.positions.some((r:R)=>r.value==null)&&<p role="status">行情中断，资产总额沿用上次估值。</p>}
- <table><thead><tr>{['标的','数量','市值 · USDC','行情来源','浮动盈亏'].map(k=><th key={k}>{k}</th>)}</tr></thead>
+ <table><thead><tr>{['标的','数量','市值 USDC','行情来源','浮动盈亏'].map(k=><th key={k}>{k}</th>)}</tr></thead>
  <tbody>{info.positions.map((r:R)=><tr key={r.id}><td><strong>{r.symbol} {r.market==='spot'?'现货':Number(r.qty)>0?'永续多仓':'永续空仓'}</strong>{r.stopped&&' · 已停留仓'}</td>
  <td>{displayNumber(r.qty,'size')}</td><td>{r.value==null?'—':money(r.value)}</td>
  <td>{['binance','hyperliquid'].includes(r.source)&&<Mark small id={r.source}/>}{r.source==='binance'?'币安':r.source==='hyperliquid'?'Hyperliquid':r.source??'—'}</td>
  <td className={Number(r.floating)>=0?'v74-gain':'v74-loss'}>{r.floating==null?'—':pnlText(r.floating)}</td></tr>)}</tbody></table>
  <small>按最近标记价估算，模拟盘将 USDT 与 USDC 按 1 比 1 折算。</small></>}
- </section>
+ </section><div className="sb c7 block34"><b>查看真实资产</b><button className="b7 o" onClick={()=>window.dispatchEvent(new Event("ma:assets"))}>切换至实盘</button></div>
  </>:<>
  <div className="k7 v7-performance"><div>总盈亏 · USDC<strong className={Number(netEquity(b))>=0?'v74-gain':'v74-loss'}>{pnlText(netEquity(b))}</strong></div>
  <Curve points={info.curve}/><div>已用本金 · USDC<strong>{money(b.locked)}</strong><Meter label="已用本金" value={percent(b.locked,10000)}/></div></div>
@@ -89,4 +80,45 @@ export function PaperPanel({call,view,inbox}:{call:StrategyControl,view:string,t
  {what==='limits'?<><p>请核对限额变化</p>{Object.keys(labels).map(k=><span key={k}>{labels[k]} {info.limits?.[k]??'未设置'} → {prefs?.[k]??'未填写'}　</span>)}</>:what==='resetPaper'?<p>将结束所有模拟交易策略，并恢复为 10,000 USDC。历史保留。</p>:<p>暂停全部模拟交易策略，持仓不变，保留止损。盯盘提醒继续运行。</p>}
  <div><button onClick={()=>confirm('')}>取消</button> <button className="tc-primary" onClick={()=>void apply(what)}>确认</button></div></section>}
  </section>
+}
+
+const clock=(t:number)=>new Date(t).toTimeString().slice(0,5)
+export function dateLabel(t:number){
+ const d=new Date(t),now=new Date()
+ if(d.toDateString()===now.toDateString())return '今天'
+ now.setDate(now.getDate()-1)
+ return now.toDateString()===d.toDateString()?'昨天':d.toLocaleDateString('zh-CN')
+}
+function distribution(stamp:number,min:number,max:number){
+ return {left:(max===min?50:Math.min(99,Math.max(1,100*(stamp-min)/(max-min))))+'%'}
+}
+const urgency=(m:string)=>/强平|止损失败|保护失败|不一致|授权失效/.test(m)?'紧急':/中断|满足|暂停|告警|异常/.test(m)?'重要':'普通'
+function Records({feed,tab,info}:{feed:R,tab:string,info:R}){
+ const [focus,select]=useState('')
+ const name=(id:string)=>{const r=feed.items.find((x:R)=>x.id===id);return r?strategyName(r):'模拟策略'}
+ const {journal:j,fills}=info
+ const ev=[...feed.events,...info.events.map((x:R)=>({...x,n:'e'+x.seq,msg:x.kind+' · '+x.detail}))].sort((a,b)=>b.stamp-a.stamp)
+ const e=ev.find(v=>String(v.n)===focus)??ev[0]
+ const f=fills.find((v:R)=>v.id===focus)??fills[0], a=j.items.find((v:R)=>v.id===focus)??j.items[0]
+ const data=tab==='事件'?[['时间','级别','说明'],...ev.map(x=>[date(x.stamp),urgency(x.msg),x.msg])]:tab==='成交'?[['时间','标的','方向','数量','成交价','费用','盈亏','策略','成交原因'],...fills.map((x:R)=>[date(x.stamp),x.detail.coin,x.detail.side,x.detail.qty,x.detail.price,x.detail.fee,x.detail.pnl,name(x.strategy),x.detail.reason])]:[['时间','标的','方向','依据','到期','结果'],...j.items.map((x:R)=>[date(x.created),x.symbol,x.direction,x.basis,date(x.due),x.state])]
+ const file='data:text/csv;charset=utf-8,'+encodeURIComponent('\uFEFF'+data.map(x=>x.map((v:unknown)=>'"'+String(v??'').replace(/^([\s]*[=+@-])/,"'$1").replaceAll('"','""')+'"').join(',')).join('\n'))
+ const tick=Date.now(),min=Math.min(tick,...ev.map(x=>x.stamp),tick-86400000)
+ const origin=f?.detail.source==='binance'?'币安':f?.detail.source==='hyperliquid'?'Hyperliquid':'模拟盘'
+ return <div className="g7 two ledger34">
+ <TopActions><a className="b7" download={tab+'.csv'} href={file}>导出 CSV</a></TopActions>
+ {tab==='事件'?<><div className="g7"><section className="c7 block34"><div className="sb"><b>时间轴</b><span className="su">● 普通　<span className="dn">● 紧急</span>　● 重要　◌ 睡眠</span></div>
+ <div className="strip34">{ev.map(x=><i key={x.n} title={clock(x.stamp)+' '+x.msg} data-level={urgency(x.msg)} style={distribution(x.stamp,min,tick)}/>)}</div><div className="sb su"><small>{date(min)}</small><small>现在</small></div></section>
+ <section className="c7">{!e&&<p className="block34">暂时没有记录</p>}{ev.map((x,i)=><React.Fragment key={x.n}>{(!i||dateLabel(x.stamp)!==dateLabel(ev[i-1].stamp))&&<h3 className="hd7">{dateLabel(x.stamp)}</h3>}
+ <button className={'ev '+(x===e?'on':'')} onClick={()=>select(String(x.n))}><time>{clock(x.stamp)}</time><span className={'t7 '+(urgency(x.msg)==='紧急'?'r':'')}>{urgency(x.msg)}</span><span className="co"><b>{x.id?name(x.id):x.kind}</b><span className="su">{x.msg}</span></span>›</button></React.Fragment>)}</section></div>
+ {e&&<aside className="c7 block34 g7"><b>{date(e.stamp)}</b><h3>发生了什么</h3><span>{e.msg}</span><h3>系统处理</h3><span>{e.count?'已发送 '+e.count+' 次提醒':e.detail??'已写入本机记录'}</span><h3>是否需要处理</h3><p>{urgency(e.msg)==='紧急'?'请立即到平台核对持仓和保护单':/中断/.test(e.msg)?'请检查行情连接，确认恢复后再继续':'无需操作'}</p></aside>}</>:
+ tab==='成交'?<><div className="g7"><section className="c7 block34"><div className="sb"><b>成交分布</b><span className="su">● 买入　● 卖出　● 平仓</span></div>
+ {Array.from(new Set<string>(fills.map((r:R)=>r.strategy))).map(id=><div key={id} className="fx"><span>{name(id)}</span><div className="strip34 sp0">{fills.filter((x:R)=>x.strategy===id).map((x:R)=><i key={x.id} title={date(x.stamp)} data-level={/平/.test(x.detail.side)?'普通':x.detail.side==='买入'?'买':'紧急'} style={distribution(x.stamp,Math.min(...fills.map((r:R)=>r.stamp)),tick)}/>)}</div></div>)}</section>
+ <section className="c7 scx"><table className="tbl"><thead><tr>{data[0].map((x:string)=><th key={x}>{x}</th>)}</tr></thead><tbody>{fills.map((x:R,i:number)=><tr key={x.id} tabIndex={0} aria-selected={f===x} onKeyDown={e=>{if(e.key==='Enter')select(x.id)}} onClick={()=>select(x.id)}>{data[i+1].map((v:unknown,n:number)=><td key={n}>{n?String(v??'—'):clock(x.stamp)}</td>)}</tr>)}</tbody></table></section></div>
+ {f?<aside className="c7 block34 g7"><h3>成交来源</h3><b>{name(f.strategy)}</b><p>{origin} · {date(f.stamp)}</p>{fills.filter((x:R)=>x.strategy===f.strategy&&x.stamp<=f.stamp).slice(0,6).map((x:R)=><div key={x.id} className="kv7"><span>{clock(x.stamp)} · {x.detail.side}</span><b>{x.detail.qty} {x.detail.coin}</b></div>)}<p>{f.detail.reason}</p></aside>:<p>暂无成交</p>}</>:
+ <><div className="g7"><section className="k7 js7">{[['已记录',j.total],['已有结果',j.judged],['判断正确',j.items.filter((x:R)=>x.state==='正确').length]].map(([k,v])=><div className="co" key={k}>{k}<b>{v}</b></div>)}<span>{j.judged<20?'距可统计胜率还需 '+(20-j.judged)+' 条':'胜率 '+(j.correctPct??'—')+'%'}</span></section>
+ <section className="c7">{j.items.map((x:R)=><button className={'jd '+(a===x?'on':'')} key={x.id} onClick={()=>select(x.id)}><b>{x.symbol}</b><span className="co">{x.direction==='long'?'看多':x.direction==='short'?'看空':'震荡'}<small>{date(x.created)}</small></span><span>{x.basis}</span><span className="t7">{x.state}</span></button>)}</section></div>
+ {a?<aside className="c7 block34 g7"><h3>{a.symbol} · {a.state}</h3><b>依据</b><p>{a.basis}</p>
+ <Lines data={[['记录价',a.start.price],['结算价',a.last?.price]]}/>
+ {[['把握',({medium:'中',high:'高',low:'低'} as R)[a.confidence]??a.confidence],['到期',date(a.due)],['失效条件',a.invalidation],['记录价',a.start.price],['到期价',a.last?.price],['资金费率',a.start.ratePct!=null?a.start.ratePct+'%':null],['持仓量',a.start.oi]].map(([k,v])=>v!=null&&<div className="kv7" key={k}><span>{k}</span><b>{v}</b></div>)}<span>{a.next}</span></aside>:<p>还没有判断记录</p>}</>}
+ </div>
 }

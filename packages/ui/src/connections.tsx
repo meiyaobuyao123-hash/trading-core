@@ -11,7 +11,7 @@ export function Mark({id,small=false}:{id:SourceId,small?:boolean}){
  return <span className={small?'v73-mini':'v73-mark'} role="img" aria-label={sources[id].name}>{icons[id]?<img src={icons[id]} alt=""/>:sources[id].name}</span>
 }
 type Row=Record<string,any>
-export function Connections({category="全部",options,portfolio,active,start,manage,other,assets=false,choose,chosen,picker=false }:{picker?:boolean,category?:string,options:ShellOptions,portfolio:Row,active:Connection[],start:(b:HTMLElement,v:Venue)=>void,manage:(v:string)=>void,other:(k:'FT'|'TF')=>void,assets?:boolean,choose:(v:SourceId|null)=>void,chosen:SourceId|null}){
+export function Connections({category="全部",options,portfolio,active,start,manage,other,assets=false,choose,chosen,picker=false,selectedId,disconnect,replace,tools,trade }:{selectedId?:string;disconnect:(b:HTMLElement,c:Connection)=>void;replace:(b:HTMLElement,c:Connection)=>void;tools?:React.ReactNode;trade:()=>void;picker?:boolean,category?:string,options:ShellOptions,portfolio:Row,active:Connection[],start:(b:HTMLElement,v:Venue)=>void,manage:(v:string)=>void,other:(k:'FT'|'TF')=>void,assets?:boolean,choose:(v:SourceId|null)=>void,chosen:SourceId|null}){
  const portal=options.portal, browser=!!portal?.handoff;
  const binance=useBinance(portal?.strategy)
  const [selection,select]=useState<SourceId>('ths')
@@ -62,32 +62,41 @@ export function Connections({category="全部",options,portfolio,active,start,ma
        window.setTimeout(()=>window.dispatchEvent(new CustomEvent('ma:choose-venue',{detail:selection})),0)
     }else open(selection,e.currentTarget)
  }
- return <div className="v73-grid">
- <div>{!assets&&<>
- {showCrypto&&<><header><h3>已内置</h3><small>无需连接，不用 Key</small></header>
- <div className="v73-box v73-built">{platformIds.filter(id=>sources[id].publicMarket).map(id=><div key={id}><Mark id={id}/><div><b>{sources[id].name}</b><small>{id==='binance'?binance.label:'公开行情'}</small></div></div>)}</div>
- </>}
- <header><h3>行情与数据</h3></header>
- <div className="v73-list">{dataIds.map(id=><section className="v73-box" key={id}>
- <div><Mark id={id}/><div><b>{sources[id].name}</b><small>{status(id)||(connected(id)?'已连接':'未连接')}</small></div></div>
- <p>{sources[id].ability}</p>
- <button className={connected(id)?'':'v74-guide'} onClick={e=>open(id,e.currentTarget)}>{connected(id)?'管理':sources[id].mode}</button></section>)}</div></>}
- <header><h3>{assets?'连接账户后查看资产':'账户与资产'}</h3></header>
- <div className="v73-box">{rows.map(id=><div className="v73-account" key={id}><Mark id={id}/><div><b>{sources[id].name}</b><small>{id==='hyperliquid'?'余额、持仓与挂单':sources[id].ability}{options.trade&&' · 下单需另行开通'}</small></div>
- <small>{portfolio.error&&['futu','fund'].includes(id)?'状态未更新':connected(id)?'已连接':'未连接'}</small>
- <button className={connected(id)?'':'v74-guide'} onClick={e=>{const a=active.find(c=>c.venue===id);if(a)manage(a.id);else open(id,e.currentTarget)}}>{connected(id)?'管理':sources[id].mode}</button></div>)}</div>
- {!browser&&!!accounts.length&&snap.access&&<section className="v73-box" id="account-share"><h3>允许 Agent 查看余额与持仓</h3><p>问到资产时，这些数据会发送给 DeepSeek。</p>
- {accounts.map(a=><label key={a.id}><input type="checkbox" disabled={busy} checked={isShared(a)} onChange={e=>void grant(a.id,e.currentTarget.checked)}/>{a.label}</label>)}
- {!chosen&&error&&<p role="alert">{error}</p>}</section>}
+
+ const current=active.find(c=>c.id===selectedId)??active[0]
+ const linked=dataIds.filter(connected), has=!!(active.length||linked.length||accountsExist())
+ const list=(ids:SourceId[])=>ids.map(id=><div className="ro12" key={id}><Mark id={id}/><div className="co"><b>{sources[id].name}</b><small className="su">{sources[id].ability}</small></div><span className="t7">{status(id)||({hyperliquid:'钱包地址',binance:'只读 Key',okx:'只读 Key',fund:'App 扫码'} as Row)[id]||sources[id].mode}</span><button className="b7 o" onClick={e=>open(id,e.currentTarget)}>{connected(id)?'管理':id==='ths'?'填写 Key':sources[id].mode}</button></div>)
+ const share=(id:string)=>{const a=accounts.find(x=>x.id===id);return a&&!browser&&snap.access?<label className="kv7">允许 Agent 查看资产<input type="checkbox" disabled={busy} checked={isShared(a)} onChange={e=>void grant(a.id,e.currentTarget.checked)}/></label>:null}
+ return <div className="g7 connections34">
+ <div className="g7">
+ {assets?<section className="c7"><h3 className="hd7">连接账户后查看资产</h3>{list(rows)}</section>:<>
+ {showCrypto&&<section className="c7"><header className="hd7 sb"><b>已内置</b><span className="su">无需连接</span></header><div className="bi12 fx">{platformIds.filter(id=>sources[id].publicMarket).map(id=><div key={id} className="fx"><Mark id={id}/><div className="co"><b>{sources[id].name}</b><small className="su">{id==='binance'?binance.label:'公开行情'}</small></div></div>)}</div></section>}
+ {has&&<section className="c7"><h3 className="hd7">已连接</h3>{active.map(a=><div className={'ro12 c12 '+(a.id===current?.id?'on':'')} key={a.id}><Mark id={a.venue}/><div className="co"><b>{a.alias}</b><small>{a.environment==='test'?'平台模拟':'实盘只读'} · {a.kind}</small></div>
+ <span className="t7">{a.error?.message??(a.permission.source==='binance_test_unverified'?'测试网无法校验权限':a.state==='connected'?'已连接':'待检查')}</span><button className="b7" onClick={()=>manage(a.id)}>管理</button></div>)}{list(linked)}</section>}
+ <h3>{has?'可添加':'行情与数据'}</h3>
+ <div className="gr3">{dataIds.filter(id=>!connected(id)).map(id=><section className="c7 a12 g7" key={id}><div className="fx"><Mark id={id}/><b>{sources[id].name}</b></div><small className="su">{status(id)||sources[id].ability}</small><button className="b7 o" onClick={e=>open(id,e.currentTarget)}>{id==='ths'?'填写 Key':sources[id].mode}</button></section>)}</div>
+ <section className="c7"><h3 className="hd7">账户与资产</h3>{list(rows.filter(id=>!active.some(a=>a.venue===id)))}</section>
+ {tools}
+ {accounts.filter(a=>!active.some(x=>x.id===a.id)).map(a=><section key={a.id} className="c7 block34"><b>{a.label}</b>{share(a.id)}</section>)}</>}
+ {!chosen&&error&&<p role="alert">{error}</p>}
  </div>
- <aside>{assets?<div className="k7"><h3>模拟盘总资产 · USDC</h3><h2>{displayMoney(paper.balance?Number(paper.balance.cash)+Number(paper.balance.floating):null)}</h2><button onClick={()=>window.dispatchEvent(new Event('ma:paper'))}>查看模拟资产</button></div>:<div className="k7 v73-abilities"><header>Agent 可以使用<strong>{caps.filter(([,ok])=>ok).length} / {caps.length}</strong></header>
- {caps.map(([name,ok])=><div key={name}><span>{name}</span>{ok?<small>可用</small>:<button className="v74-link" onClick={e=>{if(name==='账户概况'&&accountsExist()){document.getElementById('account-share')?.scrollIntoView();return}open(action[name][0],e.currentTarget)}}>{action[name][1]}</button>}</div>)}</div>}
- <section className="v73-box"><h3>{assets?'只读连接':'隐私与权限'}</h3><p>密钥仅在本机安全窗口填写。查看公开行情和模拟交易无需连接账户。</p><p>实盘仅接受已确认无提现权限的只读连接。</p></section></aside>
- {source&&chosen&&createPortal(<div className="tc-overlay"><section className="tc-dialog v73-dialog" role="dialog" aria-modal="true" aria-label={'连接'+source.name}>
- <aside className="k7"><h3>添加连接</h3>{['选择平台','申请 Key','安全输入','自动检查','开始使用'].map((v,i)=><p key={v} aria-current={i===(stage===0?0:stage===2&&connected(chosen)?4:busy?3:1)}>{i+1}　{v}</p>)}</aside>
- <div>{stage===0?<><h2>选择平台</h2>
- <div className="v74-choices">{(['ths','ht','futu','hyperliquid','binance','okx','fund'] as const).map(id=><button key={id} aria-pressed={selection===id} onClick={()=>select(id)}><Mark id={id}/><strong>{sources[id].name}</strong><small>{sources[id].mode}</small></button>)}</div>
- <footer><button disabled={busy} onClick={()=>choose(null)}>取消</button><button className="tc-primary" onClick={pickPlatform}>下一步</button></footer></>:<><Mark id={chosen}/><h2>{source.name} · {status(chosen)||(connected(chosen)?'已连接':'添加连接')}</h2>
+ <aside className="g7" id="account-share">
+ {assets?<><div className="k7 block34 g7"><b>模拟盘正在运行</b><span>模拟资产 · USDC</span><strong className="big">{displayMoney(paper.balance?Number(paper.balance.cash)+Number(paper.balance.floating):null)}</strong><button className="b7 w" onClick={()=>window.dispatchEvent(new Event('ma:paper'))}>查看模拟资产</button></div><div className="c7 block34"><h3>连接后显示</h3><p>余额、持仓和普通挂单，按账户分开查看。</p></div></>:<>
+ <section className="k7 block34"><header className="sb"><b>Agent 可以使用</b><strong>{caps.filter(([,ok])=>ok).length} / {caps.length}</strong></header>
+ <div className="bars34">{caps.map(([name,ok])=><i key={name} className={ok?'on':''}/>)}</div>
+ {caps.map(([name,ok])=><div className="sb ability34" key={name}><span><i className={'dot '+(ok?'':'off')}/> {name}</span>{ok?<small>可用</small>:<button className="b7 w" onClick={e=>{if(name==='账户概况'&&accountsExist()){document.getElementById('account-share')?.scrollIntoView();return}open(action[name][0],e.currentTarget)}}>{action[name][1]}</button>}</div>)}</section>
+ {current?<section className="c7 block34 g7"><div className="fx"><Mark id={current.venue}/><b>{current.alias}</b></div><small>检查时间　{current.checkedAt?new Date(current.checkedAt).toLocaleString('zh-CN'):'待检查'}</small>
+ {share(current.id)}<small>启用后，询问资产时会将余额和持仓发送给 DeepSeek。</small>
+ {current.venue!=='hyperliquid'&&<><span>Key 剩余时间　平台未提供</span><button className="b7" onClick={e=>replace(e.currentTarget,current)}>更换 Key</button></>}
+ {options.trade&&<button className="b7" onClick={trade}>管理或停用交易</button>}
+ <button className="b7 d" onClick={e=>disconnect(e.currentTarget,current)}>断开连接</button></section>:
+ <section className="c7 block34 g7"><h3>Key 的保管</h3><p>仅在本机安全窗口输入。</p><p>密钥由系统钥匙串保管，不发给模型。</p><p>含提现权限的 Key 不会保存。</p></section>}</>}
+ </aside>
+ {source&&chosen&&createPortal(<div className="tc-overlay"><section className="tc-dialog c7 connectWizard34" role="dialog" aria-modal="true" aria-label={'连接'+source.name}>
+ <aside className="k7 block34"><h3>添加连接</h3>{['选择平台','申请 Key','安全输入','自动检查','开始使用'].map((v,i)=><p key={v} aria-current={i===(stage===0?0:stage===2&&connected(chosen)?4:busy?3:1)}>{i+1}　{v}</p>)}</aside>
+ <div className="block34">{stage===0?<><h2>选择平台</h2>
+ <p>含提现权限的 Key 不会保存。</p><div className="choices34">{(['ths','ht','futu','hyperliquid','binance','okx','fund'] as const).map(id=><button className="c7 fx" key={id} aria-pressed={selection===id} onClick={()=>select(id)}><Mark id={id}/><strong>{sources[id].name}</strong><small>{sources[id].mode}</small></button>)}</div>
+ <footer className="fx"><button className="b7 g" disabled={busy} onClick={()=>choose(null)}>取消</button><span className="sp0"/><button className="b7" disabled>上一步</button><button className="b7 p" onClick={pickPlatform}>下一步</button></footer></>:<><Mark id={chosen}/><h2>{source.name} · {status(chosen)||(connected(chosen)?'已连接':'添加连接')}</h2>
  <p>{source.ability}</p>
  {stage===2&&connected(chosen)?<><h3>Agent 现在可以使用</h3>{source.examples.map(x=><p key={x}>{x}</p>)}</>:<>
  {!!source.fields.length&&<p>请在系统窗口填写 {source.fields.join('、')}，不要发送到对话里。</p>}
@@ -98,6 +107,6 @@ export function Connections({category="全部",options,portfolio,active,start,ma
  {error&&<p role="alert">{error}</p>}
  {stage===2&&!connected(chosen)&&<p role="status">尚未连接。请核对系统窗口和授权状态。</p>}
  <button disabled={busy} className="tc-primary" onClick={()=>void apply(chosen)}>{busy?'正在检查…':source.mode}</button></>}
- <button disabled={busy} onClick={()=>choose(null)}>关闭</button></>}</div></section></div>,document.querySelector('.tc-shell')!)}
+ <button className="b7" disabled={busy} onClick={()=>step(0)}>上一步</button> <button className="b7" disabled={busy} onClick={()=>choose(null)}>关闭</button></>}</div></section></div>,document.querySelector('.tc-shell')!)}
  </div>
 }

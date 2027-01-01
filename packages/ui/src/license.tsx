@@ -2,7 +2,7 @@ import {daysLeft,Meter} from './charts.js';
 import React,{useState,useEffect} from 'react';
 export type AccessSummary={state:string;activatedAt?:number;deadline:number|null;offlineUntil:number;notice?:string;online?:boolean;versions?:string[]};
 export type LicenseClient=(action:'status'|'check'|'updates'|'renew'|'purchase'|'licenses')=>Promise<AccessSummary>;
-const status:Record<string,string>={ACTIVE:'授权正常',UNACTIVATED:'请在客户端激活',OTHER_MAC:'已绑定其他设备',DAMAGED:'软件需要修复',UNSAFE:'必须更新',CLOCK:'系统时间异常',STALE:'离线已满 30 天',ENDED:'授权已停用',EXPIRED:'授权已到期',WINDDOWN:'授权已停用，仅可减仓',EXPIRED_WINDDOWN:'授权已到期，仅可减仓'};
+const status:Record<string,string>={ACTIVE:'授权正常',UNACTIVATED:'请在客户端激活',OTHER_MAC:'已绑定其他设备',DAMAGED:'软件需要修复',UNSAFE:'必须更新',CLOCK:'系统时间异常',STALE:'离线超过 30 天',ENDED:'授权已停用',EXPIRED:'授权已到期',WINDDOWN:'授权已停用，仅可减仓',EXPIRED_WINDDOWN:'授权已到期，仅可减仓'};
 const beijing=(ms:number)=>new Date(ms).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false});
 export function noticeFor(s:AccessSummary,now:number){
  if(s.state!=='ACTIVE')return (status[s.state]??'请核对授权')+'，请在客户端核对';
@@ -30,14 +30,18 @@ export function LicensePanel({call,header=false,web=false}:{call:LicenseClient;h
    if(action==='check'){set(r);note(r.notice??(r.online?'核对完成':'请检查体验服务。'))}
   }catch{note('未能完成，请检查本机授权服务。')}finally{setBusy(false)}
  }
- if(header){const line=s&&noticeFor(s,Date.now());return line?<span role="status" className="tc-license-note">{line}</span>:null}
- return <section tabIndex={-1} id="pref-授权"><h2>授权</h2><div><h3>{s?status[s.state]:'正在核对'}</h3>
- <div className="k7 v7-lease"><p>MoneyAgent · 当前 Mac</p>
- {s?.activatedAt&&s.deadline?<><Meter label="剩余有效期" value={daysLeft(s.activatedAt,s.deadline,Date.now())}/><p>剩余 {Math.max(0,Math.ceil((s.deadline-Date.now())/86400000))} 天</p></>:null}</div>{s&&<p>{s.deadline?beijing(s.deadline)+' 北京时间到期':'永久授权'}</p>}
- {web?<p>请在客户端完成激活、续费核对和软件更新。</p>:<div>
- <button disabled={busy} onClick={()=>run('check')}>立即核对</button>
- <button disabled={busy} onClick={()=>run('renew')}>续费</button>
- <button disabled={busy} onClick={()=>run('licenses')}>查看账户</button>
- <button disabled={busy} onClick={()=>run('updates')}>检查更新</button></div>}
- <p role="status">{info}</p></div></section>;
+
+ if(header){
+  const line=s&&noticeFor(s,Date.now())
+  if(!line||!s)return null
+  const renew=s.state.includes('EXPIRED')||s.state==='ACTIVE'&&line.includes('到期')
+  return <div className="banner34 fx" role="status"><i/><b>{s.state==='STALE'?'离线超过 30 天':line}</b><span className="sp0">{renew?'到期后停止开仓':s.state==='STALE'?'请连接网络核对授权':'请确认授权状态'}</span>{!web&&<button className="b7" disabled={busy} onClick={()=>run(renew?'renew':'check')}>{renew?'续费':'立即核对'}</button>}</div>
+ }
+ return <section className="g7" id="pref-授权">
+ <div className="k7 g2s g7 lease34"><div><p>MoneyAgent · 当前 Mac</p><h2>{s?status[s.state]:'正在核对'}</h2>{!web&&<button className="b7 p" disabled={busy} onClick={()=>run('renew')}>续费</button>}</div>
+ <div><b>剩余有效期</b>{s&&<><p>{s.deadline?Math.max(0,Math.ceil((s.deadline-Date.now())/86400000))+' 天':'永久授权'}</p>{s.deadline&&<><Meter label="剩余有效期" value={daysLeft(s.activatedAt,s.deadline,Date.now())}/><small>{beijing(s.deadline)} 北京时间到期</small></>}</>}</div></div>
+ <div className="g7 g2s"><section className="c7 block34"><h3>设备与账户</h3><p className="kv7">此 Mac {s?.online?'在线':'待核对'}</p>{!web&&<button className="b7 o" disabled={busy} onClick={()=>run('licenses')}>查看账户</button>}</section>
+ <section className="c7 block34"><h3>核对范围</h3><p>激活设备、有效期和版本。无需提交交易所凭据。</p>{!web&&<button className="b7 p" disabled={busy} onClick={()=>run('check')}>立即核对</button>}</section></div>
+ {web&&<p>请在客户端完成激活与续费。</p>}<p role="status">{info}</p></section>;
+
 }

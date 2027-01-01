@@ -219,6 +219,11 @@ add('34-fund','34','trade&draft&kind=fund',null,['没有模拟账户','同意协
 for(const [k,msg,action] of [['recorded','已记录','正在核对结果'],['pending','等待成交','改价'],['partial','部分成交','撤销剩余'],['filled','已成交','改止损'],['rejected','被拒绝','修改数量'],['unknown','正在核对结果','查看过程'],['failed','止损没有挂出','停止'],['mismatch','持仓不一致','以平台为准']])
  add('35-'+k,'35','trade&state='+k,start,[msg,action,...(k==='filled'?['卖出','挂出','成交均价']:k==='partial'?['剩余','0.014']:[])])
 for(const width of [1019,1440,1920]){
+ for(const [no,title] of [['06','策略'],['13','连接'],['17','资产'],['22','设置']]){
+   const extra=no+'-screen-'+width
+   widths[extra]=width
+   add(extra,no,'',no==='22'?seq(nav(title),hit('通用')):nav(title),[title])
+ }
  const id='06p-'+width;widths[id]=width
  add(id,'06','trade',start,['总盈亏','已用本金','交易策略','全部暂停'])
 }
