@@ -21,7 +21,7 @@ function instrument(a:R){
 }
 export class Journal{
  private checking=false;
- constructor(private book:Book,private quote:(f:R)=>Promise<R>){
+ constructor(private book:Book,private quote:(f:R)=>Promise<R>,private candles?:(v:R)=>Promise<{bars:{start:number,end:number,close:string}[]}> ){
    book.db.exec(`CREATE TABLE IF NOT EXISTS journal(id TEXT PRIMARY KEY,session TEXT,stamp INTEGER,value TEXT);
    CREATE TABLE IF NOT EXISTS journal_checks(id TEXT,stamp INTEGER,price TEXT,PRIMARY KEY(id,stamp));
    CREATE TABLE IF NOT EXISTS settlements(id TEXT PRIMARY KEY,value TEXT);
@@ -75,9 +75,21 @@ export class Journal{
   return {items:display,total:rows.length,judged:settled.length,correctPct:settled.length?Number((settled.filter(v=>v.correct).length*100/settled.length).toPrecision(6)):null,
     state:'本机判断记录',next:settled.length<20?'样本太少，不足 20 条':'只按已判定记录统计'}
  }
+ private async atDue(v:R){
+   if(!this.candles)return null
+   const source=instrument(v)
+   if(source!==v.start.source)return null
+   const {bars}=await this.candles(v)
+   const t=Math.floor(v.due/60000)*60000
+   const bar=bars.find(b=>b.start===t&&Math.abs(b.end-t-60000)<=1&&b.end<=Date.now())
+   if(!bar||!new D(bar.close).isFinite()||!new D(bar.close).isPositive())return null
+   return {price:String(bar.close),asOf:new Date(bar.end).toISOString(),source}
+ }
  private async settle(v:R,note:string,automatic:boolean){
    const at=Date.now();
-   const last=automatic&&at-v.due>60000?null:await this.fresh(v).catch(()=>null);
+   const late=automatic&&at-v.due>60000
+   const last=late?await this.atDue(v).catch(()=>null):await this.fresh(v).catch(()=>null)
+   if(late&&last)note='按到期时的收盘价判定'
    let prior=v.created,gap=false,stop=false;
    const inspect=(price:string,ts:number)=>{
      if(ts-prior>90000)gap=true;

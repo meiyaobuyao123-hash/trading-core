@@ -37,6 +37,26 @@ export class Session{
   if(this.failed.has(k))throw Error(({binance:'币安',okx:'欧易',hyperliquid:'链上平台',futu:'富途',fund:'基金'})[g.platform]+'该标的尚未核对，请检查连接或持仓')
   return this.channels.has(binding(g))
  }
+ private reducing(){return ['EXPIRED','ENDED','EXPIRED_WINDDOWN','WINDDOWN'].includes(this.licence.state())}
+ private pendingExpiry=new Set<string>()
+ private async windDown(g:Grant){
+  const id=g.strategy
+  if(!this.reducing()||this.db.ended(id))return
+  const pending=()=>this.db.rows(id).filter(r=>r.intent.purpose==='open'&&!closed(r.response.state))
+  if(!this.db.getGrant(id).stopped||pending().length){
+   this.db.stop(id)
+   if(this.channels.has(binding(g))){
+    try{await this.broker.manage(id,'stop')}catch{/* Never infer a cancellation from a timeout. */}
+   }
+   const remaining=pending()
+   for(const r of remaining)if(!this.pendingExpiry.has(r.id)){
+    this.notify(id,'紧急：授权失效，'+g.symbol+' 开仓单 '+r.id+' 未确认撤销，请到平台处理')
+    this.pendingExpiry.add(r.id)
+   }
+   return remaining.length===0
+  }
+  return true
+ }
  private next=0
  private unavailable=new Set<string>()
  constructor(private db:Ledger,private live:boolean,private notify:(ref:string,message:string)=>void,private demo=false){
@@ -82,10 +102,17 @@ export class Session{
   try{
    const jobs:Promise<void>[]=[],failed=new Set<string>()
    for(const g of this.db.active()){
-    if(!this.channels.has(binding(g)))continue
+    if(!this.channels.has(binding(g))){
+     if(this.reducing()&&!await this.windDown(g)){ok=false;failed.add(this.scope(g));pending=true}
+     continue
+    }
     if(this.db.get('local/'+g.strategy)||this.db.rows(g.strategy).some(x=>!closed(x.response.state)))pending=true
     const id=g.strategy
-    jobs.push(this.broker.reconcile(id).then(result=>{
+    jobs.push((async()=>{
+     if(this.reducing())this.db.stop(id)
+     try{return await this.broker.reconcile(id)}
+     finally{if(this.reducing()&&!(await this.windDown(g))&&!this.db.ended(id)){failed.add(this.scope(g));ok=false}}
+    })().then(result=>{
      if(!result){ok=false;failed.add(this.scope(g))}
      else this.unavailable.delete(id)
     },error=>{
@@ -159,7 +186,7 @@ export class Session{
  }
  cancelTrial(channel:Channel){this.trials.delete(binding(channel));channel.destroy()}
  orders(id:string){
-  return this.db.rows(id).slice(-20).map(({id,intent,response,stamp})=>({id,purpose:intent.purpose,symbol:intent.symbol,side:intent.side,price:intent.price,qty:intent.qty,at:stamp,state:response.state,filled:response.filled,average:response.avg,fee:response.fee,baseFee:response.baseFee,external:response.external,child:response.childId}))
+  return this.db.rows(id).map(({id,intent,response,stamp})=>({id,purpose:intent.purpose,symbol:intent.symbol,side:intent.side,price:intent.price,qty:intent.qty,at:stamp,state:response.state,filled:response.filled,average:response.avg,fee:response.fee,baseFee:response.baseFee,external:response.external,child:response.childId}))
  }
  owned(g:Grant){return this.broker.position(g)}
  register(g:Grant){
@@ -169,9 +196,14 @@ export class Session{
  async control(x:{op:string;value:unknown}){
   shape(x,'op value')
   switch(x.op){
-   case 'ticket':this.licence.update(x.value as Ticket);return true
+   case 'ticket':{
+    const was=this.reducing()
+    this.licence.update(x.value as Ticket)
+    if(!was&&this.reducing()){this.next=0;this.notify('license','紧急：授权失效，已停止开仓，正在核对撤单')}
+    return true
+   }
    case 'status':return this.summary()
-   case 'orders':ensure(typeof x.value==='string','策略编号无效');return this.orders(x.value)
+   case 'orders':ensure(typeof x.value==='string','策略编号无效');return this.orders(x.value).slice(-20)
    case 'programNext':return this.demo&&!this.polling?this.scheduler.next():null
    case 'programSend':{
     const v=x.value as any
@@ -180,6 +212,7 @@ export class Session{
    }
    case 'manage':{
     const m=x.value as any
+    if(this.reducing())ensure(['pause','stop','close','changeStop','cancel','adopt'].includes(m.op),'授权失效，只能减仓')
     if(m.op==='pause'||m.op==='continue'){
      shape(m,'op strategy')
      return this.scheduler.manage(m.strategy,m.op)
@@ -190,7 +223,7 @@ export class Session{
    }
    case 'halt':return this.broker.halt()
    case 'resume':ensure(this.valid()&&await this.poll(true),'请先核对');this.db.set('halt',false);return true
-   case 'history':return {budget:this.demoBudget(),unverified:this.unavailable.size>0,halt:this.db.get('halt')===true,strategies:this.db.grants().reverse().slice(0,40).map(g=>({
+   case 'history':return {budget:this.demoBudget(),unverified:this.unavailable.size>0,halt:this.db.get('halt')===true,strategies:this.db.grants().reverse().map(g=>({
     id:g.strategy,platform:g.platform,kind:g.kind,side:g.side,leverage:g.leverage,market:g.market,local:!!this.db.get('local/'+g.strategy),remainder:this.db.get('dust/'+g.strategy),environment:g.environment,symbol:g.symbol,stop:g.stop,takeProfit:g.takeProfit,
     quantity:this.owned(g).qty.toFixed(),mark:this.db.get('mark/'+g.strategy),floating:this.db.get('floating/'+g.strategy),
     protections:this.db.rows(g.strategy).filter(r=>r.intent.purpose==='protect'&&['pending','partial'].includes(r.response.state)).length,

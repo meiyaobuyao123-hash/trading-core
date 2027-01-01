@@ -1,7 +1,7 @@
 // Private native-host protocol. The model and the browser have no transport to this class.
 import {createHash} from 'node:crypto'
 import {ensure} from '../market/metrics.js'
-import {number,reviewLevels,validateGrant,shape,type Grant,type Intent} from './types.js'
+import {defaults,ceilings,number,reviewLevels,validateGrant,shape,type Grant,type Intent} from './types.js'
 import {Session,draftDigest} from './session.js'
 import type {Ledger} from './ledger.js'
 import {futuresChannel} from './adapters/binance-channel.js'
@@ -52,6 +52,19 @@ export class DesktopTrading {
   }catch(e){c.channel.destroy();this.link=undefined;throw e}
  }
  async action(op:string,x:any){
+  if(op==='readCaps'||op==='setCaps'){
+   const read=()=>this.db.get<number[]>('limits/crypto')??[...defaults.crypto]
+   if(op==='setCaps'){
+    shape(x,'value before approved')
+    this.db.transaction(()=>{
+     const before=read()
+     ensure(JSON.stringify(before)===JSON.stringify(x.before),'其他窗口已修改限额，请重新核对')
+     ensure(Array.isArray(x.value)&&typeof x.approved==='boolean'&&(x.approved||x.value.every((n:number,i:number)=>n<=before[i])),'调高限额需要确认')
+     this.db.limits('crypto',x.value)
+    })
+   }
+   return {values:read(),ceilings:ceilings.crypto}
+  }
   if(op==='binding')return this.state()?.phase??'none'
   if(op==='forgotten'||op==='unsaved'){
    const state=this.state()

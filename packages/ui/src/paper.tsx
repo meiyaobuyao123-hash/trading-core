@@ -6,17 +6,29 @@ type R=Record<string,any>;
 const labels:R={single:'单笔名义金额',gross:'总投入',leverage:'最大杠杆',loss:'单日最大亏损',count:'运行策略数'};
 import {displayMoney as money,displayNumber,pnlText,netEquity} from './format.js';
 const date=(n:number)=>new Date(n).toLocaleString('zh-CN',{hour12:false});
-export function PaperPanel({call,view,tab='事件'}:{call:StrategyControl,view:string,tab?:string,inbox?:React.ReactNode}){
+import type {TradeClient} from './trade.js'
+const keys=['single','gross','loss','leverage','count']
+const byKey=(a:number[])=>Object.fromEntries(keys.map((k,i)=>[k,a[i]]))
+export function PaperPanel({call,trade,view,tab='事件'}:{trade?:TradeClient;call:StrategyControl,view:string,tab?:string,inbox?:React.ReactNode}){
  const [info,set]=useState<R>(),[prefs,edit]=useState<R>(),[what,confirm]=useState(''),[msg,report]=useState('');
  const feed=useInbox(call);
+ const reload=async()=>{
+  const paper=await call({op:'paper'})
+  if(!trade||view!=='settings')return paper
+  const x=await trade('readCaps',{})
+  return {...paper,limits:byKey(x.values),ceilings:byKey(x.ceilings)}
+ }
+ const save=(before:R,next:R,approved:boolean)=>trade?
+   trade('setCaps',{before:keys.map(k=>Number(before[k])),value:keys.map(k=>Number(next[k])),approved}):
+   call({op:'limits',value:next,approved})
  useEffect(()=>{
   let closed=false;
   const poll=async()=>{
-    try{const v=await call({op:'paper'});if(!closed){set(v);edit(p=>p??v.limits??{})}}catch{if(!closed)report('未能读取模拟盘')}
+    try{const v=await reload();if(!closed){set(v);edit(p=>p??v.limits??{})}}catch{if(!closed)report('未能读取模拟盘')}
   };
   void poll();const id=setInterval(poll,4500);
   return ()=>{closed=true;clearInterval(id)}
- },[call]);
+ },[call,trade,view]);
  const [focusId,focusRow]=useState('');
  if(!info||!info.balance)return <p className="tc-muted">{msg||'正在读取模拟盘…'}</p>;
  const {balance:b,journal:j,fills,events}=info;
@@ -29,14 +41,14 @@ export function PaperPanel({call,view,tab='事件'}:{call:StrategyControl,view:s
   if(!info.limits||!Number.isFinite(value)||value<=0||value>=info.limits[k]||(['count','leverage'].includes(k)&&!Number.isInteger(value)))return
   try{
    // Apply a single lowered value, never another unconfirmed pending increase.
-   await call({op:'limits',value:{...info.limits,[k]:value},approved:false})
-   set(await call({op:'paper'}));report('限额已调低')
+   await save(info.limits,{...info.limits,[k]:value},false)
+   set(await reload());report('限额已调低')
   }catch{report('未能调低，请核对当前限额')}
  }
  const apply=async(op:string)=>{
   try{
    const values=op==='limits'?{value:Object.fromEntries(Object.keys(labels).map(k=>[k,Number(prefs?.[k])]))}:{};
-   await call({op,...values,approved:true});set(await call({op:'paper'}));report('已完成')
+   if(op==='limits')await save(info.limits,values.value!,what==='limits');else await call({op,...values,approved:true});set(await reload());report('已完成')
   }catch{report('操作未完成，请检查参数和当前状态')}
   confirm('')
  };
@@ -45,16 +57,16 @@ export function PaperPanel({call,view,tab='事件'}:{call:StrategyControl,view:s
  {msg&&<p role="status">{msg}</p>}
  {view==='settings'?<>
 
- <div className="k7 limitHead34">{[['实盘最多投入','gross'],['单日最多亏损','loss'],['最多同时运行','count']].map(([label,k])=><div className="co" key={k}>{label}<b>{k==='count'?info.limits?.[k]+' 个':money(info.limits?.[k])+' USDC'}</b></div>)}</div>
- <section className="c7 block34"><p>模拟盘限额仅提示，平台模拟按照开通时的限额校验。实盘未开放。</p>
+ <div className="k7 limitHead34">{[[trade?'平台最多投入':'模拟盘最多投入','gross'],['单日最多亏损','loss'],['最多同时运行','count']].map(([label,k])=><div className="co" key={k}>{label}<b>{k==='count'?info.limits?.[k]+' 个':money(info.limits?.[k])+' USDC'}</b></div>)}</div>
+ <section className="c7 block34"><p>{trade?'加密平台模拟 · 调低立即生效，调高需要确认。已有策略保留。实盘未开放。':'本机模拟盘参考限额，不修改平台限额。'}</p>
  {Object.keys(labels).map((k,i)=>{
- const ceiling=({leverage:100,count:100} as R)[k]??Math.max(10000,Number(info.limits?.[k]??0))
+ const ceiling=info.ceilings?.[k]??({leverage:100,count:100} as R)[k]??Math.max(10000,Number(info.limits?.[k]??0))
  const label=['单笔最大金额','总投入上限','最大杠杆','单日最大亏损','同时运行的策略'][i]
  return <div key={k} className="lm34"><label htmlFor={'num-'+k}>{label}<small>{['新单名义金额','所有运行中策略的本金','合约适用','当日亏损达到后停止新开仓','不含盯盘提醒'][i]}</small></label>
  <input type="range" min={1} max={ceiling} aria-label={label+'滑块'} value={prefs?.[k]||1} onChange={e=>edit({...prefs,[k]:e.target.value})} onPointerUp={e=>void changeLimit(k,e.currentTarget.value)} onKeyUp={e=>{if(e.key.startsWith('Arrow'))void changeLimit(k,e.currentTarget.value)}}/>
  <input type="number" min="0" id={'num-'+k} value={prefs?.[k]??''} onBlur={e=>void changeLimit(k,e.target.value)} onChange={e=>edit({...prefs,[k]:e.target.value})}/></div>
  })}
- <footer className="fx"><button className="b7" onClick={()=>edit(info.limits)}>还原</button><span className="sp0"/><button className="b7 p" onClick={()=>confirm('limits')}>保存限额</button></footer></section>
+ <footer className="fx"><button className="b7" onClick={()=>edit(info.limits)}>还原</button><span className="sp0"/><button className="b7 p" onClick={()=>Object.keys(labels).some(k=>Number(prefs?.[k])>info.limits[k])?confirm('limits'):void apply('limits')}>保存限额</button></footer></section>
  </>:view==='events'?<Records {...{feed,tab,info}}/>:view==='assets'?<>
  <div className="k7 equity15">
   <div>模拟资产 · USDC<strong>{money(Number(b.cash)+Number(b.floating))}</strong></div>
@@ -73,7 +85,7 @@ export function PaperPanel({call,view,tab='事件'}:{call:StrategyControl,view:s
  </section><div className="sb c7 block34"><b>查看真实资产</b><button className="b7 o" onClick={()=>window.dispatchEvent(new Event("ma:assets"))}>切换至实盘</button></div>
  </>:<>
  <div className="k7 v7-performance"><div>总盈亏 · USDC<strong className={Number(netEquity(b))>=0?'v74-gain':'v74-loss'}>{pnlText(netEquity(b))}</strong></div>
- <Curve points={info.curve}/><div>已用本金 · USDC<strong>{money(b.locked)}</strong><Meter label="已用本金" value={percent(b.locked,10000)}/></div></div>
+ <Curve points={[...info.curve,{stamp:Date.now(),total:String(netEquity(b))}]}/><div>已用本金 · USDC<strong>{money(b.locked)}</strong><Meter label="已用本金" value={percent(b.locked,10000)}/></div></div>
  <div className="portfolio15-pause"><button className="tc-danger" onClick={()=>confirm('pauseAll')}>全部暂停</button></div>
  </>}
  {what&&<section className="ma-review" role="group">
@@ -113,12 +125,13 @@ function Records({feed,tab,info}:{feed:R,tab:string,info:R}){
  {e&&<aside className="c7 block34 g7"><b>{date(e.stamp)}</b><h3>发生了什么</h3><span>{e.msg}</span><h3>系统处理</h3><span>{e.count?'已发送 '+e.count+' 次提醒':e.detail??'已写入本机记录'}</span><h3>是否需要处理</h3><p>{urgency(e.msg)==='紧急'?'请立即到平台核对持仓和保护单':/中断/.test(e.msg)?'请检查行情连接，确认恢复后再继续':'无需操作'}</p></aside>}</>:
  tab==='成交'?<><div className="g7"><section className="c7 block34"><div className="sb"><b>成交分布</b><span className="su">● 买入　● 卖出　● 平仓</span></div>
  {Array.from(new Set<string>(fills.map((r:R)=>r.strategy))).map(id=><div key={id} className="fx"><span>{name(id)}</span><div className="strip34 sp0">{fills.filter((x:R)=>x.strategy===id).map((x:R)=><i key={x.id} title={date(x.stamp)} data-level={/平/.test(x.detail.side)?'普通':x.detail.side==='买入'?'买':'紧急'} style={distribution(x.stamp,Math.min(...fills.map((r:R)=>r.stamp)),tick)}/>)}</div></div>)}</section>
- <section className="c7 scx"><table className="tbl"><thead><tr>{data[0].map((x:string)=><th key={x}>{x}</th>)}</tr></thead><tbody>{fills.map((x:R,i:number)=><tr key={x.id} tabIndex={0} aria-selected={f===x} onKeyDown={e=>{if(e.key==='Enter')select(x.id)}} onClick={()=>select(x.id)}>{data[i+1].map((v:unknown,n:number)=><td key={n}>{n?String(v??'—'):clock(x.stamp)}</td>)}</tr>)}</tbody></table></section></div>
+ <section className="c7 scx"><table className="tbl"><thead><tr>{data[0].map((x:string)=><th key={x}>{x}</th>)}</tr></thead><tbody><PageRows table rows={fills} draw={(x:R,i:number)=><tr key={x.id} tabIndex={0} aria-selected={f===x} onKeyDown={e=>{if(e.key==='Enter')select(x.id)}} onClick={()=>select(x.id)}>{data[i+1].map((v:unknown,n:number)=><td key={n}>{n?String(v??'—'):clock(x.stamp)}</td>)}</tr>}/></tbody></table></section></div>
  {f?<aside className="c7 block34 g7"><h3>成交来源</h3><b>{name(f.strategy)}</b><p>{origin} · {date(f.stamp)}</p>{fills.filter((x:R)=>x.strategy===f.strategy&&x.stamp<=f.stamp).slice(0,6).map((x:R)=><div key={x.id} className="kv7"><span>{clock(x.stamp)} · {x.detail.side}</span><b>{x.detail.qty} {x.detail.coin}</b></div>)}<p>{f.detail.reason}</p></aside>:<p>暂无成交</p>}</>:
- <><div className="g7"><section className="k7 js7">{[['已记录',j.total],['已有结果',j.judged],['判断正确',j.items.filter((x:R)=>x.state==='正确').length]].map(([k,v])=><div className="co" key={k}>{k}<b>{v}</b></div>)}<span>{j.judged<20?'距可统计胜率还需 '+(20-j.judged)+' 条':'胜率 '+(j.correctPct??'—')+'%'}</span></section>
+ <><div className="g7"><section className="k7 js7">{[['已记录',j.total],['已有结果',j.judged],['判断正确',j.items.filter((x:R)=>x.correct===true).length]].map(([k,v])=><div className="co" key={k}>{k}<b>{v}</b></div>)}<span>{j.judged<20?'距可统计胜率还需 '+(20-j.judged)+' 条':'胜率 '+(j.correctPct??'—')+'%'}</span></section>
  <section className="c7">{j.items.map((x:R)=><button className={'jd '+(a===x?'on':'')} key={x.id} onClick={()=>select(x.id)}><b>{x.symbol}</b><span className="co">{x.direction==='long'?'看多':x.direction==='short'?'看空':'震荡'}<small>{date(x.created)}</small></span><span>{x.basis}</span><span className="t7">{x.state}</span></button>)}</section></div>
  {a?<aside className="c7 block34 g7"><h3>{a.symbol} · {a.state}</h3><b>依据</b><p>{a.basis}</p>
  <Lines data={[['记录价',a.start.price],['结算价',a.last?.price]]}/>
- {[['把握',({medium:'中',high:'高',low:'低'} as R)[a.confidence]??a.confidence],['到期',date(a.due)],['失效条件',a.invalidation],['记录价',a.start.price],['到期价',a.last?.price],['资金费率',a.start.ratePct!=null?a.start.ratePct+'%':null],['持仓量',a.start.oi]].map(([k,v])=>v!=null&&<div className="kv7" key={k}><span>{k}</span><b>{v}</b></div>)}<span>{a.next}</span></aside>:<p>还没有判断记录</p>}</>}
+ {[['把握',({medium:'中',high:'高',low:'低'} as R)[a.confidence]??a.confidence],['到期',date(a.due)],['失效条件',a.invalidation],['记录价',a.start.price],['到期价',a.last?.price],['判定说明',a.note],['资金费率',a.start.ratePct!=null?a.start.ratePct+'%':null],['持仓量',a.start.oi]].map(([k,v])=>v!=null&&<div className="kv7" key={k}><span>{k}</span><b>{v}</b></div>)}<span>{a.next}</span></aside>:<p>还没有判断记录</p>}</>}
  </div>
 }
+import {PageRows} from './pages.js'

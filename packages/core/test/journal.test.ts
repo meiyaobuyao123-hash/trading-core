@@ -50,3 +50,14 @@ it('统计门槛按全部判定计算，输出按字节限制',async()=>{
 for(const patch of [{days:91},{days:0},{direction:'buy'},{stopLossPrice:-5},{basis:'<b>'},{trigger:' '.repeat(5)},{confidence:'确定'},{symbol:'无效'}]){
  it('非法判断不写入 '+Object.keys(patch)[0],async()=>{await expect(save(patch)).rejects.toThrow();expect(j.rows()).toEqual([])});
 }
+it('迟到结算固定取原始来源在到期分钟的收盘价，不用恢复时价格',async()=>{
+ let due=0
+ const service=new Journal(db,async()=>({at:Date.now(),mark:'100',source:'hyperliquid'}),async()=>({bars:[
+  {start:due,end:due+59999,close:'88'},{start:due+60000,end:due+119999,close:'105'}
+ ]}))
+ const row:any=await service.request('journal_add',{...a,stopLossPrice:undefined,days:1},'first','记下这次判断')
+ due=Math.floor(row.due/60000)*60000
+ vi.setSystemTime(row.due+480000)
+ await service.check()
+ expect(service.rows()[0]).toMatchObject({note:'按到期时的收盘价判定',last:{price:'88'},correct:true})
+})

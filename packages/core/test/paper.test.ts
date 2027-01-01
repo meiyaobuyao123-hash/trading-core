@@ -434,3 +434,11 @@ it('V34 daily mark and parameter revision stay independent, history strictly fol
  expect(get().parameterVersion??1).toEqual(1)
 })
 
+it('界面 50 条以后仍可取余下数据，模型仍限制在 20 条',()=>{
+ const add=b.db.prepare('INSERT INTO fills VALUES(?,?,?,?)')
+ for(let i=1;i<=123;i++)add.run(String(i),'one',t0+i,'{}')
+ const rows=[{id:'one'}]
+ expect(s.paper.recent(rows,'fills')).toHaveLength(50)
+ expect(s.paper.recent(rows,'fills',20)).toHaveLength(20)
+ expect(s.paper.recent(rows,'fills',-1)).toHaveLength(123)
+})

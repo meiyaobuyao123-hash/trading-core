@@ -73,11 +73,11 @@ export class Paper{
   const interval=1200000;
   const last=Number(db.prepare('SELECT max(stamp) AS stamp FROM paper_curve').get()?.stamp??0);
   if(last&&now<last+interval){this.nextSample=last+interval;return}
-  const rows=this.rows().filter(d=>d.state==='运行中');
+  const rows=this.rows();
   this.book.tx(()=>{
    db.prepare('DELETE FROM paper_curve WHERE stamp<?').run(now-90*86400000);
-   if(rows.length&&rows.every(d=>!d.paper.lost&&d.paper.mark!=null)){
-    const sum=rows.reduce((s,d)=>s.add(pnl(d.paper)).add(unreal(d.paper)),num(0));
+   if(rows.length&&rows.every(d=>!open(d)||(!d.paper.lost&&d.paper.mark!=null))){
+    const b=this.balance(),sum=num(b.cash).add(b.floating).sub(10000);
     db.prepare('INSERT OR IGNORE INTO paper_curve(stamp,total) VALUES(?,?)').run(now,sum.toString())
    }
   })
@@ -207,7 +207,7 @@ export class Paper{
    this.book.db.prepare('INSERT INTO fills VALUES(?,?,?,?)').run(ref,d.id,stamp,JSON.stringify(record));
    this.book.log(d.id,'模拟成交',ref+' · '+reason)
  }
- recent(list:R[],mode:string,n=20){
+ recent(list:R[],mode:string,n=50){
   const ids=list.map(d=>d.id);
   if(!ids.length)return [];
   const events=mode==='events',table=events?'events':'fills';

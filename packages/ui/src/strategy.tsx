@@ -444,7 +444,7 @@ export function Scale15({row:r}:{row:Row}){
  <span>{r.kind==='recurring'&&f.times?<Schedule times={f.times} start={String(p?.index??0)} end={f.times+' 次'}/>:<PriceStrip levels={levels}/>}</span>
  <span className="rt co">{p?<><b className={+p.net>=0?'up':'dn'}>{pnlText(p.net)}</b>{p.today!=null&&<span className="f12 su">今日 {pnlText(p.today)}</span>}</>:target&&price>0?'还差 '+Math.abs((target/price-1)*100).toFixed(1)+'%':r.lastTrigger?'已触发':'监控中'}</span></>
 }
-export function WatchPanel({call,go,focusId,tab:filter,change:set,heading}:{call:StrategyControl,focusId?:string,go:()=>void,tab:string,change:(s:string)=>void,heading:(s:string)=>void}){
+export function WatchPanel({restricted,call,go,focusId,tab:filter,change:set,heading}:{restricted?:boolean;call:StrategyControl,focusId?:string,go:()=>void,tab:string,change:(s:string)=>void,heading:(s:string)=>void}){
  const {items,offline}=useInbox(call)
  const [id,pick]=useState(''),[market,marketPick]=useState('全部'),[details,expand]=useState(''),[action,decide]=useState<Decision>(),[ask,setReview]=useState(''),[error,report]=useState('')
  const [paper,record]=useState<Row>({}),[full,all]=useState(false)
@@ -465,7 +465,7 @@ export function WatchPanel({call,go,focusId,tab:filter,change:set,heading}:{call
  }catch{report('未执行，请检查行情、可用持仓和最新状态后重试')}}
  const pending=d?.pending,paused=['已暂停','需要你处理'].includes(d?.state)
  const controls=d&&!ended&&!pending&&!d.testData&&<div className="fx">
- <button className="b7 g" onClick={()=>decide({title:(paused?'恢复 ':'暂停 ')+title(d),message:paused?'按最新行情重新核对，恢复后可能立即触发策略。':'暂停新增操作，已有持仓保留。',confirmText:paused?'恢复':'暂停',accept:()=>void act(paused?'resume':'pause',d)})}>{paused?'恢复':'暂停'}</button>
+ <button disabled={restricted&&paused} className="b7 g" onClick={()=>decide({title:(paused?'恢复 ':'暂停 ')+title(d),message:paused?'按最新行情重新核对，恢复后可能立即触发策略。':'暂停新增操作，已有持仓保留。',confirmText:paused?'恢复':'暂停',accept:()=>void act(paused?'resume':'pause',d)})}>{paused?'恢复':'暂停'}</button>
  <button className="b7 d" onClick={()=>setReview(d.id)}>{showAlerts34?'停用':'停止'}</button></div>
  const fills=paper.fills??[],equity=paper.balance
  const retained=items.filter((r:Row)=>r.paper&&r.state==='已结束'&&Number(r.paper.qty)!==0&&!r.testData)
@@ -485,7 +485,7 @@ export function WatchPanel({call,go,focusId,tab:filter,change:set,heading}:{call
         accept:value=>void act(value==='close'?'flatten':d.pending==='pause'?'pause':'stop',d)
       }} onClose={()=>d.pending?void act('cancelPending',d):setReview('')}/>}
 </>}
- {detail?<><TopActions><button className="b7 g" onClick={()=>expand('')}>列表</button><button className="b7 g" onClick={hint}>修改</button>{controls}</TopActions>
+ {detail?<><TopActions><button className="b7 g" onClick={()=>expand('')}>列表</button><button disabled={restricted} className="b7 g" onClick={hint}>修改</button>{controls}</TopActions>
  <section className="c7 stats34">{[['总盈亏',pnlText(p.net)],['持仓',show(p.qty)],['均价',show(p.avg)],['现价',show(p.mark)],['模拟挂单',p.orderCount]].map(([l,v])=><div key={l} className="co"><span className="su">{l}</span><b>{v}</b></div>)}</section>
  <PriceChart key={d.id} d={d} call={call} rows={fills}/>
  {+p.qty!==0&&!d.testData&&<button className="b7 d" onClick={()=>setReview('flatten-'+d.id)}>停止并模拟平仓</button>}</>:<>
@@ -517,7 +517,7 @@ export function WatchPanel({call,go,focusId,tab:filter,change:set,heading}:{call
  {f.metric==='price'&&d.observation?.price>0&&<Field label="还差">{Math.abs(f.value/d.observation.price*100-100).toFixed(2)}%</Field>}
  <Field label="到期">{d.until?day(d.until):'未设置'}</Field><Field label="已触发">{d.lastTrigger?day(d.lastTrigger):'尚未触发'}</Field></dl>}
  <p className="su f13">{d.next}</p>{!detail&&controls}
- {ended&&!d.testData&&<button className="b7 a" onClick={()=>void act('copyDraft',d)}>以相同参数新建</button>}
+ {!restricted&&ended&&!d.testData&&<button className="b7 a" onClick={()=>void act('copyDraft',d)}>以相同参数新建</button>}
  </section>
  {detail&&<><section className="c7 tile"><header className="sb"><h2>参数</h2><span>第 {d.parameterVersion??1} 版</span></header>
  <details><summary>{show(f.source)} · {f.symbol} · 查看全部参数</summary><dl>{Object.keys(f).map(k=><Field key={k} label={show(k)}>{show(f[k])}</Field>)}</dl></details></section>

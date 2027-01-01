@@ -221,7 +221,10 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
     return ()=>{++reviewSerial.current;window.removeEventListener('ma:quit-review',request)}
   },[options])
   const [notes,setNotes]=useState(false),[focusId,setFocusId]=useState('');
-  const [page, setPage] = useState<Page>('agent'); const [environment, setEnvironment] = useState<Environment>('live');
+  const [route, navigateTo] = useState<Page>('agent');
+  const [protect,setProtect]=useState(document.documentElement.dataset.winddown||'')
+  const page=protect&&!['strategies','events','settings'].includes(route)?'strategies':route
+  const setPage=(p:Page)=>{if(!document.documentElement.dataset.winddown||['strategies','events','settings'].includes(p))navigateTo(p)}; const [environment, setEnvironment] = useState<Environment>('live');
 
 
   const [view, setView] = useState<View>(empty); const [loading, setLoading] = useState(true);
@@ -272,7 +275,17 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
   const [paperAssets,showPaper]=useState(true)
   const [demoReady,readyDemo]=useState(false)
   const [demoSelected,selectDemo]=useState<boolean>()
-  const platformView=!!options.trade&&demoReady&&demoSelected!==false
+  useEffect(()=>{
+    function restrict(){
+      const mode=document.documentElement.dataset.winddown||''
+      setProtect(mode)
+      if(mode){navigateTo('strategies');selectDemo(mode==='platform');setSection('交易')}
+    }
+    restrict()
+    window.addEventListener('ma:winddown',restrict)
+    return ()=>window.removeEventListener('ma:winddown',restrict)
+  },[])
+  const platformView=!!options.trade&&(demoReady||protect==='platform')&&demoSelected!==false
   useEffect(()=>{
     let active=true
     if(!options.trade||!['strategies','events','assets'].includes(page))return
@@ -475,17 +488,21 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
   useEffect(()=>{detailTitle('')},[page,platformView])
   const visitStrategy=(id='')=>{setFocusId(id);selectDemo(false);setPage('strategies')}
   const openTrade=()=>{setSection('交易');setPage('settings')}
-  const pickDemo=()=>demoReady?selectDemo(true):openTrade()
+  const pickDemo=()=>demoReady||protect==='platform'?selectDemo(true):openTrade()
   const liveHint='完成代码复查后开放'
   return <div className="tc-shell ap pg" data-route={page}>
     <nav className="tc-rail rl" aria-label="主导航" inert={modal}>
       <img className="ma-logo lg" width="42" height="42" alt={options.productName} src={appLogo}/>
       {(Object.keys(nav) as Page[]).map(id=>{
         const [title,key,icon]=nav[id];
-        return <button key={id} className={id===page?'on':''} aria-label={title} title={title+'（'+key+'）'} aria-current={id===page?'page':undefined} onClick={()=>setPage(id)}>{icon}{title}</button>;
+        return <button key={id} disabled={!!protect&&!['strategies','events','settings'].includes(id)} className={id===page?'on':''} aria-label={title} title={title+'（'+key+'）'} aria-current={id===page?'page':undefined} onClick={()=>setPage(id)}>{icon}{title}</button>;
       })}
     </nav>
     <div className="tc-screen mn" inert={modal}>
+      {protect&&<aside className="sb nt w" role="alert"><b>授权已到期或停用，只能减仓。请处理持仓和挂单。</b><div>
+        <button className="b7 g" onClick={()=>window.dispatchEvent(new Event('ma:verify'))}>立即核对</button>
+        <button className="b7 p" onClick={()=>window.dispatchEvent(new Event('ma:renew'))}>续费</button>
+      </div></aside>}
       {page!=='agent'&&<header className="tc-heading tb"><h1>{heading&&page==='strategies'&&!platformView?heading:nav[page][0]}</h1>
         {page==='events'&&!platformView&&<nav className="tab7">{['事件','成交','我的判断'].map(t=><button key={t} className={recordTab===t?'on':''} onClick={()=>records(t)}>{t}</button>)}</nav>}
         {(page==='strategies'||page==='events')&&<div className="s7 tc-segments" aria-label="记录环境">
@@ -496,7 +513,7 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
         {page==='assets'&&<div className="s7 tc-segments"><button className={paperAssets?'on':''} aria-pressed={paperAssets} onClick={()=>showPaper(true)}>模拟盘</button><button className={!paperAssets&&environment==='test'?'on':''} aria-pressed={!paperAssets&&environment==='test'} onClick={()=>{if(!view.connections.some(c=>c.environment==='test')&&!demoReady)return openTrade();showPaper(false);setEnvironment('test')}}>平台模拟</button><button title="仅查看资产" className={!paperAssets&&environment==='live'?'on':''} aria-pressed={!paperAssets&&environment==='live'} onClick={()=>{showPaper(false);setEnvironment('live')}}>实盘</button></div>}
         <span className="sp0"/>
         {options.portal?.strategy&&<Notify call={options.portal.strategy} open={notes} toggle={setNotes} go={visitStrategy} settings={page==='settings'}/>}
-        {page==='strategies'&&(!heading||platformView)&&<button className="b7 p" onClick={()=>setPage('agent')}>{!platformView&&strategyTab==='盯盘提醒'?'新建提醒':'新建策略'}</button>}
+        {!protect&&page==='strategies'&&(!heading||platformView)&&<button className="b7 p" onClick={()=>setPage('agent')}>{!platformView&&strategyTab==='盯盘提醒'?'新建提醒':'新建策略'}</button>}
         {page==='exchanges'&&<button className="b7 p" onClick={()=>{setPicker(true);choose('ths')}}>添加连接</button>}
         <div id="page-actions"/>
       </header>}
@@ -507,9 +524,9 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
         {page==='agent'&&options.portal?.strategy&&<Drafts visit={visitStrategy} edit={()=>{pane.current?.querySelector('iframe')?.focus();options.onAgentFocus?.()}} trade={options.trade} call={options.portal.strategy} go={k=>{setPicker(false);setPage("exchanges");if(k==="ths"||k==="ht"||k==="futu")choose(k)}}/>}
         <div ref={pane} className="tc-agent" aria-hidden={page!=='agent' || modal}/>
         {page!=='agent' && <main className="tc-main" key={page}>
-          {(page==='strategies'||page==='events')&&platformView&&options.trade&&<PlatformRecords go={()=>setPage('agent')} client={options.trade} events={page==='events'}/>}
+          {(page==='strategies'||page==='events')&&platformView&&options.trade&&<PlatformRecords key={protect||'normal'} restricted={!!protect} go={()=>setPage('agent')} client={options.trade} events={page==='events'}/>}
           {page==='events'&&!platformView&&options.portal?.strategy&&<PaperPanel view="events" call={options.portal.strategy} tab={recordTab}/>}
-          {page==='strategies'&&!platformView&&options.portal?.strategy&&<WatchPanel focusId={focusId} call={options.portal.strategy} go={()=>setPage('agent')} tab={strategyTab} change={tabStrategy} heading={detailTitle} />}
+          {page==='strategies'&&!platformView&&options.portal?.strategy&&<WatchPanel key={protect||'normal'} restricted={!!protect} focusId={focusId} call={options.portal.strategy} go={()=>setPage('agent')} tab={strategyTab} change={tabStrategy} heading={detailTitle} />}
           {error && !modal && <p role="alert" className="tc-error">{error}</p>}
           {showEnv&&page==='assets'&&(hasOther||visible.length>0)&&<div className="fx tools34">
             {hasOther&&<div className="s7"><button className={!stocks?'on':''} onClick={()=>setStocks(false)}>加密</button><button className={stocks?'on':''} onClick={()=>setStocks(true)}>证券和基金</button></div>}
@@ -540,7 +557,7 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
             {options.portal?.strategy&&<PricePreferences call={options.portal.strategy}/>}
             <section className="c7 block34"><div className="sb"><h3>通知</h3>
             {options.testNotification&&<button className="b7" onClick={()=>void options.testNotification!().then(()=>setNotice('已按当前提醒方式发送。'),()=>setNotice('系统未接收通知，请检查通知权限。'))}>测试</button>}</div>
-            <div className="kv7"><b>紧急事件</b><span>止损、持仓与授权</span></div>
+            <div className="kv7"><b>紧急事件</b><span>始终开启</span></div>
             <div className="kv7"><b>重要事件</b><span>行情中断和恢复</span></div>
             <div className="kv7"><b>提醒方式</b>{options.noticeMode?<Pick label="提醒方式" value={String(alertMode%4)} items={['悬浮提醒','系统通知','只显示角标'].map((v,i)=>[String(i),v])} choose={v=>prefer((alertMode&4)+Number(v))}/>:<span>右上角通知与记录</span>}</div>
             <span role="status">{testNote||alertResult}</span></section></div>
@@ -550,7 +567,7 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
             {options.portal&&<section className="c7 block34" id="pref-网页版"><div className="sb"><h3>网页版</h3><button className="b7 o" disabled={webState!=='ready'||busy} onClick={()=>void run(options.portal!.open)}>打开</button></div>
             <p>{webState==='busy'?'端口被占用':webState==='offline'?'网页入口不可用':webState==='starting'?'正在启动网页版':'只能在这台 Mac 上访问'}</p></section>}
             <section className="c7 block34" id="pref-模型"><div className="sb"><h3>模型</h3><button className="b7 o" aria-label="打开原有模型设置" onClick={()=>options.openAgentSettings?.()}>去设置</button></div><p>模型与交易所凭据分开保管。</p></section></div></div>}
-            {section==='限额'&&options.portal?.strategy&&<PaperPanel view="settings" call={options.portal.strategy}/>}
+            {section==='限额'&&options.portal?.strategy&&<PaperPanel trade={options.trade} view="settings" call={options.portal.strategy}/>}
             {section==='授权'&&options.authorization&&<LicensePanel call={options.authorization} web={!!options.portal?.handoff}/>}
 
             {section==='关于'&&options.authorization&&<section id="pref-关于" className="g7">

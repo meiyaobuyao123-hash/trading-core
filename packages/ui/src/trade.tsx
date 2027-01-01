@@ -9,16 +9,22 @@ type State={platform:Platform;ready:Environment[];environments:Environment[];use
 type Budget={used:string;remaining?:string;limit?:number;pnl:string;byVenue:Partial<Record<Platform,string>>}
 type Review={platform:Platform;environment:Environment;symbol:string;summary:string;cost:string;loss:string;stop:string;hash:string;isDefault?:boolean;agreements?:string[]}
 type Report={state:string;symbol:string;quantity:string;price:string;stop?:string}
-export type TradeClient=(op:'status'|'diagnostics'|'authorize'|'limits'|'check'|'test'|'confirm'|'disable'|'orders'|'history'|'halt'|'resume'|'submit'|'preview'|'manage',params?:unknown)=>Promise<any>
+export type TradeClient=(op:'readCaps'|'setCaps'|'status'|'diagnostics'|'authorize'|'limits'|'check'|'test'|'confirm'|'disable'|'orders'|'history'|'halt'|'resume'|'submit'|'preview'|'manage',params?:unknown)=>Promise<any>
 const detail={hyperliquid:'永续与现货，API 钱包',binance:'现货与 U 本位合约，本机密钥',okx:'现货与 USDT 永续',futu:'港股与美股，登录 OpenD 后使用',fund:'场外基金申购与赎回'}
 const tips={hyperliquid:'到官方 API 页面创建专用钱包。不要使用主钱包私钥。现货由本机监控止损，Mac 必须保持运行。',binance:'先开通模拟合约账户，再创建专用模拟凭证。仅支持单向持仓、单币种保证金。不得填写实盘凭证。',okx:'在全球站创建读取和交易权限，使用买卖模式。未绑定 IP 的密钥可能因闲置失效。',futu:'在 OpenD 选择本机密钥并重启。交易密码只在 OpenD 输入，用完请锁定。模拟止损由本机执行。',fund:'请在同花顺 App 扫码。每一笔申购、赎回都需单独确认。'}
 const tradeLimitLabels=['单笔金额','总投入','单日亏损','杠杆倍数','同时运行策略数']
 const units={crypto:'USDC / USDT',US:'美元',HK:'港元',fund:'人民币'}
 const blank=()=>venues.map(platform=>({platform,ready:[],environments:[]} as State))
 const mode=(e:Environment)=>e==='live'?'实盘，使用真实资金':'平台模拟'
-function Limits({groups,save,busy}:{groups:Group[],save:(v:unknown)=>void,busy:boolean}){
+function Limits({client,groups,save,busy}:{client:TradeClient;groups:Group[],save:(v:unknown)=>void,busy:boolean}){
  const [vals,set]=useState(()=>groups.map(k=>defaults[k].map(String)))
- const valid=vals.every((row,i)=>row.every((x,j)=>/^\d+(\.\d+)?$/.test(x)&&+x<=ceilings[groups[i]][j]&&(+x>0||!ceilings[groups[i]][j])&&(j<3||Number.isInteger(+x))))
+ const [ready,enable]=useState(groups[0]!=='crypto')
+ useEffect(()=>{
+  let active=true
+  if(!ready)void client('readCaps',{}).then(x=>{if(active&&x?.values){set([x.values.map(String)]);enable(true)}}).catch(()=>{})
+  return ()=>{active=false}
+ },[client,ready])
+ const valid=ready&&vals.every((row,i)=>row.every((x,j)=>/^\d+(\.\d+)?$/.test(x)&&+x<=ceilings[groups[i]][j]&&(+x>0||!ceilings[groups[i]][j])&&(j<3||Number.isInteger(+x))))
  return <>{groups.map((k,i)=><fieldset key={k}><legend>{units[k]}</legend>
  {k==='crypto'&&<p>USDC 和 USDT 按 1 比 1 计入同一个限额。</p>}
  {tradeLimitLabels.map((label,j)=>ceilings[k][j]&&(j!==3||k==='crypto')?<label key={j}>{label}<input inputMode="decimal" value={vals[i][j]} onChange={ev=>set(vals.map((row,n)=>n===i?row.map((v,m)=>j===m?ev.target.value:v):row))}/><small>这一版最高 {ceilings[k][j]}</small></label>:null)}</fieldset>)}
@@ -190,7 +196,7 @@ export function TradeSettings({client}:{client:TradeClient}){
       {selected.environments.map(v=><button className="b7 d" key={v} disabled={busy} onClick={()=>void disable([selected],'停用'+sources[selected.platform].name)}>停用{mode(v)}</button>)}</>:
       step===1?<><p>{tips[platform]}</p><p className="nt11">只输入{sources[platform].name}的模拟凭证。请在系统安全窗口中填写，切勿粘贴到聊天中。</p></>:
       step===2?<ol className="pg7">{['核对平台模拟权限','验证账户和持仓模式','核对是否允许挂止损'].map(t=><li key={t}><i/>{t}</li>)}</ol>:
-      step===3?<Limits groups={platform==='fund'?['fund']:platform==='futu'?['HK','US']:['crypto']} save={data=>run('limits',data)} busy={busy}/>:
+      step===3?<Limits client={client} groups={platform==='fund'?['fund']:platform==='futu'?['HK','US']:['crypto']} save={data=>run('limits',data)} busy={busy}/>:
       platform==='fund'?<p>首笔申购需要你确认</p>:review?<OrderReview client={client} review={review} onDone={()=>{void refresh();preview(undefined);select(undefined)}}/>:<p>先获取一张最小限价试单。核对并确认后，使用模拟账户试挂并撤销。</p>}
       {error&&<p role="alert">{error}<DiagnosticExport client={client} copy/></p>}
      </div>
@@ -311,7 +317,7 @@ export function PlatformOrder({client,draft,rev,spot,requested,source,onSending,
    {stopHint&&<label className="nt w">{stopHint==='suggested'?'AI 建议 · 可改为止损比例':'合约须先确定止损，可请 Agent 根据行情建议'}
     <input aria-label="修改止损比例" disabled={busy||sent} value={amend} inputMode="decimal" onChange={e=>{enter(e.target.value);review(undefined);note('请重新核对')}}/>%</label>}
    <dl>
-   <Field label="下单平台">{channels.length>1?<select aria-label="下单平台" disabled={busy||sent} value={platform} onChange={e=>{choose(e.target.value as Platform);base.current=0;review(undefined);note('请重新核对')}}>{channels.map(p=><option key={p} value={p}>{sources[p].name}</option>)}</select>:name}</Field>
+   <Field label="下单平台">{channels.length>1?<Pick disabled={busy||sent} label="下单平台" value={platform} items={channels.map(p=>[p,sources[p].name])} choose={p=>{choose(p as Platform);base.current=0;review(undefined);note('请重新核对')}}/>:name}</Field>
    {card&&<>
     <Field label="数量">{card.quantity} {main}</Field>
     <Field label="止损">{card.stopLevel?(spot&&platform==='hyperliquid'?'本机监控，':'挂在'+name+'，')+card.stop:'未设置'}</Field>
@@ -352,7 +358,7 @@ export function PnlTrend({series,days}:{series?:string[];days?:string[]}){
   </g>}
  </svg>
 }
-export function PlatformRecords({client,events,go}:{go?:()=>void;client:TradeClient;events:boolean}){
+export function PlatformRecords({restricted,client,events,go}:{restricted?:boolean;go?:()=>void;client:TradeClient;events:boolean}){
  const [selected,pick]=useState(''),[ended,archive]=useState(false),[filter,choose]=useState('全部市场')
  const [data,save]=useState<any>(),[warning,warn]=useState(''),[busy,working]=useState(false)
  const update=()=>client('history').then(h=>{save(h);warn('')}).catch(()=>warn('平台委托暂时无法核对'))
@@ -395,7 +401,7 @@ export function PlatformRecords({client,events,go}:{go?:()=>void;client:TradeCli
 
    <div className="controls74">
    {!events&&s.state!=='已结束'&&<>
-    {s.program&&['运行中','已暂停'].includes(s.state)&&<button className="b7" disabled={busy} onClick={()=>void control('manage',{strategy:s.id,op:s.state==='运行中'?'pause':'continue'},s.state==='运行中'?'暂停策略并保留止损？':'核对持仓后继续？')}>{s.state==='运行中'?'暂停策略':'继续策略'}</button>}
+    {!(restricted&&s.state==='已暂停')&&s.program&&['运行中','已暂停'].includes(s.state)&&<button className="b7" disabled={busy} onClick={()=>void control('manage',{strategy:s.id,op:s.state==='运行中'?'pause':'continue'},s.state==='运行中'?'暂停策略并保留止损？':'核对持仓后继续？')}>{s.state==='运行中'?'暂停策略':'继续策略'}</button>}
     {s.blocked&&<><b>需要你处理</b><button className="b7" disabled={busy} onClick={()=>control('manage',{strategy:s.id,op:'retry'},'重试上次未确认的操作？')}>重试</button></>}
     {(s.mismatch||s.blocked)&&<><p className="nt w">持仓不一致 · 本机 {s.quantity} · 平台 {s.mismatch?.held??'待核对'}</p>
      <button className="b7" disabled={busy} onClick={()=>control('manage',{strategy:s.id,op:'adopt',value:s.mismatch?.held},'以平台为准，核对数量并按剩余持仓更新止损？')}>以平台为准</button></>}
@@ -468,13 +474,14 @@ export function PlatformRecords({client,events,go}:{go?:()=>void;client:TradeCli
   </section>}
   <section className="c7">
    <header className="sb">
+    {events&&<a className="b7" download="平台订单.csv" href={'data:text/csv;charset=utf-8,'+encodeURIComponent('\\uFEFF时间,标的,方向,数量,成交量,均价,费用,状态\\n'+rows.flatMap(s=>s.orders.map((r:any)=>[new Date(r.at).toISOString(),s.symbol,r.side,r.qty,r.filled,r.average,r.fee,labels[r.state]].map(x=>'"'+String(x??'').replace(/^[=+@-]/,"'$&").replaceAll('"','""')+'"').join(','))).join('\\n'))}>导出 CSV</a>}
     {events?<b>订单记录</b>:<nav className="tab7">
      <button className={closed?'':'on'} onClick={()=>archive(false)}>交易策略<i>{ledgerRows.filter(s=>!archived(s)).length}</i></button>
      <button className={closed?'on':''} onClick={()=>archive(true)}>已结束<i>{ledgerRows.filter(archived).length}</i></button>
     </nav>}
     <div className="fx">
     <Pick label="筛选平台" value={filter} items={['全部市场',...venues.map(v=>sources[v].name)].map(v=>[v,v])} choose={choose}/>
-    {!events&&<button className="b7 d" disabled={busy} onClick={()=>void control(data.halt?'resume':'halt',{},data.halt?'允许新策略开仓？不会自动重启已停止的策略。':'暂停所有新开仓、撤开仓挂单并保留保护？')}>{data.halt?'允许新开仓':'全部暂停'}</button>}
+    {!events&&<button className="b7 d" disabled={busy||!!(restricted&&data.halt)} onClick={()=>void control(data.halt?'resume':'halt',{},data.halt?'允许新策略开仓？不会自动重启已停止的策略。':'暂停所有新开仓、撤开仓挂单并保留保护？')}>{data.halt?'允许新开仓':'全部暂停'}</button>}
     </div>
    </header>
    {!current&&<p className="tile">暂无平台模拟记录</p>}
@@ -491,7 +498,8 @@ export function PlatformRecords({client,events,go}:{go?:()=>void;client:TradeCli
     <PriceStrip levels={[['止损',current.stop],['现价',current.mark],['止盈',current.takeProfit]]}/>
     {controls(current)}
    </section>
-   {current.orders.slice().reverse().map((r:any)=>order(current,r))}
+   <PageRows key={current.id} rows={current.orders.slice().reverse()} draw={(r:any)=>order(current,r)}/>
   </aside>}
  </section>
 }
+import {PageRows} from './pages.js'

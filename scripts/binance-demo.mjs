@@ -55,6 +55,7 @@ const server=createServer((req,res)=>{
      fault==='dropCancel'&&method==='DELETE'){
    fault='';return req.socket.destroy()
   }
+  if(fault==='holdCancel'&&method==='DELETE')return end({code:-1003},429,{'Retry-After':'1'})
   if(fault==='offline')return req.socket.destroy()
   if(path.startsWith('/api/v3/'))return spot.handle(path.slice(8),method,q,{skew,stale,fault,clear:()=>fault='',resetStale:()=>stale=false,drop:()=>req.socket.destroy()},end)
   if(method==='GET'){
