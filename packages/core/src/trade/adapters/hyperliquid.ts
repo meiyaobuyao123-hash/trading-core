@@ -7,7 +7,7 @@ import {type Grant,type Order,type Receipt,number,initial,resting} from '../type
 import {AccountUnavailable,BoundVenue,route,receipt,type Context,type Wire} from './transport.js'
 const endpoints=['POST /info','POST /exchange']
 const types=['order','cancel','cancelByCloid','updateLeverage','trailingStop','twapOrder','twapCancel']
-const infoTypes=['orderStatus','userRole','extraAgents','userFees','clearinghouseState','spotClearinghouseState','openOrders','userFills','metaAndAssetCtxs','spotMetaAndAssetCtxs','l2Book']
+const infoTypes=['orderStatus','userRole','extraAgents','userFees','clearinghouseState','spotClearinghouseState','openOrders','userFillsByTime','metaAndAssetCtxs','spotMetaAndAssetCtxs','l2Book']
 const utf=(s:string)=>Buffer.from(s)
 const hex=(b:Uint8Array)=>'0x'+Buffer.from(b).toString('hex')
 const word=(v:number,len=32)=>{const buf=Buffer.alloc(len);buf.writeBigUInt64BE(BigInt(v),len-8);return buf}
@@ -71,6 +71,12 @@ export class Hyperliquid extends BoundVenue{
   const signature={r:hex(sig.subarray(1,33)),s:hex(sig.subarray(33)),v:27+sig[0]}
   return this.call('/exchange',{action,nonce,signature,expiresAfter},signal)
  }
+ async cancelRef(g:Grant,cloid:string,nonce:number){
+  this.bound(g)
+  ensure(/^0x[0-9a-f]{32}$/.test(cloid))
+  const r=await this.exchange({type:'cancelByCloid',cancels:[{asset:this.asset,cloid}]},nonce,AbortSignal.timeout(4500))
+  ensure(r.status==='ok'&&r.response?.data?.statuses?.[0]==='success','孤单撤销未确认')
+ }
  async leverage(g:Grant,nonce:number){
   this.bound(g);ensure(g.market==='perp'&&[1,2,3].includes(g.leverage))
   const r=await this.exchange({type:'updateLeverage',asset:this.asset,isCross:false,leverage:g.leverage},nonce,AbortSignal.timeout(5000))
@@ -79,7 +85,7 @@ export class Hyperliquid extends BoundVenue{
  async place(g:Grant,row:Order,signal:AbortSignal):Promise<Receipt>{
   this.bound(g)
   const i=row.intent,spot=g.market==='spot'
-  if(i.purpose==='open'&&['grid','dca'].includes(g.kind)&&g.environment==='demo')ensure(g.wholeStop,'旧网格或补仓请核对并重新创建')
+  if(i.purpose==='open'&&['grid','dca'].includes(g.kind)&&g.market==='perp')ensure(g.wholeStop,'旧网格或补仓请核对并重新创建')
   if(i.purpose==='cancel'){
    const target=this.target(g,row)
    const r=await this.exchange({type:'cancelByCloid',cancels:[{asset:this.asset,cloid:target.cloid}]},row.nonce,signal)
@@ -126,7 +132,7 @@ export class Hyperliquid extends BoundVenue{
   const status=r.order.status
   if(g.wholeStop&&row.intent.purpose==='protect'&&status==='open')ensure(order.isPositionTpsl===true&&order.isTrigger===true&&order.side===(row.intent.side==='buy'?'B':'A')&&number(String(order.triggerPx)).eq(row.intent.price),'未确认仓位级止损')
   if(row.intent.purpose==='cancel')return initial(status==='canceled'?'cancelled':'unknown')
-  const fills=(await this.info('userFills')).filter((f:any)=>String(f.oid)===String(order.oid))
+  const fills=(await this.info('userFillsByTime',{startTime:Math.max(0,row.stamp-5000)})).filter((f:any)=>String(f.oid)===String(order.oid))
   let qty=new D(0),cost=new D(0),fee=new D(0),deducted=new D(0)
   const units=new Set<string>(),seen=new Set<string>()
   for(const f of fills){

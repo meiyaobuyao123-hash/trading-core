@@ -1,11 +1,32 @@
 import {DatabaseSync} from 'node:sqlite'
-import {realpathSync,lstatSync,existsSync,openSync,closeSync,constants,mkdirSync} from 'node:fs'
+import {realpathSync,lstatSync,existsSync,openSync,closeSync,fsyncSync,writeFileSync,fstatSync,readFileSync,constants,mkdirSync} from 'node:fs'
 import {resolve} from 'node:path'
 import {ensure} from '../market/metrics.js'
 import {type Order,type Grant,type Group,ceilings,validateGrant} from './types.js'
 export class Ledger{
  readonly db:DatabaseSync
+ private readonly directory:string
+ private known?:Set<string>
+ private withRefs<T>(fn:(fd:number)=>T){
+  const fd=openSync(resolve(this.directory,'submitted-cloids'),constants.O_APPEND|constants.O_CREAT|constants.O_RDWR|constants.O_NOFOLLOW,0o600)
+  try{
+   const s=fstatSync(fd)
+   ensure(s.isFile()&&s.nlink===1&&s.uid===process.getuid?.()&&!(s.mode&0o077),'委托索引权限异常')
+   return fn(fd)
+  }finally{closeSync(fd)}
+ }
+ trackRef(g:Grant,cloid:string,save=false){
+  ensure(/^0x[0-9a-f]{32}$/.test(cloid))
+  const ref=[g.environment,g.account,g.market,g.symbol,cloid].join('/')
+  this.known??=this.directory===':memory:'?new Set():this.withRefs(fd=>new Set(readFileSync(fd,'utf8').split('\n')))
+  if(!this.known.has(ref)&&save){
+   if(this.directory!==':memory:')this.withRefs(fd=>{writeFileSync(fd,ref+'\n');fsyncSync(fd)})
+   this.known.add(ref)
+  }
+  return this.known.has(ref)
+ }
  constructor(dir:string){
+  this.directory=dir
   let file=':memory:'
   if(dir!==':memory:'){
    if(!existsSync(dir))mkdirSync(dir,{mode:0o700})

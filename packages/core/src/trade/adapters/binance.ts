@@ -76,7 +76,7 @@ export class Binance extends BoundVenue{
  }
  async verifySpot(sample:{quantity:string;price:string}){
   this.ready=false
-  ensure(!this.c.live)
+  if(this.c.live)checkBinance(await this.request('GET','/sapi/v1/account/apiRestrictions',{}))
   const a=await this.request('GET','/api/v3/account',{})
   ensure(a.canTrade===true&&a.accountType==='SPOT','请检查现货模拟账户')
   await this.request('POST','/api/v3/order/test',{...sample,symbol:this.c.pair,side:'BUY',type:'LIMIT',timeInForce:'GTC'})
@@ -203,7 +203,7 @@ export class Binance extends BoundVenue{
  private async deliver(g:Grant,row:Order,signal:AbortSignal){
   this.check(g)
   const i=row.intent,perp=g.market==='perp',symbol=this.c.pair,base=perp?'/fapi/v1/order':'/api/v3/order'
-  if(i.purpose==='open'&&['grid','dca'].includes(g.kind)&&g.environment==='demo')ensure(g.wholeStop,'旧网格或补仓请核对并重新创建')
+  if(i.purpose==='open'&&['grid','dca'].includes(g.kind)&&g.market==='perp')ensure(g.wholeStop,'旧网格或补仓请核对并重新创建')
   if(i.purpose==='cancel'){
    const t=this.target(g,row),algo=perp&&t.intent.purpose==='protect'
    if(!perp&&g.takeProfit&&t.intent.purpose==='protect'){

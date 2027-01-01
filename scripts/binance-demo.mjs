@@ -1,7 +1,7 @@
 // Synthetic exchange, loopback only. No proxies or upstream connections.
 import {spotBook} from './binance-spot-demo.mjs'
 import {createServer} from 'node:http'
-import {createHmac,randomBytes} from 'node:crypto'
+import {createHmac,randomBytes,generateKeyPairSync,verify} from 'node:crypto'
 import {createInterface} from 'node:readline'
 const key=randomBytes(24).toString('hex'), secret=randomBytes(32).toString('hex')
 const orders=new Map(),algos=new Map(),fills=new Map(),positions=new Map(),leverage=new Map(),isolated=new Set()
@@ -36,6 +36,10 @@ function trigger(){
   a.algoStatus='FINISHED';a.actualOrderId=String(t.orderId);a.actualPrice=t.avgPrice;a.triggerTime=stamp()
  }
 }
+import {windowBudget} from './mock-rate.mjs'
+const charge=windowBudget()
+const mainnet=process.argv.includes('--simulate-production')
+const signing=generateKeyPairSync('ed25519')
 const server=createServer((req,res)=>{
  function end(x,status=200,extra={}){
   res.writeHead(status,{'Content-Type':'application/json','X-MBX-ORDER-COUNT-10S':pressure?'999':'3','X-MBX-ORDER-COUNT-1D':'80',...extra})
@@ -43,11 +47,15 @@ const server=createServer((req,res)=>{
  }
  try{
   const u=new URL(req.url,'http://localhost'),q=Object.fromEntries(u.searchParams),path=u.pathname
+  if(!charge('ip',/v3\/(account|positionRisk)$/.test(path)||path.endsWith('/userTrades')?5:1,2400)){
+   res.writeHead(429,{'Content-Type':'application/json','Retry-After':'1'});return res.end(JSON.stringify({code:-1003}))
+  }
   const symbol=q.symbol,now=stamp(),method=req.method
   const pub=['time','premiumIndex','ticker/24hr','exchangeInfo'].includes(path.slice(path.startsWith('/api/v3/')?8:9))
   if(!pub){
-   const sig=createHmac('sha256',secret).update(u.search.slice(1).split('&signature=')[0]).digest('hex')
-   if(req.headers['x-mbx-apikey']!==key||sig!==q.signature||Math.abs(now-Number(q.timestamp))>5000||q.recvWindow!=='5000')return end({code:-1022},400)
+   const content=u.search.slice(1).split('&signature=')[0]
+   const valid=mainnet?verify(null,Buffer.from(content),signing.publicKey,Buffer.from(q.signature??'','base64')):q.signature===createHmac('sha256',secret).update(content).digest('hex')
+   if(req.headers['x-mbx-apikey']!==key||!valid||Math.abs(now-Number(q.timestamp))>5000||q.recvWindow!=='5000')return end({code:-1022},400)
   }else if(req.headers['x-mbx-apikey']||q.signature)return end({code:-2015},401)
   events.push({path,method,type:q.type,side:q.side,when:now,reduce:q.reduceOnly==='true'})
   if(fault==='rate'){fault='';return end({code:-1003},429,{'Retry-After':'1'})}
@@ -59,6 +67,7 @@ const server=createServer((req,res)=>{
   }
   if(fault==='holdCancel'&&method==='DELETE')return end({code:-1003},429,{'Retry-After':'1'})
   if(fault==='offline')return req.socket.destroy()
+  if(mainnet&&path==='/sapi/v1/account/apiRestrictions'&&method==='GET')return end({enableReading:true,enableSpotAndMarginTrading:true,enableFutures:true,enableWithdrawals:false,enableInternalTransfer:false,permitsUniversalTransfer:false,enableMargin:false})
   if(path.startsWith('/api/v3/'))return spot.handle(path.slice(8),method,q,{skew,stale,fault,clear:()=>fault='',resetStale:()=>stale=false,drop:()=>req.socket.destroy()},end)
   if(method==='GET'){
    if(path==='/fapi/v1/time')return end({serverTime:now+skew})
@@ -128,7 +137,7 @@ server.listen(0,'127.0.0.1',()=>{
  // Auth material is random per process and handed to the synthetic native helper via pipe only.
  createInterface({input:process.stdin}).on('line',line=>{
   const p=JSON.parse(line)
-  if(p.op==='fixture')return answer({api:key,secret})
+  if(p.op==='fixture')return answer(mainnet?{api:key,seed:signing.privateKey.export({format:'der',type:'pkcs8'}).subarray(-32).toString('base64')}:{api:key,secret})
   spot.control(p.op)
   if(p.op==='trigger')trigger()
   if(p.op==='dropStop')for(const o of algos.values())if(conditional(o))o.algoStatus='CANCELED'

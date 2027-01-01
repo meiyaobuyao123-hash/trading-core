@@ -10,7 +10,7 @@ type Terms={orderType?:OrderType;tif?:'IOC'|'GTC'}
 export type Grant=Terms & {
  strategy:string;version:number;hash:string;platform:Platform;environment:Environment;
  account:string;market:Market;symbol:string;side:'buy'|'sell';capital:string;single:string;
- wholeStop?:true;upperGuard?:string;leverage:number;stop?:string;takeProfit?:string;deviation:string;expires:number;purpose:Activity[];kind:string
+ local?:true;wholeStop?:true;upperGuard?:string;leverage:number;stop?:string;takeProfit?:string;deviation:string;expires:number;purpose:Activity[];kind:string
 }
 export type Intent=Pick<Grant,'strategy'|'version'|'symbol'|'side'> & Terms & {
  purpose:Activity;qty:string;price:string;level:number;round:number;attempt:number;target?:string
@@ -49,9 +49,11 @@ export function shape(value:object,allowed:string){
  ensure(value&&!Array.isArray(value)&&typeof value==='object'&&Object.keys(value).every(k=>allowed.split(' ').includes(k)),'未授权字段')
 }
 export function validateGrant(g:Grant,now:number){
- shape(g,'strategy version hash platform environment account market symbol side capital single leverage stop deviation expires purpose kind orderType tif takeProfit wholeStop upperGuard')
- if(g.wholeStop!==undefined)ensure(g.wholeStop===true&&g.market==='perp'&&g.environment==='demo'&&['grid','dca'].includes(g.kind)&&['hyperliquid','binance','okx'].includes(g.platform)&&g.stop,'仅模拟永续网格与补仓支持整仓止损')
- if(g.upperGuard!==undefined)ensure(g.wholeStop&&g.kind==='grid'&&g.platform==='binance'&&g.side==='buy'&&number(g.upperGuard).gt(number(g.stop)),'中性网格需要双侧整仓保护')
+ shape(g,'strategy version hash platform environment account market symbol side capital single leverage stop deviation expires purpose kind orderType tif takeProfit local wholeStop upperGuard')
+ if(g.local!==undefined)ensure(g.local===true&&['grid','dca'].includes(g.kind),'本机价格触发仅适用于网格和补仓')
+ if(g.environment==='live'&&['grid','dca'].includes(g.kind))ensure(g.local,'实盘不得预挂开仓单')
+ if(g.wholeStop!==undefined)ensure(g.wholeStop===true&&g.market==='perp'&&['grid','dca'].includes(g.kind)&&['hyperliquid','binance','okx'].includes(g.platform)&&g.stop,'仅永续网格与补仓支持整仓止损')
+ if(g.upperGuard!==undefined)ensure(g.wholeStop&&g.kind==='grid'&&(g.local||g.platform==='binance')&&g.side==='buy'&&number(g.upperGuard).gt(number(g.stop)),'中性网格需要双侧整仓保护')
  if(g.orderType!==undefined)ensure(['market','limit'].includes(g.orderType)&&g.tif===(g.orderType==='market'?'IOC':'GTC'),'订单类型和期限不匹配')
  else ensure(g.tif===undefined,'缺少订单类型')
  if(g.takeProfit!==undefined)number(g.takeProfit)
@@ -78,7 +80,7 @@ export function reviewLevels(side:Grant['side'],tick:string,stop:string,takeProf
  const round=(v:string,up:boolean)=>number(v).div(number(tick)).toDP(0,up?D.ROUND_UP:D.ROUND_DOWN).mul(tick).toFixed()
  return {stop:round(stop,side==='buy'),...(takeProfit?{takeProfit:round(takeProfit,side==='sell')}:{})}
 }
-export const resting=(g:Grant,i:Intent)=>i.tif==='GTC'||i.orderType==='limit'||i.orderType==='takeProfit'||(!i.orderType&&g.kind==='grid')
+export const resting=(g:Grant,i:Intent)=>i.tif==='GTC'||(i.orderType==='limit'&&i.tif!=='IOC')||i.orderType==='takeProfit'||(!i.orderType&&g.kind==='grid')
 export function checkIntent(g:Grant,i:Intent){
  shape(i,'strategy version symbol side purpose qty price level round attempt target orderType tif')
  ensure(g.version===i.version&&g.strategy===i.strategy&&g.symbol===i.symbol&&g.purpose.includes(i.purpose),'请求不在授权范围')

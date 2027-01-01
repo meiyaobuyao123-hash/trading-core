@@ -1,3 +1,5 @@
+import {readingWindow} from './read-window.js'
+import {trialJournal} from './trial-recovery.js'
 import {exitSummary,ReversedPosition} from './exit.js'
 import {createHash} from 'node:crypto'
 import D from 'decimal.js'
@@ -10,14 +12,6 @@ import {spotChannel} from './binance-spot.js'
 import {Binance} from './binance.js'
 import {direct,quantize,route,type Wire} from './transport.js'
 
-const demo='https://demo-fapi.binance.com'
-// Only the public reader sees quotes. It never receives authentication headers.
-async function publicData(wire:Wire,path:string,pair?:string){
- const url=route(demo,path,'GET',['GET /fapi/v1/time','GET /fapi/v1/exchangeInfo','GET /fapi/v1/ticker/24hr','GET /fapi/v1/premiumIndex'])
- const r=await wire({url:url+(pair?'?symbol='+pair:''),headers:{},method:'GET'},AbortSignal.timeout(4000))
- ensure(r.status===200&&r.body&&(!pair||r.body.symbol===pair),'行情或交易规则未取得')
- return r.body
-}
 type Contract={symbol:string;tick:string;step:string;floor:string;minQty:string;maxQty:string;at:number;orderTypes:string[];windows:Record<string,number>}
 function contract(x:any,symbol:string,at:number):Contract{
  const c=x.symbols.find((v:any)=>v.symbol===symbol)
@@ -38,12 +32,24 @@ function minimumQty(c:Contract,price:string){
  return D.max(c.minQty,lots.mul(c.step)).toFixed()
 }
 type Step=Parameters<TrialPort['run']>[0]
-export function futuresChannel(input:Record<string,string>,db:Ledger,wire:Wire=direct){
- shape(input,'api secret')
- for(const v of [input.api,input.secret])ensure(typeof v==='string'&&/^[!-~]{8,4096}$/.test(v),'请检查模拟账户凭证')
- const account=createHash('sha256').update('binance/demo/'+input.api).digest('hex').slice(0,32)
- const identity={platform:'binance',environment:'demo',account} as const
- const secret=Buffer.from(input.secret)
+export function futuresChannel(input:Record<string,string>,db:Ledger,wire:Wire=direct,environment:'demo'|'live'='demo'){
+ ensure(['demo','live'].includes(environment))
+ wire=readingWindow(wire)
+ const demo=environment==='live'?'https://fapi.binance.com':'https://demo-fapi.binance.com'
+// Only the public reader sees quotes. It never receives authentication headers.
+async function publicData(wire:Wire,path:string,pair?:string){
+ const url=route(demo,path,'GET',['GET /fapi/v1/time','GET /fapi/v1/exchangeInfo','GET /fapi/v1/ticker/24hr','GET /fapi/v1/premiumIndex'])
+ const r=await wire({url:url+(pair?'?symbol='+pair:''),headers:{},method:'GET'},AbortSignal.timeout(4000))
+ ensure(r.status===200&&r.body&&(!pair||r.body.symbol===pair),'行情或交易规则未取得')
+ return r.body
+}
+
+ shape(input,environment==='demo'?'api secret':'api seed')
+ for(const v of [input.api,environment==='demo'?input.secret:input.seed])ensure(typeof v==='string'&&/^[!-~]{8,4096}$/.test(v),'请检查模拟账户凭证')
+ const account=createHash('sha256').update('binance/'+environment+'/'+input.api).digest('hex').slice(0,32)
+ const identity={platform:'binance',environment,account} as const
+ const secret=environment==='live'?Buffer.from(input.seed,'base64'):Buffer.from(input.secret)
+ ensure(environment==='demo'||secret.length===32,'签名材料格式错误')
  let api=input.api,table:any,at=0,fetching:Promise<void>|undefined
  const venues=new Map<string,{client:Binance;info:Contract}>()
  const trialOrders=new Map<string,Order>()
@@ -51,7 +57,7 @@ export function futuresChannel(input:Record<string,string>,db:Ledger,wire:Wire=d
   ensure(g.market==='perp'&&g.environment===identity.environment&&g.platform===identity.platform&&g.account===account&&/^[A-Z0-9]{2,20}$/.test(g.symbol),'平台或合约不匹配')
   ensure(api,'已停用')
   const pair=g.symbol+'USDT'
-  if(!table||Date.now()-at>=3600000||Date.now()<at){
+  if(!table||Date.now()-at>=60000||Date.now()<at){
    fetching??=publicData(wire,'/fapi/v1/exchangeInfo').then(x=>{table=x;at=Date.now()}).finally(()=>{fetching=undefined})
    await fetching
   }
@@ -59,7 +65,7 @@ export function futuresChannel(input:Record<string,string>,db:Ledger,wire:Wire=d
   if(cached?.info.at===at)return cached
   const info=contract(table,pair,at)
   const win=info.windows
-  const config={live:false,secret:Buffer.from(secret),api,pair,grid:info.tick,orderTypes:info.orderTypes,windows:win,
+  const config={live:environment==='live',secret:Buffer.from(secret),api,pair,grid:info.tick,orderTypes:info.orderTypes,windows:win,
    maxWeight:win['used-weight-1m'],maxOrders:win['order-count-10s']??win['order-count-1m']}
   const c:Binance=new Binance({
    time:Date.now,target:id=>{const t=trialOrders.get(id)??db.find(id);ensure(t);return t},
@@ -92,7 +98,7 @@ export function futuresChannel(input:Record<string,string>,db:Ledger,wire:Wire=d
   venues.set(pair,result)
   return result
  }
- const spot=spotChannel(input,account,db,wire)
+ const spot=spotChannel(input,account,db,wire,environment)
  const venue:Venue={
   snapshot:async g=>g.market==='spot'?spot.api.snapshot(g):(await client(g)).client.snapshot(g),
   position:async g=>g.market==='spot'?spot.api.position(g):(await client(g)).client.position(g),
@@ -129,7 +135,7 @@ export function futuresChannel(input:Record<string,string>,db:Ledger,wire:Wire=d
     const id=v.clientAlgoId??v.clientOrderId
     if(typeof id!=='string'||trialOrders.has(id))return []
     const opening=!v.clientAlgoId&&v.type==='LIMIT'&&v.reduceOnly===false&&!v.closePosition&&(g.upperGuard||v.side===g.side.toUpperCase())
-    return [opening?id:{ref:id}]
+    return [opening&&(!db.find(id)||+v.executedQty===0)?id:{ref:id}]
    })
   },
   cancelOrphan:async(g,id)=>{
@@ -143,7 +149,8 @@ export function futuresChannel(input:Record<string,string>,db:Ledger,wire:Wire=d
   leverage:1,kind:'single',capital:'0',single:'0',deviation:'0',purpose:['open','reduce','cancel','protect'],expires:0}
  let sample:{qty:string;entry:string;stop:string;away:string}|undefined,held='0'
  let post:Order|undefined,protection:Order|undefined
- const port:TrialPort={
+ const journal=trialJournal(db,g,venue,trialOrders,Date.now)
+ const port:TrialPort={recover:journal.recover,
   account:identity,check:async()=>{await client(g);ensure(number(await venue.position(g),true).eq(0),'请先清理试单标的的持仓')},
   quote:async()=>{
    const {info}=await client(g),s=await venue.snapshot(g)
@@ -161,9 +168,7 @@ export function futuresChannel(input:Record<string,string>,db:Ledger,wire:Wire=d
    const put=async(i:Partial<Intent>,leg:number)=>{
     const intent:Intent={strategy:ref,symbol:g.symbol,version:1,level:leg,round:0,attempt:0,purpose:'open',price:sample!.entry,qty:sample!.qty,side:'buy',...i}
     const row:Order={intent,...identifiers(grant,intent),stamp:Date.now(),nonce:Date.now(),response:initial('sent')}
-    trialOrders.set(row.id,row)
-    row.response=await venue.place(grant,row,AbortSignal.timeout(4500))
-    return row
+    return journal.submit(grant,row)
    }
    if(step==='post'){
     await venue.isolate!(g)

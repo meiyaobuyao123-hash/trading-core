@@ -1,4 +1,4 @@
-import {DecisionDialog,DiagnosticExport,TradeSettings,PlatformRecords,type TradeClient} from './trade.js'
+import {switchToLive,type Decision as ModeDecision,DecisionDialog,DiagnosticExport,TradeSettings,PlatformRecords,type TradeClient} from './trade.js'
 import {Pick} from './ticket.js'
 import {Connections,Mark} from './connections.js'
 import type {SourceId} from '../../core/src/registry.js'
@@ -23,6 +23,7 @@ export interface AgentRect { x:number; y:number; width:number; height:number }
 export interface ShellOptions {
   trade?:TradeClient;
   authorization?:LicenseClient;
+  sleepPreference?:(hold?:boolean)=>Promise<boolean>
   noticeMode?:(mode?:number)=>Promise<number>;
   testNotification?:()=>Promise<void>;
   shellAction?:(action:'ready'|'hide'|'exit')=>Promise<void>;
@@ -273,6 +274,7 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
   const [picker,setPicker]=useState(false)
   const [chosen,choose]=useState<SourceId|null>(null)
   const [paperAssets,showPaper]=useState(true)
+  const [liveReady,readyLive]=useState(false),[real,setReal]=useState(false),[question,askLive]=useState<ModeDecision>()
   const [demoReady,readyDemo]=useState(false)
   const [demoSelected,selectDemo]=useState<boolean>()
   useEffect(()=>{
@@ -285,7 +287,7 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
     window.addEventListener('ma:winddown',restrict)
     return ()=>window.removeEventListener('ma:winddown',restrict)
   },[])
-  const platformView=!!options.trade&&(demoReady||protect==='platform')&&demoSelected!==false
+  const platformView=!!options.trade&&(demoReady||real&&liveReady||protect==='platform')&&demoSelected!==false
   useEffect(()=>{
     let active=true
     if(!options.trade||!['strategies','events','assets'].includes(page))return
@@ -294,6 +296,7 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
       try{
         const rows=await client('status')
         const bound=rows.some((r:{environments:string[]})=>r.environments.includes('demo'))
+        if(active)readyLive(rows.some((r:{environments:string[]})=>r.environments.includes('live')))
         // Keep the last known order records accessible even after a channel is disabled.
         const platformArchive=!bound&&page!=='assets'?await client('history'):null
         if(active)readyDemo(bound||!!platformArchive?.strategies?.length||!!platformArchive?.halt)
@@ -306,6 +309,8 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
   const [testNote,setNotice]=useState('')
   useEffect(()=>{const go=()=>showPaper(true);window.addEventListener('ma:paper',go);return()=>window.removeEventListener('ma:paper',go)},[])
   const modal = !!(wizard || disconnect || more || chosen);
+  const [hold,setHold]=useState(true)
+  useEffect(()=>{void options.sleepPreference?.().then(setHold).catch(()=>setNotice('未取得睡眠偏好'))},[])
   const [alertMode,setAlertMode]=useState(0)
   const [alertResult,setAlertResult]=useState('')
   const prefer=(mode?:number)=>void options.noticeMode?.(mode).then(v=>{
@@ -478,7 +483,7 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
   const [guideText,setGuideNotice34]=useState('')
   useEffect(()=>{
     const assets=()=>{showPaper(false);setEnvironment('live')}
-    const visits=()=>{setPage('events');records('事件');selectDemo(false)}
+    const visits=()=>{setPage('events');records('事件');setReal(false);selectDemo(false)}
     const connect=()=>setPage('exchanges')
     const guide=(e:Event)=>setGuideNotice34(String((e as CustomEvent).detail))
     window.addEventListener('ma:assets',assets);window.addEventListener('ma:records',visits);window.addEventListener('ma:guide',guide);window.addEventListener('ma:connections',connect)
@@ -486,9 +491,9 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
   },[])
   const [recordTab,records]=useState('事件')
   useEffect(()=>{detailTitle('')},[page,platformView])
-  const visitStrategy=(id='')=>{setFocusId(id);selectDemo(false);setPage('strategies')}
+  const visitStrategy=(id='')=>{setFocusId(id);setReal(false);selectDemo(false);setPage('strategies')}
   const openTrade=()=>{setSection('交易');setPage('settings')}
-  const pickDemo=()=>demoReady||protect==='platform'?selectDemo(true):openTrade()
+  const pickDemo=()=>{setReal(false);demoReady||protect==='platform'?selectDemo(true):openTrade()}
   const liveHint='完成代码复查后开放'
   return <div className="tc-shell ap pg" data-route={page}>
     <nav className="tc-rail rl" aria-label="主导航" inert={modal}>
@@ -506,9 +511,10 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
       {page!=='agent'&&<header className="tc-heading tb"><h1>{heading&&page==='strategies'&&!platformView?heading:nav[page][0]}</h1>
         {page==='events'&&!platformView&&<nav className="tab7">{['事件','成交','我的判断'].map(t=><button key={t} className={recordTab===t?'on':''} onClick={()=>records(t)}>{t}</button>)}</nav>}
         {(page==='strategies'||page==='events')&&<div className="s7 tc-segments" aria-label="记录环境">
-          <button className={!platformView?'on':''} aria-pressed={!platformView} onClick={()=>selectDemo(false)}>模拟盘</button>
-          <button title={demoReady?'平台模拟':'前往设置开通交易'} className={platformView?'on':''} aria-pressed={platformView} onClick={pickDemo}>平台模拟</button>
-          <button disabled title={liveHint}>实盘</button></div>}
+          <button className={!platformView?'on':''} aria-pressed={!platformView} onClick={()=>{setReal(false);selectDemo(false)}}>模拟盘</button>
+          <button title={demoReady?'平台模拟':'前往设置开通交易'} className={platformView&&!real?'on':''} aria-pressed={platformView&&!real} onClick={pickDemo}>平台模拟</button>
+          <button disabled={!liveReady} title={liveReady?'实盘，使用真实资金':liveHint} className={platformView&&real?'on':''} aria-pressed={real&&platformView} onClick={()=>{if(options.trade)void switchToLive(options.trade,askLive,()=>{setReal(true);selectDemo(true)}).catch(()=>openTrade())}}>实盘</button>
+          {question&&<DecisionDialog choice={question} onClose={()=>askLive(undefined)}/>}</div>}
         {page==='exchanges'&&<div className="s7 tc-segments" aria-label="连接类型" role="group">{['全部','加密','证券与基金'].map(v=><button className={category===v?'on':''} key={v} aria-pressed={category===v} onClick={()=>{setCategory(v);setManage('')}}>{v}</button>)}</div>}
         {page==='assets'&&<div className="s7 tc-segments"><button className={paperAssets?'on':''} aria-pressed={paperAssets} onClick={()=>showPaper(true)}>模拟盘</button><button className={!paperAssets&&environment==='test'?'on':''} aria-pressed={!paperAssets&&environment==='test'} onClick={()=>{if(!view.connections.some(c=>c.environment==='test')&&!demoReady)return openTrade();showPaper(false);setEnvironment('test')}}>平台模拟</button><button title="仅查看资产" className={!paperAssets&&environment==='live'?'on':''} aria-pressed={!paperAssets&&environment==='live'} onClick={()=>{showPaper(false);setEnvironment('live')}}>实盘</button></div>}
         <span className="sp0"/>
@@ -524,7 +530,7 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
         {page==='agent'&&options.portal?.strategy&&<Drafts readFund={extra} visit={visitStrategy} edit={()=>{pane.current?.querySelector('iframe')?.focus();options.onAgentFocus?.()}} trade={options.trade} call={options.portal.strategy} go={k=>{setPicker(false);setPage("exchanges");if(k==="ths"||k==="ht"||k==="futu")choose(k)}}/>}
         <div ref={pane} className="tc-agent" aria-hidden={page!=='agent' || modal}/>
         {page!=='agent' && <main className="tc-main" key={page}>
-          {(page==='strategies'||page==='events')&&platformView&&options.trade&&<PlatformRecords key={protect||'normal'} restricted={!!protect} go={()=>setPage('agent')} client={options.trade} events={page==='events'}/>}
+          {(page==='strategies'||page==='events')&&platformView&&options.trade&&<PlatformRecords env={real?'live':'demo'} key={String(protect)+String(real)} restricted={!!protect} go={()=>setPage('agent')} client={options.trade} events={page==='events'}/>}
           {page==='events'&&!platformView&&options.portal?.strategy&&<PaperPanel view="events" call={options.portal.strategy} tab={recordTab}/>}
           {page==='strategies'&&!platformView&&options.portal?.strategy&&<WatchPanel key={protect||'normal'} restricted={!!protect} focusId={focusId} call={options.portal.strategy} go={()=>setPage('agent')} tab={strategyTab} change={tabStrategy} heading={detailTitle} />}
           {error && !modal && <p role="alert" className="tc-error">{error}</p>}
@@ -554,6 +560,7 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
 
             {section==='通用'&&<div id="pref-通用" className="g7">
             <div className="g7 g2s">
+            {options.sleepPreference&&<section className="c7 block34"><button type="button" className="b7" role="switch" aria-checked={hold} onClick={()=>void options.sleepPreference?.(!hold).then(setHold).catch(()=>setNotice('无法保存睡眠偏好'))}>策略运行时防止自动睡眠 · {hold?'开启':'关闭'}</button><p>合上盖子、手动睡眠或没电时仍会睡眠。</p></section>}
             {options.portal?.strategy&&<PricePreferences call={options.portal.strategy}/>}
             <section className="c7 block34"><div className="sb"><h3>通知</h3>
             {options.testNotification&&<button className="b7" onClick={()=>void options.testNotification!().then(()=>setNotice('已按当前提醒方式发送。'),()=>setNotice('系统未接收通知，请检查通知权限。'))}>测试</button>}</div>

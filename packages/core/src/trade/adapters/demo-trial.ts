@@ -1,3 +1,4 @@
+import {trialJournal} from './trial-recovery.js'
 import {ensure} from '../../market/metrics.js'
 import {initial,number,identifiers,type Grant,type Order,type Rules,type Intent} from '../types.js'
 import type {Channel} from '../session.js'
@@ -6,14 +7,15 @@ import {quantize} from './transport.js'
 
 type Step=Parameters<TrialPort['run']>[0]
 function minimum(s:Rules,px:string){return number(s.minimum).div(px).div(s.step).ceil().mul(s.step).toFixed()}
-export function demoTrial(channel:Channel,trialOrders:Map<string,Order>,currency='USDT',nextNonce=Date.now){
+export function demoTrial(channel:Channel,trialOrders:Map<string,Order>,db:import('../ledger.js').Ledger,currency='USDT',nextNonce=Date.now){
  const {api:venue,platform,environment,account}=channel
  const identity={platform,environment,account}
  const g:Grant={...identity,market:'perp',strategy:'trial',side:'buy',version:1,hash:'0'.repeat(64),symbol:'ETH',
   leverage:1,kind:'single',capital:'0',single:'0',deviation:'0',purpose:['open','reduce','cancel','protect'],expires:0}
  let sample:{qty:string;entry:string;stop:string;away:string}|undefined,held='0'
  let post:Order|undefined,protection:Order|undefined
- const port:TrialPort={
+ const journal=trialJournal(db,g,venue,trialOrders,nextNonce)
+ const port:TrialPort={recover:journal.recover,
   account:identity,check:async()=>{await venue.snapshot(g);ensure(number(await venue.position(g),true).eq(0),'请先清理试单标的的持仓')},
   quote:async()=>{
    const s=await venue.snapshot(g)
@@ -31,9 +33,7 @@ export function demoTrial(channel:Channel,trialOrders:Map<string,Order>,currency
    const put=async(i:Partial<Intent>,leg:number)=>{
     const intent:Intent={strategy:ref,symbol:g.symbol,version:1,level:leg,round:0,attempt:0,purpose:'open',price:sample!.entry,qty:sample!.qty,side:'buy',...i}
     const row:Order={intent,...identifiers(grant,intent),stamp:Date.now(),nonce:nextNonce(),response:initial('sent')}
-    trialOrders.set(row.id,row)
-    row.response=await venue.place(grant,row,AbortSignal.timeout(4500))
-    return row
+    return journal.submit(grant,row)
    }
    if(step==='post'){
     if(venue.leverage)await venue.leverage(g,nextNonce());else await venue.isolate!(g)

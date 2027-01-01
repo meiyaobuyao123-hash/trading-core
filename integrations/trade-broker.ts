@@ -12,6 +12,7 @@ import {ensure} from '../packages/core/src/market/metrics.js'
 
 declare const LIVE_TRADING:boolean
 declare const LOCAL_BINANCE_FIXTURE:string
+declare const ISOLATED_MAINNET_MOCK:boolean
 process.umask(0o077)
 if(process.execArgv.length||process.argv.length!==3||!fstatSync(0).isFIFO()||!fstatSync(1).isFIFO())process.exit(64)
 const emit=(x:unknown)=>process.stdout.write(JSON.stringify(x)+'\n')
@@ -19,20 +20,26 @@ const fifo=(n:number)=>{try{return fstatSync(n).isFIFO()}catch{return false}}
 const demo=LIVE_TRADING&&fifo(14)&&fifo(15)
 const vault=demo?new Socket({fd:14,readable:true,writable:false}):undefined
 const db=new Ledger(process.argv[2])
-const app=new Session(db,LIVE_TRADING&&LIVE_REVIEWED,(ref,message)=>emit({event:'notice',ref,message}),demo)
+const allowLive=LIVE_TRADING&&(LIVE_REVIEWED||typeof LOCAL_BINANCE_FIXTURE!=='undefined'&&typeof ISOLATED_MAINNET_MOCK!=='undefined'&&ISOLATED_MAINNET_MOCK)
+const app=new Session(db,allowLive,(ref,message)=>{
+ const real=db.active().some(g=>g.environment==='live'&&(ref===g.strategy||ref===g.account||ref==='license'))
+ emit({event:'notice',ref,message:(real?'实盘，使用真实资金 · ':'')+message})
+},demo)
 let wire:Wire=direct
 if(typeof LOCAL_BINANCE_FIXTURE!=='undefined'){
  const base=LOCAL_BINANCE_FIXTURE
  ensure(/^http:\/\/127\.0\.0\.1:[1-9]\d{3,4}$/.test(base))
  wire=(r,s)=>{
   const u=new URL(r.url)
-  ensure(u.origin==='https://demo-fapi.binance.com'||u.origin==='https://demo-api.binance.com'||u.origin==='https://www.okx.com'||u.origin==='https://api.hyperliquid-testnet.xyz')
+  ensure(['https://fapi.binance.com','https://api.binance.com','https://api.hyperliquid.xyz'].includes(u.origin)||u.origin==='https://demo-fapi.binance.com'||u.origin==='https://demo-api.binance.com'||u.origin==='https://www.okx.com'||u.origin==='https://api.hyperliquid-testnet.xyz')
   return direct({...r,url:base+u.pathname+u.search},s)
  }
 }
 const diagnostics=new Diagnostics(db)
 wire=diagnostics.observe(wire)
-const connections={binance:new DesktopTrading(app,db,wire),okx:new DesktopTrading(app,db,wire,'okx'),hyperliquid:new DesktopTrading(app,db,wire,'hyperliquid')}
+const connections=new Map<string,DesktopTrading>()
+for(const platform of ['binance','okx','hyperliquid'] as const)for(const env of ['demo','live'] as const)
+ connections.set(platform+'/'+env,new DesktopTrading(app,db,wire,platform,env))
 let exchange=false
 async function receive(desktop:DesktopTrading,restore:boolean){
  ensure(vault&&!exchange,'正在处理凭证')
@@ -52,7 +59,7 @@ async function receive(desktop:DesktopTrading,restore:boolean){
   })
   try{
    const value=JSON.parse(data.toString())
-   if(!restore&&desktop===connections.hyperliquid){
+   if(!restore&&desktop.platform==='hyperliquid'){
     const bytes=Buffer.from(value.seed,'base64')
     try{ensure(bytes.length===32);const publicId=address(bytes);ensure(writeSync(15,publicId)===42)}
     finally{bytes.fill(0)}
@@ -82,12 +89,20 @@ async function dispatchOne(line:string){
   ensure(Number.isSafeInteger(x.seq)&&x.seq>0)
   seq=x.seq
   let data
-  if(['status','orders','ticket','wake','programNext','programSend'].includes(x.op))data=await app.control({op:x.op,value:x.value})
+  if(x.op==='sleepStatus'){
+   const running=db.active()
+   data={hold:running.some(g=>!!g.local||g.kind!=='single'||!!db.get('local/'+g.strategy)),
+    exposed:running.some(g=>g.environment==='live'),fills:running.filter(g=>g.environment==='live').flatMap(g=>db.rows(g.strategy)
+     .filter(o=>Number(o.response.filled)>0).map(o=>({symbol:g.symbol,id:o.id,qty:o.response.filled}))).slice(-50)}
+  }
+  else if(['status','orders','ticket','wake','programNext','programSend'].includes(x.op))data=await app.control({op:x.op,value:x.value})
   else{
    ensure(demo&&x.op==='desktop')
-   const {op,body,platform='binance'}=x.value
+   const {op,body,platform='binance',environment='demo'}=x.value
    ensure(platform==='binance'||platform==='okx'||platform==='hyperliquid')
-   const desktop=connections[platform as keyof typeof connections]
+   ensure(environment==='demo'||environment==='live'&&allowLive)
+   const desktop=connections.get(platform+'/'+environment)
+   ensure(desktop)
    if(op==='diagnostics')data=diagnostics.page(body?.before)
    else if(op==='load'||op==='authorize')data=await receive(desktop,op==='load')
    else{
@@ -98,6 +113,7 @@ async function dispatchOne(line:string){
   emit({seq,data})
  }catch(e){
   const reason=context.getStore()?.reason
+  if(e instanceof Error&&/^(?:总投入|单笔|杠杆|策略数|当日亏损) [0-9.]+，上限 [0-9.]+，请去修改限额$|^紧急：(binance|hyperliquid|okx) ETH 买入 [0-9.]+，试单收尾未确认，请再次处理或到平台核对$/.test(e.message))return void emit({seq,error:e.message})
   emit({seq,error:reason?codes[reason]:e instanceof Error&&/^[\u4e00-\u9fff，。、：]{2,48}$/.test(e.message)?e.message:'交易请求已拒绝'})}
 }
 let buffer=''

@@ -12,7 +12,7 @@ const u=(n,len=32)=>Buffer.from(BigInt(n).toString(16).padStart(len*2,'0'),'hex'
 const domain=digest(digest('EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)'),digest('Exchange'),digest('1'),u(1337),u(0))
 function signer({signature:s,action,nonce,expiresAfter}){
  const link=digest(encode(action),u(nonce,8),Buffer.alloc(2),u(expiresAfter,8))
- const msg=digest(Buffer.of(25,1),domain,digest(digest('Agent(string source,bytes32 connectionId)'),digest('b'),link))
+ const msg=digest(Buffer.of(25,1),domain,digest(digest('Agent(string source,bytes32 connectionId)'),digest(mainnet?'a':'b'),link))
  const compact=Buffer.from(s.r.slice(2)+s.s.slice(2),'hex')
  const pub=secp256k1.Signature.fromBytes(compact).addRecoveryBit(s.v-27).recoverPublicKey(msg)
  return '0x'+digest(pub.toBytes(false).slice(1)).subarray(-20).toString('hex')
@@ -35,6 +35,9 @@ function fill(x,px,part=false){
  x.status=part?(o.tif==='Ioc'?'canceled':'open'):'filled'
  return {filled:{totalSz:qty.toFixed(),avgPx:String(px),oid:o.oid}}
 }
+import {windowBudget} from './mock-rate.mjs'
+const charge=windowBudget()
+const mainnet=process.argv.includes('--simulate-production')
 const server=createServer(async(req,res)=>{
  const send=(obj,code=200)=>{res.writeHead(code,{'Content-Type':'application/json',...(code===429?{'Retry-After':'1'}:{})});res.end(JSON.stringify(obj))}
  const result=(type,item)=>send({status:'ok',response:{type,data:{statuses:[item]}}})
@@ -42,6 +45,8 @@ const server=createServer(async(req,res)=>{
   let raw=''
   for await(const chunk of req)raw+=chunk
   const q=JSON.parse(raw),a=q.action,o=a?.orders?.[0],path=req.url,ts=now()
+  const weight=path==='/exchange'?1:q.type==='userRole'?60:['l2Book','allMids','clearinghouseState','spotClearinghouseState','orderStatus','exchangeStatus'].includes(q.type)?2:20
+  if(!charge('ip',weight+(q.type==='userFillsByTime'?Math.ceil(fills.length/20):0),1200))return send({},429)
   if(req.method!=='POST')return send({},400)
   const type=o?(o.t.trigger?'trigger':'limit'):a?.type??q.type
   events.push({path,method:req.method,when:ts,reduce:o?.r,type,spot:o?.a===asset})
@@ -59,7 +64,7 @@ const server=createServer(async(req,res)=>{
     if(q.user!==wallet)return send({role:'missing'})
     return send({role:'agent',data:{user:fixture.owner}})
    }
-   if(q.type==='l2Book')return send({coin:q.coin,time:ts+skew,levels:[[],[]]})
+   if(q.type==='l2Book')return send({coin:q.coin,time:ts+skew,levels:[[{px:String(q.coin===token?spotPrice:perpPrice)}],[{px:String(q.coin===token?spotPrice:perpPrice)}]]})
    if(q.type==='metaAndAssetCtxs')return send([{universe:[{name:'ETH',szDecimals:4,maxLeverage:25}]},[{markPx:String(perpPrice),dayNtlVlm:'55000000'}]])
    if(q.type==='spotMetaAndAssetCtxs')return send([{tokens:[{name:'USDC',index:0,szDecimals:2},{name:'UETH',index:221,szDecimals:5}],
     universe:[{index:151,name:token,tokens:[221,0]}]},[{coin:token,markPx:String(spotPrice),dayNtlVlm:'34000000'}]])
@@ -75,7 +80,9 @@ const server=createServer(async(req,res)=>{
     if(stale&&x.status==='open'&&x.order.sz!==x.order.origSz){stale=false;return send({status:'order',order:{...x,order:{...x.order,sz:x.order.origSz}}})}
     return send({status:'order',order:x})
    }
-   if(q.type==='userFills')return send([...fills].reverse())
+   if(q.type==='userAbstraction')return send('disabled')
+   if(q.type==='frontendOpenOrders')return send(live().map(x=>x.order))
+   if(q.type==='userFills'||q.type==='userFillsByTime')return send([...fills].reverse())
    return send({},400)
   }
   if(path!=='/exchange'||!wallet||signer(q)!==wallet||q.nonce<=nonce||q.expiresAfter!==q.nonce+15000||q.expiresAfter<=ts)return send({status:'err',response:'Invalid signature or nonce'})

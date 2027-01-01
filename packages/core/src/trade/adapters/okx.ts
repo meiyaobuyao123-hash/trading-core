@@ -102,7 +102,7 @@ export class Okx extends BoundVenue{
  async place(g:Grant,row:Order,signal:AbortSignal):Promise<Receipt>{
   this.check(g)
   const i=row.intent,perp=g.market==='perp',instId=this.c.symbol,expires=row.stamp+15000
-  if(i.purpose==='open'&&['grid','dca'].includes(g.kind)&&g.environment==='demo')ensure(g.wholeStop,'旧网格或补仓请核对并重新创建')
+  if(i.purpose==='open'&&['grid','dca'].includes(g.kind)&&g.market==='perp')ensure(g.wholeStop,'旧网格或补仓请核对并重新创建')
   if(i.purpose==='cancel'){
    const t=this.target(g,row),sl=t.intent.purpose==='protect'
    if(sl)ensure(t.response.external,'等待平台编号')

@@ -20,7 +20,7 @@ export function fixture(platform:Platform, dir=':memory:', restore=false){
   async snapshot(g){
    if(state.down)throw Error('simulated-offline')
    return {at:state.now,rulesAt:state.now,serverTime:state.now+state.offset,price:'10',tick:'0.01',step:'1',minimum:'10',
-    authorized:true,tradable:true,platform:g.platform,symbol:g.symbol,market:g.market,account:g.account,environment:g.environment,available:'1000',...rules}
+    authorized:true,tradable:true,platform:g.platform,symbol:g.symbol,market:g.market,account:g.account,environment:g.environment,available:'1000',volume:'55000000',...rules}
   },
   async position(){return state.qty},
   async lookup(g,row){return state.lookup??remote.get(row.id)??null},

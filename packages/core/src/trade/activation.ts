@@ -10,6 +10,7 @@ type Result={step:Step;id:string;state:'resting'|'cancelled'|'filled'|'flat';qty
 // Native-only port. No transport, method selector or credential fields in UI messages.
 export interface TrialPort{
  readonly account:Identity
+ recover?(ref:string):Promise<void>
  check():Promise<void>
  quote():Promise<Quote>
  run(step:Step,ref:string,q:Readonly<Quote>):Promise<Result>
@@ -70,17 +71,38 @@ export class Activation{
    ensure(size.eq(step==='flat'?'0':qty),'试单数量不一致')
   }
  }
+ private async recover(p:Progress){
+  if(!this.port.recover||!p.step||!['buy','protection','inspectProtection','cancelProtection','sell','flat'].includes(p.step))return false
+  this.review=undefined
+  this.checkBinding()
+  try{await this.port.recover(p.ref)}
+  catch{
+   this.persist({...p,phase:'attention'})
+   const row=this.db.get<{intent:{qty:string}}>('trial-order/'+this.id+'/ETH/'+p.ref+'/2')
+   throw Error('紧急：'+this.channel.platform+' ETH 买入 '+(row?.intent.qty??'数量待核对')+'，试单收尾未确认，请再次处理或到平台核对')
+  }
+  this.persist({phase:'waiting',ref:randomUUID()})
+  return true
+ }
+ async resumeCleanup(){
+  const p=this.progress
+  if(['attention','recorded'].includes(p.phase))await this.recover(p)
+ }
  private async serial<T>(f:()=>Promise<T>){
   ensure(!this.busy,'试单进行中')
   this.busy=true
   try{return await f()}catch(e){
    const p=this.progress
-   if(p.phase==='recorded')this.persist({...p,phase:'attention'})
+   if(p.phase==='recorded'){
+    this.persist({...p,phase:'attention'})
+    if(await this.recover(p))throw Error('试单未通过，已撤单并确认空仓，请重新试一单')
+   }
    throw e
   }finally{this.busy=false}
  }
  prepare(){
   return this.serial(async()=>{
+   await this.resumeCleanup()
    this.canStart()
    const p=this.progress
    ensure(['start','waiting','review'].includes(p.phase),'已有试单记录，请先核对')
@@ -102,7 +124,7 @@ export class Activation{
    const hash=createHash('sha256').update(JSON.stringify([this.id,p.ref,q,randomUUID()])).digest('hex')
    this.review={q,hash};this.persist({...p,phase:'review'})
    return {done:false,review:{symbol:q.symbol,cost:q.spend+' '+q.currency,loss:q.maxLoss+' '+q.currency,hash,
-    platform:this.channel.platform,environment:this.channel.environment,summary:'按平台最小金额买入，核对止损后卖出',stop:'挂出并核实后撤下'}}
+    platform:this.channel.platform,environment:this.channel.environment,summary:this.channel.environment==='live'?'使用真实资金买入约 '+q.spend+' '+q.currency+'，预计几秒内卖出，可能损失手续费和差价':'按平台最小金额买入，核对止损后卖出',stop:'挂出并核实后撤下'}}
   })
  }
  confirm(hash:string){

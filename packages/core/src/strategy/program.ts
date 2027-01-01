@@ -3,8 +3,8 @@ import D from 'decimal.js'
 import {ensure} from '../market/metrics.js'
 import type {Intent} from '../trade/types.js'
 type Fields=Record<string,any>
-import {restingMove,type Working} from './resting.js'
-export type Program={upperGuard?:string;resting?:boolean;kind:'grid'|'recurring'|'dca'|'twap'|'trailing'|'rule';size:string;total:string;cap:string;count:number;until:number;
+import {lattice,nearest,restingMove,type Working} from './resting.js'
+export type Program={local?:true;upperGuard?:string;resting?:boolean;kind:'grid'|'recurring'|'dca'|'twap'|'trailing'|'rule';size:string;total:string;cap:string;count:number;until:number;
  interval?:number;calendar?:{time:string;weekday?:number;monthDay?:number};maximum?:string;
  low?:string;high?:string;geo?:boolean;take?:number;step?:number;firstSize?:string;
  trail?:number;distance?:number;activation?:number;terms?:{above?:boolean;price?:number;time?:number}[];any?:boolean}
@@ -83,6 +83,25 @@ export function advance(t:Tick):Move{
  if(c.finished||p.until<=now||c.next>now)return state
  if(p.resting&&['grid','dca'].includes(p.kind))return restingMove(t)
  const qty=new D(t.qty)
+ if(p.local&&p.kind==='grid'){
+  const {lines,q}=lattice(p.low!,p.high!,p.count,p.total,t.leverage,t.step,t.tick,p.geo)
+  const start=c.origin??nearest(lines,t.price)
+  c.origin=start
+  let gap=c.level??start
+  while(gap>0&&px.lte(lines[gap-1]))gap--
+  while(gap<p.count&&px.gte(lines[gap+1]))gap++
+  c.level=gap
+  const held=p.upperGuard?qty:qty.mul(sign)
+  const target=q.mul(p.upperGuard?start-gap:long?p.count-gap:-gap)
+  const delta=target.minus(held)
+  if(delta.isZero())return state
+  const reduce=held.mul(delta).lt(0),buy=delta.isPositive()
+  const amount=reduce?D.min(held.abs(),delta.abs()):delta.abs()
+  if(!reduce&&((t.stop&&px.sub(t.stop).mul(sign).lte(0))||(p.upperGuard&&px.gte(p.upperGuard))))return state
+  const price=px.mul(buy?'1.005':'0.995').div(t.tick).toDP(0,buy?D.ROUND_UP:D.ROUND_DOWN).mul(t.tick)
+  ensure(amount.mod(t.step).isZero()&&(reduce||amount.mul(price).gte(t.minimum)),'网格数量不符合平台要求')
+  return {state:c,order:{strategy:t.id,version:t.rev,symbol:t.symbol,side:buy?'buy':'sell',purpose:reduce?'reduce':'open',round:c.index++,level:gap+1,attempt:0,orderType:'limit',tif:'IOC',qty:amount.toFixed(),price:price.toFixed()}}
+ }
  let action:'open'|'reduce'='open',level=0
  if(p.kind==='trailing'){
   if(!qty.gt(0))return state
@@ -128,7 +147,7 @@ export function advance(t:Tick):Move{
  const units=(action==='open'?D.min(cap,size).div(price):D.min(qty,size.div(price))).div(t.step).floor().mul(t.step)
  if(units.lte(0)||units.mul(price).lt(t.minimum))return state
  const order:Intent={strategy:t.id,version:t.rev,symbol:t.symbol,side:buy?'buy':'sell',purpose:action,round:c.index,attempt:0,level,
-  orderType:t.limitOnly?'limit':'market',tif:t.limitOnly?'GTC':'IOC',qty:units.toFixed(),price:price.toFixed()}
+  orderType:t.limitOnly||p.local?'limit':'market',tif:t.limitOnly?'GTC':'IOC',qty:units.toFixed(),price:price.toFixed()}
  if(p.kind==='recurring'){
   if(t.insufficient){
    c.shortfalls=(c.shortfalls??0)+1

@@ -21,11 +21,11 @@ export class DesktopTrading {
  private link?:Connection
  private flow?:Activation
  private reviews=new Map<string,{grant:Grant;intent:Intent|Arm;program?:Program;note?:string;deadline:number;approved?:boolean}>()
- constructor(private app:Session,private db:Ledger,private wire:Wire,private platform:keyof typeof adapters='binance'){}
- private get slot(){return 'connection/'+this.platform+'/demo'}
+ constructor(private app:Session,private db:Ledger,private wire:Wire,readonly platform:keyof typeof adapters='binance',readonly environment:'demo'|'live'='demo'){ensure(['demo','live'].includes(environment))}
+ private get slot(){return 'connection/'+this.platform+'/'+this.environment}
  state(){return this.db.get<{account:string;phase:'verified'|'ready'|'deleting'}>(this.slot)}
  async credentials(input:Record<string,string>,restore:boolean){
-  const c=adapters[this.platform](input,this.db,this.wire)
+  const c=adapters[this.platform](input,this.db,this.wire,this.environment)
   try{
    ensure(!this.link,'平台已连接')
    const old=this.state()
@@ -41,14 +41,17 @@ export class DesktopTrading {
      }
     }
     this.db.set(this.slot,{account:c.channel.account,phase:'verified'})
-    this.db.set('stop/'+this.platform+'/demo/'+c.channel.account,false)
-    this.db.set('trial/'+this.platform+'/demo/'+c.channel.account,{phase:'start',ref:crypto.randomUUID()})
+    this.db.set('stop/'+this.platform+'/'+this.environment+'/'+c.channel.account,false)
+    this.db.set('trial/'+this.platform+'/'+this.environment+'/'+c.channel.account,{phase:'start',ref:crypto.randomUUID()})
    }
    this.link=c
    if(old?.phase==='ready'){
     this.app.restore(c.channel)
     await this.app.poll(true)
-   }else if(old?.phase!=='deleting')this.flow=this.app.begin(c.channel,c.port)
+   }else if(old?.phase!=='deleting'){
+    this.flow=this.app.begin(c.channel,c.port)
+    if(restore)await this.flow.resumeCleanup().catch(()=>this.app.alertTrial(c.channel))
+   }
    return {ok:true}
   }catch(e){c.channel.destroy();this.link=undefined;throw e}
  }
@@ -76,7 +79,7 @@ export class DesktopTrading {
   }
   if(['history','manage','halt','resume'].includes(op))return this.app.control({op,value:x})
   const link=this.link
-  ensure(link&&this.state()?.account===link.channel.account,'请先开通该平台模拟')
+  ensure(link&&this.state()?.account===link.channel.account,'请先开通所选环境')
   if(op==='disable'){
    let remaining:unknown=[]
    if(this.state()?.phase==='ready')remaining=await this.app.control({op:'disable',value:link.channel})
@@ -150,7 +153,7 @@ export class DesktopTrading {
   const arm:Arm={arm:p?.kind??'',strategy:x.draft,version:x.rev,symbol:x.symbol}
   if(p?.kind==='trailing'){
    const channel=this.link!.channel
-   const rows=this.db.active().filter(g=>g.kind==='single'&&g.symbol===x.symbol&&g.market===x.market&&g.platform===this.platform&&g.environment==='demo'&&g.account===channel.account&&!this.db.getGrant(g.strategy).stopped)
+   const rows=this.db.active().filter(g=>g.kind==='single'&&g.symbol===x.symbol&&g.market===x.market&&g.platform===this.platform&&g.environment===this.environment&&g.account===channel.account&&!this.db.getGrant(g.strategy).stopped)
    ensure(rows.length===1&&rows[0].stop,'移动止损需先有一笔未结束的模拟单')
    const g=rows[0],pos=this.app.owned(g)
    ensure(pos.qty.gt(0)&&!this.app.scheduler.read(g.strategy)&&!this.db.rows(g.strategy).some(o=>o.intent.purpose==='open'&&!['filled','cancelled','expired'].includes(o.response.state)),'请先核对原持仓')
@@ -159,11 +162,11 @@ export class DesktopTrading {
    const note='移动止损 · '+(p.activation?'激活价 '+p.activation:'立即跟随')+' · 回撤 '+(p.distance??p.trail+'%')+' · 本机跟踪，只收紧，不增加持仓'
    this.reviews.clear()
    this.reviews.set(hash,{grant:g,intent:arm,program:p,note,deadline:s.at+10000})
-   return {hash,platform:this.platform,environment:'demo',symbol:g.symbol,summary:note,quantity:pos.qty.toFixed(),cost:pos.cost.toFixed(),quoteUntil:s.at+10000,stopLevel:g.stop,price:s.price,stop:g.stop,
+   return {hash,platform:this.platform,environment:this.environment,symbol:g.symbol,summary:note,quantity:pos.qty.toFixed(),cost:pos.cost.toFixed(),quoteUntil:s.at+10000,stopLevel:g.stop,price:s.price,stop:g.stop,
     loss:pos.qty.mul(number(s.price).sub(g.stop!).abs()).toFixed(),maximum:'失联时不会移动止损，原有保护按确认位置执行。'}
   }
   const capital=number(p?.total??x.amount),side=x.action==='open_short'?'sell':'buy'
-  const g:Grant={strategy:x.draft,version:x.rev,hash:'0'.repeat(64),kind:p?.kind??'single',market:spot?'spot':'perp',platform:this.platform,environment:'demo',
+  const g:Grant={strategy:x.draft,version:x.rev,hash:'0'.repeat(64),kind:p?.kind??'single',market:spot?'spot':'perp',platform:this.platform,environment:this.environment,
    account:this.link!.channel.account,symbol:x.symbol,side,capital:capital.toFixed(),single:(p?number(p.cap):capital).times(x.leverage).toFixed(),
    leverage:x.leverage,stop:x.stop||undefined,takeProfit:x.takeProfit,orderType:x.orderType,tif:x.orderType==='limit'?'GTC':'IOC',
    deviation:x.orderType==='limit'?'0.1':'0.01',expires:p?.until??Date.now()+86400000,purpose:['open','reduce','protect','cancel']}
@@ -180,7 +183,7 @@ export class DesktopTrading {
   ensure(g.stop||!g.takeProfit,'现货单独止盈尚不支持，请同时设置止损')
   if(g.stop)Object.assign(g,reviewLevels(side,s.tick,g.stop,g.takeProfit))
   if(p&&(p.kind==='dca'||p.kind==='grid')){
-   ensure(g.market==='perp','平台现货的止损锁币规则尚未验证，请使用本机模拟盘')
+   ensure(!spot||g.stop&&side==='buy'&&!p.upperGuard,'现货策略需设置买入方向和止损')
    if(p.kind==='grid'){
     const {lines,q}=lattice(p.low!,p.high!,p.count,p.total,g.leverage,s.step,s.tick,p.geo)
     ensure(lines.every((n,i)=>!i||n.sub(lines[i-1]).gt(n.add(lines[i-1]).times('0.001'))),'格间收益不足以覆盖费用')
@@ -191,15 +194,17 @@ export class DesktopTrading {
     ensure(orders.every(r=>r.qty.mul(r.price).gte(s.minimum)),'补仓金额低于平台下限')
     ensure(orders.every(r=>side==='buy'?r.price.gt(g.stop!):r.price.lt(g.stop!)),'止损位于补仓区间内，请修改止损')
    }
-   g.wholeStop=true
-   p.resting=true
+   if(!spot)g.wholeStop=true
+   delete p.local;delete p.resting
+   if(spot||g.environment==='live'||p.upperGuard&&g.platform!=='binance'){p.local=true;g.local=true}
+   else p.resting=true
    // Source and order policy are bound to this exact reviewed program in the local ledger.
    delete g.orderType;delete g.tif
    if(p.kind==='grid'){
     const {lines,q}=lattice(p.low!,p.high!,p.count,p.total,g.leverage,s.step,s.tick,p.geo)
     const anchor=lines.reduce((best,x,i)=>x.sub(s.price).abs().lt(lines[best].sub(s.price).abs())?i:best,0)
     if(p.upperGuard){
-     ensure(g.platform==='binance'&&g.side==='buy','该平台无法预挂双侧整仓止损，请使用单向网格或本机模拟盘')
+     ensure((g.local||g.platform==='binance')&&g.side==='buy','该平台无法预挂双侧整仓止损，请使用单向网格或本机模拟盘')
      g.upperGuard=quantize(p.upperGuard,s.tick,false)
      ensure(number(g.upperGuard).gt(p.high!)&&number(s.price).lt(g.upperGuard)&&number(s.price).gt(g.stop!),'行情或止损超出中性网格保护范围')
      p.upperGuard=g.upperGuard
@@ -212,6 +217,7 @@ export class DesktopTrading {
    }
   }
   validateGrant(g,Date.now())
+  this.app.preflight(g,s.volume)
   const price=x.orderType==='limit'?quantize(number(x.price).toFixed(),s.tick,side==='sell'):
    quantize(number(s.price).mul(side==='buy'?'1.005':'.995').toFixed(),s.tick,side==='buy')
   const qty=g.upperGuard&&p?lattice(p.low!,p.high!,p.count,p.total,g.leverage,s.step,s.tick,p.geo).q.toFixed():number(p?.kind==='grid'?number(p.cap).mul(x.leverage).toFixed():g.single).div(number(price).mul(s.step)).floor().mul(s.step).toFixed()
@@ -233,8 +239,8 @@ export class DesktopTrading {
   const limits=this.db.get<number[]>('limits/crypto')!
   const unit=this.platform==='hyperliquid'?' USDC':' USDT'
   const local=spot&&this.platform==='hyperliquid'
-  return {hash,note,platform:g.platform,environment:g.environment,symbol:g.symbol,quantity:qty,price,
-   capital:cost.div(x.leverage).toFixed(),reference:s.price,tolerance:x.orderType==='limit'?10:1,quoteUntil:s.at+10000,stopLevel:g.stop,remaining:this.app.demoBudget(cost.div(x.leverage).toFixed())?.remaining??null,
+  return {hash,note,localTrigger:!!g.local,platform:g.platform,environment:g.environment,symbol:g.symbol,quantity:qty,price,
+   capital:cost.div(x.leverage).toFixed(),reference:s.price,tolerance:x.orderType==='limit'?10:1,quoteUntil:s.at+10000,stopLevel:g.stop,remaining:this.app.demoBudget(cost.div(x.leverage).toFixed(),this.environment)?.remaining??null,
    stop:!g.stop?'没有止损，最多损失全部本金':(local?'本机监控，退出软件、休眠或断网时没有保护，触发价 ':spot?'现货最新成交价触发 ':'平台标记价触发 ')+g.stop,
    loss:(p?'首笔参考 ':'')+loss.toFixed()+unit+'（不含滑点及费用）',cost:cost.toFixed()+unit,summary:g.upperGuard?'中性网格会双向开仓，按净持仓判断开仓和减仓。多仓止损 '+g.stop+'，空仓止损 '+g.upperGuard:spot?'现货买入 '+qty+'，保护数量按实际到账扣费后计算':(side==='buy'?'开多':'开空')+' '+qty+'，'+x.leverage+' 倍逐仓',
    takeProfit:g.takeProfit,warning:cost.gt(limits[0])||x.leverage>limits[3]?'按你的实盘限额会被拒绝':'',maximum:spot?'极端情况下可能损失全部买入本金和费用':'极端情况下可能损失全部逐仓本金和费用'}

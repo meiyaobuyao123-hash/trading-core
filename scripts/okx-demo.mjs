@@ -38,6 +38,9 @@ function trigger(tp){
   Object.assign(a,{state:'effective',ordIdList:[child.ordId],ordId:child.ordId})
  }
 }
+import {windowBudget} from './mock-rate.mjs'
+const charge=windowBudget()
+const mainnet=process.argv.includes('--simulate-production')
 const server=createServer(async(req,res)=>{
  const send=(data=[],code='0',http=200)=>{
   res.writeHead(http,{'Content-Type':'application/json',...(http===429?{'Retry-After':'1'}:{})})
@@ -50,9 +53,11 @@ const server=createServer(async(req,res)=>{
   for await(const b of req)raw+=b
   const args=raw?JSON.parse(raw):Object.fromEntries(url.searchParams),q=Array.isArray(args)?args[0]:args
   const area=path.slice(8),pub=/^(public|market)\//.test(area)
+  const ceiling={'account/balance':10,'account/positions':10,'trade/order':60,'trade/order-algo':20,'trade/orders-pending':60,'trade/orders-algo-pending':20,'trade/fills':60,'market/tickers':20,'market/ticker':20,'public/time':10,'public/instruments':20}[area]
+  if(ceiling&&!charge(m+area,1,ceiling,2000))return send([],'50011',429)
   const now=clock()
   events.push({path,method:m,type:q.ordType,side:q.side,when:now,reduce:q.reduceOnly===true,spot:q.instId===spot})
-  if(h['x-simulated-trading']!=='1'||pub&&h['ok-access-key'])return send([],'50101',401)
+  if((mainnet?h['x-simulated-trading']!==undefined:h['x-simulated-trading']!=='1')||pub&&h['ok-access-key'])return send([],'50101',401)
   if(!pub){
    const stamp=h['ok-access-timestamp']
    const sig=createHmac('sha256',fixture.secret).update(stamp+m+req.url+raw).digest('base64')
@@ -72,6 +77,8 @@ const server=createServer(async(req,res)=>{
    if(area==='account/config')return send({perm:'read_only,trade',posMode:'net_mode',acctLv:'2'})
    if(area==='account/trade-fee')return send({taker:'-0.001'})
    if(area==='account/balance')return send({totalEq:cash.toFixed(),details:[{ccy:'USDT',availBal:fault==='low'?'0':cash.toFixed()},{ccy:'ETH',availBal:eth.sub(locked()).toFixed(),cashBal:eth.toFixed(),frozenBal:locked().toFixed()}]})
+   if(area==='trade/orders-pending')return send(open().filter(r=>r.instId===q.instId))
+   if(area==='trade/orders-algo-pending')return send(guards().filter(r=>r.instId===q.instId))
    if(area==='trade/fills')return send(allOrders().filter(r=>r.instId===q.instId&&+r.accFillSz>0).map(r=>({
     instId:r.instId,side:r.side,ordId:r.ordId,fillPx:r.avgPx,fillSz:r.accFillSz,ts:r.fillTime,fee:r.fee,feeCcy:r.feeCcy})))
    if(area==='account/positions')return send(pos.eq(0)?[]:[{instId:perp,posSide:'net',mgnMode:'isolated',pos:pos.toFixed()}])

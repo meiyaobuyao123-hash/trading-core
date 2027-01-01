@@ -25,6 +25,7 @@ export class Session{
  private channels=new Map<string,Channel>()
  private broker:TradeBroker
  readonly scheduler:Scheduler
+ private lastFull=new Map<string,{at:number;count:number}>()
  private polling=false
  private shutdown=new AbortController()
  private recovering=new Set<Promise<void>>()
@@ -66,7 +67,7 @@ export class Session{
    venue:g=>{const c=this.channels.get(binding(g));ensure(c,'尚未开通');return c.api},
    notify,wait:ms=>sleep(ms,undefined,{signal:this.shutdown.signal})
   },live)
-  this.scheduler=new Scheduler(db,this.broker,g=>this.channels.get(binding(g))?.api,g=>this.valid(g.platform)&&!this.stale&&!this.failed.has(this.scope(g))&&!db.get('stop/'+binding(g)),notify)
+  this.scheduler=new Scheduler(db,this.broker,g=>this.channels.get(binding(g))?.api,g=>this.valid(g.platform)&&!this.stale&&!this.failed.has(this.scope(g))&&!db.get('stop/'+binding(g)),notify,id=>{this.lastFull.delete(id);this.next=0})
  }
  // Only a verified adapter on the separate credential pipe can install a binding.
  begin(channel:Channel,port:TrialPort){
@@ -110,7 +111,19 @@ export class Session{
     const id=g.strategy
     jobs.push((async()=>{
      if(this.reducing())this.db.stop(id)
-     try{return await this.broker.reconcile(id)}
+     try{
+      const last=this.lastFull.get(id),rows=this.db.rows(id)
+      if(!force&&!this.stale&&!this.reducing()&&last&&last.count===rows.length&&now>=last.at&&now-last.at<15000&&
+       !this.failed.has(this.scope(g))&&!this.db.get('local/'+id)&&!this.db.get('review/'+this.scope(g))&&
+       !rows.some(x=>!closed(x.response.state)&&x.response.state!=='pending')&&['binance','okx','hyperliquid'].includes(g.platform)){
+       const held=await this.channels.get(binding(g))!.api.position(g).catch(()=>null)
+       if(held!=null&&new D(held).eq(this.broker.position(g).qty))return true
+      }
+      const matched=await this.broker.reconcile(id)
+      if(matched)this.lastFull.set(id,{at:now,count:this.db.rows(id).length})
+      else this.lastFull.delete(id)
+      return matched
+     }
      finally{if(this.reducing()&&!(await this.windDown(g))&&!this.db.ended(id)){failed.add(this.scope(g));ok=false}}
     })().then(result=>{
      if(!result){ok=false;failed.add(this.scope(g))}
@@ -124,7 +137,7 @@ export class Session{
     }))
    }
    await Promise.all(jobs)
-   this.checked=Date.now();this.next=this.checked+(this.db.active().some(h=>this.db.rows(h.strategy).some(o=>o.response.state==='unknown'))?1000:pending?2000:30000);this.failed=failed;this.stale=false;return ok
+   this.checked=Date.now();this.next=this.checked+(this.db.active().some(h=>this.db.rows(h.strategy).some(o=>o.response.state==='unknown'))?1000:pending||this.db.active().length?3000:30000);this.failed=failed;this.stale=false;return ok
   }finally{this.polling=false}
  }
  // Called exclusively by the intent dispatcher. There is no command selector here.
@@ -140,25 +153,25 @@ export class Session{
    this.recovering.add(recovery)
    void recovery.then(()=>this.recovering.delete(recovery))
   }
-  this.next=0
+  this.lastFull.delete(x.strategy);this.next=0
   return result
  }
  // A private UI estimate. Never use it as an available balance or for authorization.
- demoBudget(additional='0'){
+ demoBudget(additional='0',environment:Environment='demo'){
   if(this.unavailable.size)return null
   try{
    const byVenue:Partial<Record<Platform,string>>={}
    let used=new D(0)
    for(const g of this.db.active()){
-    if(g.environment!=='demo'||group(g)!=='crypto')continue
+    if(g.environment!==environment||group(g)!=='crypto')continue
     const pos=this.broker.position(g)
     const amount=pos.cost.add(pos.reserved).div(g.leverage)
     byVenue[g.platform]=amount.add(byVenue[g.platform]??0).toFixed()
     used=used.add(amount)
    }
-   const loss=this.db.db.prepare('SELECT loss FROM daily WHERE day=? AND bucket=?').get(day(Date.now(),'crypto'),'crypto/demo')
+   const loss=this.db.db.prepare('SELECT loss FROM daily WHERE day=? AND bucket=?').get(day(Date.now(),'crypto'),'crypto/'+environment)
    let lifetime=new D(0)
-   const history=this.db.db.prepare('SELECT day,loss FROM daily WHERE bucket=? ORDER BY day').all('crypto/demo')
+   const history=this.db.db.prepare('SELECT day,loss FROM daily WHERE bucket=? ORDER BY day').all('crypto/'+environment)
    const curveDays=history.slice(-30).map(row=>String(row.day))
    const curve=history.map(row=>{
     lifetime=lifetime.sub(String(row.loss))
@@ -169,19 +182,38 @@ export class Session{
     remaining:limit===undefined?null:new D(limit).sub(used).sub(additional).toFixed()}
   }catch{return null}
  }
+ alertTrial(c:Identity){this.notify('trial','紧急：'+c.platform+' '+c.environment+' ETH 试单买入后收尾未确认，请再次处理或到平台核对')}
+ preflight(g:Grant,volume?:string){
+  if(group(g)!=='crypto')return
+  const caps=this.db.get<number[]>('limits/crypto')
+  if(!caps){ensure(g.environment==='demo','请先保存实盘限额');return}
+  const budget=this.demoBudget('0',g.environment)
+  if(!budget){ensure(g.environment==='demo','未核实账户占用');return}
+  const checks:[string,D,number][]=[
+   ['总投入',new D(budget.used).plus(g.capital),caps[1]],['单笔',new D(g.single),caps[0]],['杠杆',new D(g.leverage),caps[3]],
+   ['策略数',new D(this.db.active().filter(h=>h.environment===g.environment&&group(h)==='crypto').length+1),caps[4]]]
+  if(caps[2]>0&&new D(budget.pnl).negated().gte(caps[2]))checks.unshift(['当日亏损',new D(budget.pnl).negated(),caps[2]])
+  const bad=checks.find(([name,used,limit])=>name==='当日亏损'||used.gt(limit))
+  if(bad){
+   if(g.environment==='live')throw Error(bad[0]+' '+bad[1].toFixed()+'，上限 '+bad[2]+'，请去修改限额')
+   this.notify(g.strategy,'模拟提醒：'+bad[0]+'超过实盘限额')
+  }
+  if(g.environment==='live')ensure(volume&&new D(volume).gte(10000000),'未取得成交额或成交额不足')
+ }
  summary(){
   return venues.map(platform=>{
    const supported=this.demo&&['binance','okx','hyperliquid'].includes(platform)
    const phase=this.db.get<{phase:string}>('connection/'+platform+'/demo')?.phase
    const bound=[...this.channels.values()].filter(c=>c.platform===platform&&!this.db.get('stop/'+binding(c)))
-   return {platform,...(supported&&['verified','deleting'].includes(phase??'')?{phase}:{}),
-    ready:(supported&&!bound.length?['demo']:[]) as Environment[],environments:bound.map(c=>c.environment)}
+   const livePhase=this.live&&supported?this.db.get<{phase:string}>('connection/'+platform+'/live')?.phase:undefined
+   return {platform,...(livePhase&&['verified','deleting'].includes(livePhase)?{livePhase}:{}),...(supported&&['verified','deleting'].includes(phase??'')?{phase}:{}),
+    ready:(supported?(['demo',...(this.live?['live']:[])] as Environment[]).filter(e=>!bound.some(c=>c.environment===e)):[]),environments:bound.map(c=>c.environment)}
   })
  }
  valid(platform:Platform='binance'){return this.licence.state()==='ACTIVE'&&(platform!=='binance'||this.licence.module('binance'))}
  restore(channel:Channel){
   const k=binding(channel)
-  ensure(channel.environment==='demo'&&this.db.get<{phase:string}>('trial/'+k)?.phase==='done'&&!this.db.get('stop/'+k),'本机开通记录不一致')
+  ensure((channel.environment==='demo'||channel.environment==='live'&&this.live)&&this.db.get<{phase:string}>('trial/'+k)?.phase==='done'&&!this.db.get('stop/'+k),'本机开通记录不一致')
   this.channels.set(k,channel);this.stale=true
  }
  cancelTrial(channel:Channel){this.trials.delete(binding(channel));channel.destroy()}
@@ -204,7 +236,7 @@ export class Session{
    }
    case 'status':return this.summary()
    case 'orders':ensure(typeof x.value==='string','策略编号无效');return this.orders(x.value).slice(-20)
-   case 'programNext':return this.demo&&!this.polling?this.scheduler.next():null
+   case 'programNext':return this.demo&&!this.polling?this.scheduler.next((x.value as {visited?:string[]}|null)?.visited):null
    case 'programSend':{
     const v=x.value as any
     shape(v,'ref move')
@@ -222,8 +254,8 @@ export class Session{
     return this.broker.manage(p.strategy,p.op,p.value)
    }
    case 'halt':return this.broker.halt()
-   case 'resume':ensure(this.valid()&&await this.poll(true),'请先核对');this.db.set('halt',false);return true
-   case 'history':return {budget:this.demoBudget(),unverified:this.unavailable.size>0,halt:this.db.get('halt')===true,strategies:this.db.grants().reverse().map(g=>({
+   case 'resume':ensure(this.licence.state()==='ACTIVE'&&await this.poll(true),'请先核对');this.db.set('halt',false);return true
+   case 'history':return {budget:this.demoBudget(),...(this.live?{liveBudget:this.demoBudget('0','live')}:{}),unverified:this.unavailable.size>0,halt:this.db.get('halt')===true,strategies:this.db.grants().reverse().map(g=>({
     id:g.strategy,platform:g.platform,kind:g.kind,side:g.upperGuard&&this.owned(g).signed.lt(0)?'sell':g.side,leverage:g.leverage,market:g.market,local:!!this.db.get('local/'+g.strategy),remainder:this.db.get('dust/'+g.strategy),environment:g.environment,symbol:g.symbol,stop:g.stop,takeProfit:g.takeProfit,
     quantity:this.owned(g).qty.toFixed(),mark:this.db.get('mark/'+g.strategy),floating:this.db.get('floating/'+g.strategy),
     protections:this.db.rows(g.strategy).filter(r=>r.intent.purpose==='protect'&&['pending','partial'].includes(r.response.state)).length,

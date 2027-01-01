@@ -6,19 +6,21 @@ import {Binance} from './binance.js'
 import {route,type Wire} from './transport.js'
 
 // This reader never receives a signature. The account reader always uses the signed transport.
-const origin='https://demo-api.binance.com'
+export function spotChannel(input:Record<string,string>,account:string,db:Ledger,wire:Wire,environment:'demo'|'live'='demo'){
+ const origin=environment==='live'?'https://api.binance.com':'https://demo-api.binance.com'
 async function read(wire:Wire,name:string,pair?:string){
  const url=route(origin,'/api/v3/'+name,'GET',['GET /api/v3/time','GET /api/v3/exchangeInfo','GET /api/v3/ticker/24hr'])
  const res=await wire({method:'GET',url:url+(pair?'?symbol='+pair:''),headers:{}},AbortSignal.timeout(4000))
  ensure(res.status===200&&res.body,'现货行情或规格未确认')
  return res.body
 }
-export function spotChannel(input:Record<string,string>,account:string,db:Ledger,wire:Wire){
+
  let api=input.api
- const secret=Buffer.from(input.secret)
+ const secret=environment==='live'?Buffer.from(input.seed,'base64'):Buffer.from(input.secret)
+ ensure(environment==='demo'||secret.length===32,'签名材料格式错误')
  const entries=new Map<string,Promise<{venue:Binance;at:number;min:string;max:string}>>()
  const symbol=(g:Grant)=>{
-  ensure(api&&g.account===account&&g.platform==='binance'&&g.environment==='demo'&&g.market==='spot'&&g.side==='buy'&&/^[A-Z0-9]{2,20}$/.test(g.symbol),'请核对现货市场和模拟账户')
+  ensure(api&&g.account===account&&g.platform==='binance'&&g.environment===environment&&g.market==='spot'&&g.side==='buy'&&/^[A-Z0-9]{2,20}$/.test(g.symbol),'请核对现货市场和模拟账户')
   return g.symbol+'USDT'
  }
  const make=async(g:Grant,pair:string)=>{
@@ -49,10 +51,10 @@ export function spotChannel(input:Record<string,string>,account:string,db:Ledger
    snapshot:async()=>{
     const [t,m,w]=await Promise.all([read(wire,'time'),read(wire,'ticker/24hr',pair),balances()])
     ensure(m.symbol===pair&&Number.isSafeInteger(m.closeTime)&&Math.abs(Date.now()-m.closeTime)<10000,'现货行情已过期')
-    return {account,platform:'binance',market:'spot',environment:'demo',symbol:g.symbol,authorized:true,tradable:true,serverTime:t.serverTime,
+    return {account,platform:'binance',market:'spot',environment,symbol:g.symbol,authorized:true,tradable:true,serverTime:t.serverTime,
      at:Math.min(Date.now(),m.closeTime),rulesAt:at,tick,step,minimum,price:number(m.lastPrice).toFixed(),available:w.available,volume:m.quoteVolume}
    }
-  },{pair,live:false,secret:Buffer.from(secret),api,grid:tick,orderTypes:types,oco:row.ocoAllowed===true,
+  },{pair,live:environment==='live',secret:Buffer.from(secret),api,grid:tick,orderTypes:types,oco:row.ocoAllowed===true,
    windows,maxWeight:windows['used-weight-1m'],maxOrders:windows['order-count-10s']},wire)
   try{
    const m=await read(wire,'ticker/24hr',pair)

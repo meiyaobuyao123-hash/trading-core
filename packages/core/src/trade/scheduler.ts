@@ -19,11 +19,11 @@ export class Scheduler{
  private offered=new Map<string,{t:Tick;rowCount:number;until:number}>()
  private rotating=0
  constructor(private db:Ledger,private broker:TradeBroker,private venue:(g:Grant)=>Venue|undefined,
-  private active:(g:Grant)=>boolean,private notify:(id:string,message:string)=>void){}
+  private active:(g:Grant)=>boolean,private notify:(id:string,message:string)=>void,private changed:(id:string)=>void=()=>{}){}
  read(id:string){return this.db.get<Scheduled>(key(id))}
  attach(g:Grant,p:Program,note:string){
   const id=g.strategy
-  ensure(!this.read(id)&&g.environment==='demo'&&(p.kind===g.kind||p.kind==='trailing'&&g.kind==='single'),'策略已在运行或环境不匹配')
+  ensure(!this.read(id)&&this.broker.permits(g)&&!(p.resting&&p.local)&&!!p.local===!!g.local&&(!p.resting||g.environment==='demo')&&(p.kind===g.kind||p.kind==='trailing'&&g.kind==='single'),'策略已在运行或环境不匹配')
   const now=Date.now()
   const c={index:0,next:p.calendar?calendarAfter(p,now):now}
   this.db.set(key(id),{p,c,note})
@@ -32,7 +32,7 @@ export class Scheduler{
  private can(g:Grant){
   const id=g.strategy,now=Date.now()
   return this.active(g)&&!this.db.ended(id)&&!this.db.getGrant(id).stopped&&!this.db.get('paused/'+id)&&
-    !this.db.get('halt')&&g.environment==='demo'&&g.expires>now&&!!this.venue(g)
+    !this.db.get('halt')&&this.broker.permits(g)&&g.expires>now&&!!this.venue(g)
  }
  async manage(id:string,op:'pause'|'continue'){
   const {g,stopped}=this.db.getGrant(id),run=this.read(id)
@@ -72,12 +72,12 @@ export class Scheduler{
    this.db.set('paused/'+id,true)
    this.notify(id,'策略已暂停，请核对本次委托和保护状态')
    throw Error('策略未能执行')
-  }finally{this.db.set('inflight/'+id,false)}
+  }finally{this.db.set('inflight/'+id,false);if(m.order||m.exit||m.tighten||m.cancelLevel)this.changed(id)}
  }
- async next(){
+ async next(visited:string[]=[]){
   const now=Date.now()
   for(const [k,q] of this.offered)if(now>=q.until)this.offered.delete(k)
-  const list=this.db.active().filter(g=>this.can(g)&&this.read(g.strategy))
+  const list=this.db.active().filter(g=>!visited.includes(g.strategy)&&this.can(g)&&this.read(g.strategy))
   for(let j=0;j<list.length;j++){
    const g=list[this.rotating++%list.length],id=g.strategy
    const {p,c}=this.read(id)!

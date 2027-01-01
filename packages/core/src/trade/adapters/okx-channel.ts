@@ -1,3 +1,4 @@
+import {readingWindow} from './read-window.js'
 import {exitSummary,ReversedPosition} from './exit.js'
 import {createHash} from 'node:crypto'
 import D from 'decimal.js'
@@ -18,15 +19,18 @@ async function publicRows(wire:Wire,kind:'time'|'instruments'|'tickers',instType
  ensure(r.status===200&&r.body?.code==='0'&&Array.isArray(r.body.data),'未取得平台行情')
  return r.body.data as any[]
 }
-export function okxChannel(input:Record<string,string>,db:Ledger,transport:Wire){
+export function okxChannel(input:Record<string,string>,db:Ledger,transport:Wire,environment:'demo'|'live'='demo'){
+ ensure(['demo','live'].includes(environment))
  shape(input,'api secret passphrase')
  for(const v of [input.api,input.secret,input.passphrase])ensure(typeof v==='string'&&/^[!-~]{8,4096}$/.test(v),'请检查模拟账户凭证')
- const identity={platform:'okx',environment:'demo',account:createHash('sha256').update('okx/demo/'+input.api).digest('hex').slice(0,32)} as const
+ const identity={platform:'okx',environment,account:createHash('sha256').update('okx/'+environment+'/'+input.api).digest('hex').slice(0,32)} as const
+ transport=readingWindow(transport)
  const seed=Buffer.from(input.secret)
  let api=input.api,pass=input.passphrase,until=0
  const trials=new Map<string,Order>()
  const wire:Wire=async(req,signal)=>{
   ensure(Date.now()>=until,'平台限流中')
+  if(environment==='live')delete req.headers['x-simulated-trading']
   const r=await transport(req,signal)
   if(r.status===429||['50011','50061'].includes(r.body?.code)){
    const delay=Number(r.headers.get('retry-after'))
@@ -69,16 +73,16 @@ export function okxChannel(input:Record<string,string>,db:Ledger,transport:Wire)
      at:Math.min(Date.now(),Number(t.ts)),rulesAt:at,serverTime:Number(time[0]?.ts),price:px.toFixed(),authorized:true,available:w.cash,
      volume:number(t.volCcy24h).mul(perp?px:1).toFixed()}
    }
-  },{symbol:instId,live:false,api,secret:Buffer.from(seed),pass,ctVal:ct.toFixed(),min:meta.minSz,lot:meta.lotSz,ipBound:false,lastUse:0},wire)
+  },{symbol:instId,live:environment==='live',api,secret:Buffer.from(seed),pass,ctVal:ct.toFixed(),min:meta.minSz,lot:meta.lotSz,ipBound:false,lastUse:0},wire)
   try{await c.verify();return {c,at,min,ct,instId}}catch(e){c.destroy();throw e}
  }
  async function client(g:Grant){
-  ensure(g.platform==='okx'&&g.environment==='demo'&&g.account===identity.account&&['spot','perp'].includes(g.market)&&/^[A-Z0-9]{1,22}$/.test(g.symbol))
+  ensure(g.platform==='okx'&&g.environment===environment&&g.account===identity.account&&['spot','perp'].includes(g.market)&&/^[A-Z0-9]{1,22}$/.test(g.symbol))
   const id=g.symbol+'-USDT'+(g.market==='perp'?'-SWAP':'')
   const existing=cache.get(id)
   if(existing){
    const item=await existing
-   if(Date.now()>=item.at&&Date.now()-item.at<3600000)return item
+   if(Date.now()>=item.at&&Date.now()-item.at<60000)return item
    if(cache.get(id)!==existing)return client(g)
    item.c.destroy()
   }
@@ -86,6 +90,26 @@ export function okxChannel(input:Record<string,string>,db:Ledger,transport:Wire)
   try{return await p}catch(e){cache.delete(id);throw e}
  }
  const venue:Venue={
+  inventory:async g=>{
+   const {instId,c}=await client(g)
+   const [orders,guards]=await Promise.all(['orders-pending','orders-algo-pending'].map(name=>
+    c.request('GET','/api/v5/trade/'+name,{instId,...(name==='orders-pending'?{}:{ordType:'conditional'})},undefined,undefined,true)))
+   ensure(Array.isArray(orders)&&Array.isArray(guards)&&orders.length<100&&guards.length<100,'委托列表需要分页，请核对')
+   const out:(string|{ref:string})[]=[]
+   for(const x of [...orders,...guards]){
+    const id=x.algoClOrdId||x.clOrdId
+    if(x.instId!==instId||!/^ma[a-f0-9]{28}$/.test(id)||trials.has(id))continue
+    const opening=!x.algoClOrdId&&x.ordType==='limit'&&![true,'true'].includes(x.reduceOnly)&&(g.market==='perp'||x.side==='buy')
+    out.push(opening&&(!db.find(id)||x.state==='live'&&+x.accFillSz===0)?id:{ref:id})
+   }
+   return out
+  },
+  cancelOrphan:async(g,id)=>{
+   const {instId,c}=await client(g)
+   ensure(/^ma[a-f0-9]{28}$/.test(id)&&!db.find(id))
+   const res=await c.request('POST','/api/v5/trade/cancel-order',{instId,clOrdId:id})
+   ensure(res?.sCode==='0','平台未确认撤销')
+  },
   snapshot:async g=>(await client(g)).c.snapshot(g),
   position:async g=>(await client(g)).c.position(g),
   recentExit:async(g,qty,since)=>{
@@ -111,5 +135,5 @@ export function okxChannel(input:Record<string,string>,db:Ledger,transport:Wire)
   }
  }
  const channel:Channel={...identity,api:venue,destroy(){api=pass='';seed.fill(0);for(const p of cache.values())void p.then(x=>x.c.destroy(),()=>{});cache.clear()}}
- return demoTrial(channel,trials)
+ return demoTrial(channel,trials,db)
 }

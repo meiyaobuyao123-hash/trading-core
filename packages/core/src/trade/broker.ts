@@ -41,6 +41,7 @@ class Lane {
 export class TradeBroker{
  private readonly firstBreach=new Map<string,{at:number;wall:number}>()
  private lanes=new Map<string,Lane>()
+ permits(g:Grant){return g.environment==='demo'||this.live&&g.environment==='live'}
  constructor(readonly db:Ledger,private readonly host:Host,private readonly live=false){}
  private serial<T>(key:string,priority:number,fn:()=>Promise<T>){
   let lane=this.lanes.get(key)
@@ -141,7 +142,7 @@ export class TradeBroker{
   if(g.stop)ensure(number(g.stop).mod(number(s.tick)).isZero(),'止损价精度错误')
   if(g.takeProfit)ensure(number(g.takeProfit).mod(number(s.tick)).isZero()&&(g.side==='buy'?new D(g.takeProfit).gt(px):new D(g.takeProfit).lt(px)),'止盈价精度或方向错误')
   ensure(!s.reserved&&number(s.available,true).gte(notional.div(g.leverage)),'余额不足或标的已占用')
-  if(g.environment==='live'&&s.volume!==undefined)ensure(number(s.volume,true).gte(1e7),'成交额不足')
+  if(g.environment==='live'&&group(g)==='crypto')ensure(s.volume!==undefined&&number(s.volume,true).gte(1e7),'未取得成交额或成交额不足')
   const own=this.position(g),bucket=group(g)
   ensure(own.cost.add(own.reserved).add(notional).lte(number(g.capital).mul(g.leverage))&&notional.lte(g.single),'超出启动授权')
   const grants=this.db.active().filter(h=>h.environment===g.environment)
@@ -476,10 +477,10 @@ export class TradeBroker{
   if(uncovered.gt(0))await this.flatten(g,uncovered)
  }
  private async targets(g:Grant){
-  if(g.kind==='dca'&&g.market==='perp'&&g.environment==='demo'){
-   const p=this.db.get<{p:{resting?:boolean;take:number}}>('program/'+g.strategy)?.p
+  if(g.kind==='dca'&&g.market==='perp'){
+   const p=this.db.get<{p:{resting?:boolean;local?:boolean;take:number}}>('program/'+g.strategy)?.p
    const q=this.position(g)
-   if(p?.resting&&p.take>0&&q.qty.gt(0)){
+   if((p?.resting||p?.local)&&p.take>0&&q.qty.gt(0)){
     const {tick}=await this.host.venue(g).snapshot(g)
     const target=q.cost.div(q.qty).mul(new D(p.take).div(100).mul(g.side==='buy'?1:-1).add(1)).div(tick).toDecimalPlaces(0,g.side==='buy'?D.ROUND_CEIL:D.ROUND_FLOOR).mul(tick).toFixed()
     if(target!==g.takeProfit){
@@ -634,7 +635,7 @@ export class TradeBroker{
   // Never carry a long stop over to a short or vice versa. The user must
   // confirm the exact opposite size and a new stop. No permission to reopen.
   if(diff?.held.startsWith('-')){
-   ensure(g.market==='perp'&&g.environment==='demo'&&typeof value==='string','请确认平台模拟反向仓位的新止损')
+   ensure(g.market==='perp'&&this.permits(g)&&typeof value==='string','请确认反向仓位数量及新止损')
    const tokens=value.split('|')
    ensure(tokens.length===2&&tokens[0]===diff.held,'请先核对反向仓位数量')
    const qty=number(diff.held.slice(1)),stop=number(tokens[1])
@@ -855,6 +856,7 @@ export class TradeBroker{
    const {g}=this.db.getGrant(id),api=this.host.venue(g)
    const key='review/'+exposure(g)
    this.db.set(key,true)
+   const unfilled=new Set<string>()
    let manualOrphan=false
    if(api.inventory&&api.cancelOrphan){
     for(const id of await api.inventory(g)){
@@ -866,6 +868,7 @@ export class TradeBroker{
       }
       continue
      }
+     unfilled.add(id)
      if(/^ma[0-9a-f]{28}$/.test(id)&&!this.db.find(id)){
       await api.cancelOrphan(g,id)
       this.db.event(this.host.time(),id,'orphan')
@@ -877,6 +880,7 @@ export class TradeBroker{
    if(g.wholeStop)pending.sort((a,b)=>Number(a.intent.purpose==='protect')-Number(b.intent.purpose==='protect'))
    for(const r of pending){
     if(closed(this.db.find(r.id)!.response.state))continue
+    if(r.intent.purpose==='open'&&r.response.state==='pending'&&+r.response.filled===0&&unfilled.has(r.id))continue
     if(r.intent.purpose==='cancel'&&uncertain(r)&&['hyperliquid','binance','okx'].includes(g.platform)){
      if(!await this.missing(g,r))return false
      continue
