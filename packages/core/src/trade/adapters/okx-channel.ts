@@ -1,3 +1,4 @@
+import {sharedAllowance} from './allowance.js'
 import {readingWindow} from './read-window.js'
 import {exitSummary,ReversedPosition} from './exit.js'
 import {createHash} from 'node:crypto'
@@ -24,7 +25,8 @@ export function okxChannel(input:Record<string,string>,db:Ledger,transport:Wire,
  shape(input,'api secret passphrase')
  for(const v of [input.api,input.secret,input.passphrase])ensure(typeof v==='string'&&/^[!-~]{8,4096}$/.test(v),'请检查模拟账户凭证')
  const identity={platform:'okx',environment,account:createHash('sha256').update('okx/'+environment+'/'+input.api).digest('hex').slice(0,32)} as const
- transport=readingWindow(transport)
+ const allowance=sharedAllowance('okx',environment)
+ transport=readingWindow(allowance.observe(transport))
  const last='last-auth/'+environment+'/'+identity.account
  const seed=Buffer.from(input.secret)
  let api=input.api,pass=input.passphrase,until=0
@@ -139,7 +141,7 @@ export function okxChannel(input:Record<string,string>,db:Ledger,transport:Wire,
    return c.place(g,r,s)
   }
  }
- const channel:Channel={...identity,api:venue,credentialDays(){
+ const channel:Channel={...identity,canSchedule:allowance.canSchedule,api:venue,credentialDays(){
   const t=db.get<number>(last)
   return t&&Date.now()>=t?Math.floor((Date.now()-t)/86400000):undefined
  },destroy(){api=pass='';seed.fill(0);for(const p of cache.values())void p.then(x=>x.c.destroy(),()=>{});cache.clear()}}

@@ -13,7 +13,7 @@ import {type Venue,type Grant,type Intent,type Group,day,group,venues,closed,sha
 type Platform=Grant['platform']
 type Environment=Grant['environment']
 export type Identity={platform:Platform;environment:Environment;account:string}
-export type Channel=Identity & {api:Venue;credentialDays?():number|undefined;destroy():void}
+export type Channel=Identity & {api:Venue;canSchedule?():boolean;credentialDays?():number|undefined;destroy():void}
 const binding=(x:Identity)=>[x.platform,x.environment,x.account].join('/')
 export const draftDigest=(g:Omit<Grant,'hash'>)=>{
  const fields=Object.entries(g).filter(([k])=>k!=='hash').sort(([a],[b])=>a<b?-1:a>b?1:0)
@@ -236,7 +236,13 @@ export class Session{
    }
    case 'status':return this.summary()
    case 'orders':ensure(typeof x.value==='string','策略编号无效');return this.orders(x.value).slice(-20)
-   case 'programNext':return this.demo&&!this.polling?this.scheduler.next((x.value as {visited?:string[]}|null)?.visited):null
+   case 'programNext':{
+    if(!this.demo||this.polling)return null
+    const visited=(x.value as {visited?:string[]}|null)?.visited??[]
+    ensure(Array.isArray(visited),'推进参数不合法')
+    const deferred=this.db.active().filter(g=>this.channels.get(binding(g))?.canSchedule?.()===false).map(g=>g.strategy)
+    return this.scheduler.next([...visited,...deferred])
+   }
    case 'programSend':{
     const v=x.value as any
     shape(v,'ref move')

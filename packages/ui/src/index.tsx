@@ -532,7 +532,7 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
         {page!=='agent' && <main className="tc-main" key={page}>
           {(page==='strategies'||page==='events')&&platformView&&options.trade&&<PlatformRecords env={real?'live':'demo'} key={String(protect)+String(real)} restricted={!!protect} go={()=>setPage('agent')} client={options.trade} events={page==='events'}/>}
           {page==='events'&&!platformView&&options.portal?.strategy&&<PaperPanel view="events" call={options.portal.strategy} tab={recordTab}/>}
-          {page==='strategies'&&!platformView&&options.portal?.strategy&&<WatchPanel key={protect||'normal'} restricted={!!protect} focusId={focusId} call={options.portal.strategy} go={()=>setPage('agent')} tab={strategyTab} change={tabStrategy} heading={detailTitle} />}
+          {page==='strategies'&&!platformView&&options.portal?.strategy&&<WatchPanel liveReady={liveReady} key={protect||'normal'} restricted={!!protect} focusId={focusId} call={options.portal.strategy} go={()=>setPage('agent')} tab={strategyTab} change={tabStrategy} heading={detailTitle} />}
           {error && !modal && <p role="alert" className="tc-error">{error}</p>}
           {showEnv&&page==='assets'&&(hasOther||visible.length>0)&&<div className="fx tools34">
             {hasOther&&<div className="s7"><button className={!stocks?'on':''} onClick={()=>setStocks(false)}>加密</button><button className={stocks?'on':''} onClick={()=>setStocks(true)}>证券和基金</button></div>}

@@ -1,3 +1,4 @@
+import {sharedAllowance} from './allowance.js'
 import {exitSummary,ReversedPosition} from './exit.js'
 import {createHash} from 'node:crypto'
 import D from 'decimal.js'
@@ -20,6 +21,8 @@ export function hyperliquidChannel(input:Record<string,string>,db:Ledger,transpo
  const owner=input.owner.toLowerCase(),key=Buffer.from(input.seed,'base64')
  ensure(key.length===32&&/^0x[\da-f]{40}$/.test(owner)&&address(key)!==owner,'仅允许独立的 API 钱包')
  const identity={platform:'hyperliquid',environment,account:createHash('sha256').update('hyperliquid/'+environment+'/'+owner+'/'+address(key)).digest('hex').slice(0,32)} as const
+ const allowance=sharedAllowance('hyperliquid',environment)
+ transport=allowance.observe(transport)
  let until=0,expiry=0
  const wire:Wire=async(r,s)=>{
   ensure(Date.now()>=until,'平台限流中')
@@ -165,6 +168,6 @@ export function hyperliquidChannel(input:Record<string,string>,db:Ledger,transpo
   },
   leverage:async(g,n)=>(await resolveVenue(g)).leverage(g,n)
  }
- const channel:Channel={...identity,api,credentialDays:()=>expiry?Math.max(0,Math.floor((expiry-Date.now())/86400000)):undefined,destroy(){key.fill(0);for(const p of cache.values())void p.then(x=>x.c.destroy(),()=>{});cache.clear()}}
+ const channel:Channel={...identity,canSchedule:allowance.canSchedule,api,credentialDays:()=>expiry?Math.max(0,Math.floor((expiry-Date.now())/86400000)):undefined,destroy(){key.fill(0);for(const p of cache.values())void p.then(x=>x.c.destroy(),()=>{});cache.clear()}}
  return demoTrial(channel,trials,db,'USDC',nonce)
 }

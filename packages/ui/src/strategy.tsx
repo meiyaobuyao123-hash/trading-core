@@ -464,7 +464,7 @@ export function Scale15({row:r}:{row:Row}){
  <span>{r.kind==='recurring'&&f.times?<Schedule times={f.times} start={String(p?.index??0)} end={f.times+' 次'}/>:<PriceStrip levels={levels}/>}</span>
  <span className="rt co">{p?<><b className={+p.net>=0?'up':'dn'}>{pnlText(p.net)}</b>{p.today!=null&&<span className="f12 su">今日 {pnlText(p.today)}</span>}</>:target&&price>0?'还差 '+Math.abs((target/price-1)*100).toFixed(1)+'%':r.lastTrigger?'已触发':'监控中'}</span></>
 }
-export function WatchPanel({restricted,call,go,focusId,tab:filter,change:set,heading}:{restricted?:boolean;call:StrategyControl,focusId?:string,go:()=>void,tab:string,change:(s:string)=>void,heading:(s:string)=>void}){
+export function WatchPanel({liveReady=false,restricted,call,go,focusId,tab:filter,change:set,heading}:{liveReady?:boolean;restricted?:boolean;call:StrategyControl,focusId?:string,go:()=>void,tab:string,change:(s:string)=>void,heading:(s:string)=>void}){
  const {items,offline}=useInbox(call)
  const [id,pick]=useState(''),[market,marketPick]=useState('全部'),[details,expand]=useState(''),[action,decide]=useState<Decision>(),[ask,setReview]=useState(''),[error,report]=useState('')
  const [paper,record]=useState<Row>({}),[full,all]=useState(false)
@@ -538,6 +538,7 @@ export function WatchPanel({restricted,call,go,focusId,tab:filter,change:set,hea
  <Field label="到期">{d.until?day(d.until):'未设置'}</Field><Field label="已触发">{d.lastTrigger?day(d.lastTrigger):'尚未触发'}</Field></dl>}
  <p className="su f13">{d.next}</p>{!detail&&controls}
  {!restricted&&ended&&!d.testData&&<button className="b7 a" onClick={()=>void act('copyDraft',d)}>以相同参数新建</button>}
+ {!restricted&&liveReady&&ended&&!d.testData&&p&&Number(p.qty)===0&&['spot','perp'].includes(f.market)&&<button className="b7 d" onClick={()=>decide({title:'转为实盘',message:'仅按原参数生成新草稿。请在卡片中切换到实盘，核对平台、价格和限额后再确认。',confirmText:'新建草稿',accept:()=>act('copyDraft',d)})}>转为实盘</button>}
  </section>
  {detail&&<><section className="c7 tile"><header className="sb"><h2>参数</h2><span>第 {d.parameterVersion??1} 版</span></header>
  <details><summary>{show(f.source)} · {f.symbol} · 查看全部参数</summary><dl>{Object.keys(f).map(k=><Field key={k} label={show(k)}>{show(f[k])}</Field>)}</dl></details></section>

@@ -56,7 +56,7 @@ export class Binance extends BoundVenue{
    if(!match)continue
    const window=match[2]+match[3],cap=this.c.windows?.[match[1]+'-'+window]??
     (match[1]==='used-weight'&&window==='1m'?this.c.maxWeight:match[1]==='order-count'&&window==='10s'?this.c.maxOrders:undefined)
-   if(cap&&+v>=cap*0.6){
+   if(cap&&+v>=cap*0.5){
     const width=+match[2]*({s:1000,m:60000,h:3600000,d:86400000}[match[3]]!)
     this.slowUntil=Math.max(this.slowUntil,now+width-now%width)
    }

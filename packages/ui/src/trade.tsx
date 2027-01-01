@@ -211,7 +211,7 @@ export function TradeSettings({client}:{client:TradeClient}){
       step===1?<><p>{env==='live'&&platform==='binance'?'仅使用专用 Ed25519 凭据，勾选读取和所需交易权限，关闭提现，设置 IP 白名单。':tips[platform]}</p><p className="nt11">只输入{sources[platform].name}的{env==='live'?'实盘':'模拟'}凭证。请在系统安全窗口中填写，切勿粘贴到聊天中。</p></>:
       step===2?<ol className="pg7">{['核对'+mode(env)+'权限','验证账户和持仓模式','核对是否允许挂止损'].map(t=><li key={t}><i/>{t}</li>)}</ol>:
       step===3?<Limits client={client} groups={platform==='fund'?['fund']:platform==='futu'?['HK','US']:['crypto']} save={data=>run('limits',data)} busy={busy}/>:
-      platform==='fund'?<p>首笔申购需要你确认</p>:review?<OrderReview client={client} review={review} onDone={()=>{void refresh();preview(undefined);select(undefined)}}/>:<p>{env==='live'?'确认后将用真实资金买入最小数量，挂止损并平仓，可能有手续费和滑点。':'先获取一张最小限价试单。核对并确认后，使用模拟账户试挂并撤销。'}</p>}
+      platform==='fund'?<p>首笔申购需要你确认</p>:review?<OrderReview client={client} review={review} recover={()=>{preview(undefined);void run('test')}} onDone={()=>{void refresh();preview(undefined);select(undefined)}}/>:<p>{env==='live'?'确认后将用真实资金买入最小数量，挂止损并平仓，可能有手续费和滑点。':'先获取一张最小限价试单。核对并确认后，使用模拟账户试挂并撤销。'}</p>}
       {error&&<p role="alert">{error}<DiagnosticExport client={client} copy/></p>}
      </div>
      <div className="action74">
@@ -227,7 +227,7 @@ export function TradeSettings({client}:{client:TradeClient}){
   </dialog>}
  </section>
 }
-export function OrderReview({client,review,onDone}:{client:TradeClient;review:Review;onDone?:()=>void}){
+export function OrderReview({client,review,onDone,recover}:{recover?:()=>void;client:TradeClient;review:Review;onDone?:()=>void}){
  const locked=useRef(false)
  const [progress,set]=useState(''),[status,update]=useState<Report>()
  async function confirmOrder(){
@@ -244,6 +244,7 @@ export function OrderReview({client,review,onDone}:{client:TradeClient;review:Re
  <div className="k7 risk15"><span>止损时预计亏损<strong>{review.loss}</strong></span><span>预计花费<strong>{review.cost}</strong></span></div>
  <dl><dt>下单平台</dt><dd>{sources[review.platform].name}</dd><dt>保护方式</dt><dd>{review.stop}</dd></dl>
  {fund&&complete&&review.agreements?.map((url,i)=><a key={i} href={url} target="_blank" rel="noopener noreferrer">{['基金合同','产品资料概要','风险揭示书'][i]}</a>)}
+ {recover&&progress.startsWith('紧急：')&&<button type="button" className="b7 d" onClick={recover}>再次处理</button>}
  <button className="tc-primary" disabled={!complete||!!progress} onClick={confirmOrder}>{progress||(fund?'同意协议并申购':'确认下单')}</button></article>
 }
 const labels:Record<string,string>={recorded:'已记录',sent:'正在核对结果',unknown:'正在核对结果',pending:'等待成交',partial:'部分成交',filled:'已成交',rejected:'被拒绝',cancelled:'已撤销',expired:'已过期',mismatch:'持仓不一致，请处理'}

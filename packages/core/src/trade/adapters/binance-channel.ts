@@ -1,3 +1,4 @@
+import {sharedAllowance} from './allowance.js'
 import {readingWindow} from './read-window.js'
 import {trialJournal} from './trial-recovery.js'
 import {exitSummary,ReversedPosition} from './exit.js'
@@ -34,7 +35,8 @@ function minimumQty(c:Contract,price:string){
 type Step=Parameters<TrialPort['run']>[0]
 export function futuresChannel(input:Record<string,string>,db:Ledger,wire:Wire=direct,environment:'demo'|'live'='demo'){
  ensure(['demo','live'].includes(environment))
- wire=readingWindow(wire)
+ const allowance=sharedAllowance('binance',environment)
+ wire=readingWindow(allowance.observe(wire))
  const demo=environment==='live'?'https://fapi.binance.com':'https://demo-fapi.binance.com'
 // Only the public reader sees quotes. It never receives authentication headers.
 async function publicData(wire:Wire,path:string,pair?:string){
@@ -144,7 +146,7 @@ async function publicData(wire:Wire,path:string,pair?:string){
    await c.cancelByReference(id)
   }
  }
- const channel:Channel={...identity,api:venue,destroy(){spot.destroy();secret.fill(0);api='';for(const v of venues.values())v.client.destroy();venues.clear()}}
+ const channel:Channel={...identity,canSchedule:allowance.canSchedule,api:venue,destroy(){spot.destroy();secret.fill(0);api='';for(const v of venues.values())v.client.destroy();venues.clear()}}
  const g:Grant={...identity,market:'perp',strategy:'trial',side:'buy',version:1,hash:'0'.repeat(64),symbol:'ETH',
   leverage:1,kind:'single',capital:'0',single:'0',deviation:'0',purpose:['open','reduce','cancel','protect'],expires:0}
  let sample:{qty:string;entry:string;stop:string;away:string}|undefined,held='0'
