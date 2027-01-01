@@ -622,3 +622,11 @@ body,h1,h2,h3,p,ol{margin:0}
 .receipt15.rejected,.receipt15.mismatch{color:#912e27;background:#ffe9e9}
 .trade15-card dl>:is(dd,dt){margin:0;padding:7px 0;border-bottom:1px solid #edf0f4}
 @media(max-width:760px){.tc-shell .trade15 dialog[open]{grid-template-columns:1fr}.steps15{display:none}.onboard15{padding:20px}}
+
+.tc-shell .trade15 .budget15{grid-column:1/-1;display:flex;align-items:center;gap:12px 24px;flex-wrap:wrap;color:#dae3f5;font-size:12px}
+.tc-shell .budget15 strong,.tc-shell .levels15 strong{display:block;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.tc-shell .budget15 strong{font-size:18px;color:white}
+.tc-shell .trade15 .dot15{display:inline-block;width:7px;height:7px;border-radius:50%;background:#9299a7;margin-right:7px}
+.tc-shell .trade15 .dot15.on{background:#058453}
+.tc-shell .trade15-card .levels15{display:flex;justify-content:space-between;gap:12px;padding:10px 14px;background:#f3f6fb;border-radius:12px}
+.tc-shell .trade15-card dd{margin:0;overflow-wrap:anywhere}

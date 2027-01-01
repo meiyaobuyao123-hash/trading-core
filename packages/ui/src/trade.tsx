@@ -4,6 +4,7 @@ import {Mark} from './connections.js'
 import {sources} from '../../core/src/registry.js'
 
 type State={platform:Platform;ready:Environment[];environments:Environment[];used?:string;day?:string;phase?:'verified'|'deleting'}
+type Budget={used:string;pnl:string;byVenue:Partial<Record<Platform,string>>}
 type Review={platform:Platform;environment:Environment;symbol:string;summary:string;cost:string;loss:string;stop:string;hash:string;isDefault?:boolean;agreements?:string[]}
 type Report={state:string;symbol:string;quantity:string;price:string;stop?:string}
 export type TradeClient=(op:'status'|'authorize'|'limits'|'check'|'test'|'confirm'|'disable'|'orders'|'history'|'halt'|'resume'|'submit'|'preview'|'manage',params?:unknown)=>Promise<any>
@@ -25,7 +26,14 @@ export function TradeSettings({client}:{client:TradeClient}){
  const [rows,setRows]=useState<State[]>(blank),[platform,select]=useState<Platform>(),[env,environment]=useState<Environment>('demo')
  const [step,go]=useState(0),[busy,working]=useState(false),[error,setTradeMessage]=useState(''),[review,preview]=useState<Review>()
  const guard=useRef(false)
- const refresh=()=>client('status').then(x=>{setRows(x as State[]);setTradeMessage('')}).catch(()=>setTradeMessage('交易状态未能核对，开通已暂停。'))
+ const [budget,setBudget]=useState<Budget>()
+ const sequence=useRef(0)
+ const readBudget=()=>{
+  const request=++sequence.current
+  client('history').then(result=>{if(request===sequence.current)setBudget(result.budget??undefined)})
+   .catch(()=>{if(request===sequence.current)setBudget(undefined)})
+ }
+ const refresh=()=>client('status').then(x=>{setRows(x as State[]);readBudget();setTradeMessage('')}).catch(()=>{sequence.current++;setBudget(undefined);setTradeMessage('交易状态未能核对，开通已暂停。')})
  useEffect(()=>{void refresh();const t=setTimeout(refresh,2200);return ()=>clearTimeout(t)},[client])
  const selected=rows.find(x=>x.platform===platform)
  async function run(op:Parameters<TradeClient>[0],body?:unknown){
@@ -42,9 +50,15 @@ export function TradeSettings({client}:{client:TradeClient}){
  }
  const count=rows.filter(x=>x.environments.length).length
  return <section id="pref-交易" tabIndex={-1} className="trade15">
- <header><h2>交易</h2><span>已开通 {count} / 5 个平台</span>{!!count&&<button disabled={busy} onClick={()=>{if(confirm('停止全部新订单，撤销开仓挂单并保留止损。删除凭证后本机不能再撤单。'))void run('disable','all')}}>停用全部交易</button>}</header>
+ <header><h2>交易</h2><span>已开通 {count} / 5 个平台</span>{!!count&&<button disabled={busy} onClick={()=>{if(confirm('停止全部新订单，撤销开仓挂单并保留止损。删除凭证后本机不能再撤单。'))void run('disable','all')}}>停用全部交易</button>}
+ <div className="budget15">
+  <span>总投入占用<strong>{budget?.used??'待核对'}</strong></span>
+  <span>今日账本盈亏<strong>{budget?.pnl??'待核对'}</strong></span>
+  <span>平台模拟 · 进入页面时的本机账本<br/>含挂单占用和最近浮盈亏，USDT 与 USDC 按 1 比 1 合计</span>
+ </div></header>
  <article>{rows.map(row=><main data-trade-platform={row.platform} key={row.platform}><Mark id={row.platform}/><span><b>{sources[row.platform].name}</b><small>{detail[row.platform]}</small></span>
- <span>{row.environments.length?row.environments.map(mode).join('、'):'未开通'}</span>
+ <span><i className={'dot15'+(row.environments.length?' on':'')} aria-hidden="true"/>{row.environments.length?row.environments.map(mode).join('、'):'未开通'}
+ {row.environments.includes('demo')&&['binance','okx','hyperliquid'].includes(row.platform)&&<small>占用 {budget?(budget.byVenue[row.platform]??'0')+(row.platform==='hyperliquid'?' USDC':' USDT'):'待核对'}</small>}</span>
  {row.ready.length||row.environments.length?<button onClick={()=>{select(row.platform);go(0);environment(row.ready[0]??row.environments[0]);setTradeMessage('')}}> {row.phase==='verified'?'继续开通':row.phase==='deleting'?'继续停用':row.environments.length?'管理':'开通'} </button>:<small>后续版本提供</small>}</main>)}
  <main><Mark id="ths"/><span><b>同花顺 A 股</b><small>没有面向个人的下单接口，仅提供行情与提醒</small></span><span>仅行情</span></main></article>
  <p>停用后停止新订单，撤销会增加持仓的挂单，保留已挂的止损。删除凭证后本机不能再撤单。</p>
@@ -61,6 +75,7 @@ export function TradeSettings({client}:{client:TradeClient}){
  step===3?<Limits groups={platform==='fund'?['fund']:platform==='futu'?['HK','US']:['crypto']} save={data=>run('limits',data)} busy={busy}/>:
  platform==='fund'?<p>首笔申购需要你确认</p>:review?<OrderReview client={client} review={review} onDone={()=>{void refresh();preview(undefined);select(undefined)}}/>:<button disabled={busy} onClick={()=>run('test')}>试挂最小限价单并撤销</button>}
  {error&&<p role="alert">{error}</p>}
+ {(step===1||step===3)&&<button disabled={busy} onClick={()=>{go(step-1);setTradeMessage('')}}>上一步</button>}
  <button disabled={busy} onClick={()=>{select(undefined);preview(undefined)}}>关闭</button></div></dialog>}
  </section>
 }
@@ -84,12 +99,23 @@ export function OrderReview({client,review,onDone}:{client:TradeClient;review:Re
  <button className="tc-primary" disabled={!complete||!!progress||review.environment==='live'&&!LIVE_REVIEWED} onClick={confirmOrder}>{progress||(fund?'同意协议并申购':'确认下单')}</button></article>
 }
 const labels:Record<string,string>={recorded:'已记录',sent:'正在核对结果',unknown:'正在核对结果',pending:'等待成交',partial:'部分成交',filled:'已成交',rejected:'被拒绝',cancelled:'已撤销',expired:'已过期',mismatch:'持仓不一致，请处理'}
+const receiptHelp:Record<string,string>={
+ pending:'订单尚未成交。可在策略页核对挂单。',partial:'余量仍可能成交，请同时核对挂单和已成交部分的止损。',
+ filled:'成交已确认，请在策略页核对保护单是否生效。',rejected:'请先核对拒绝原因，修正后重新生成草稿。',
+ cancelled:'撤销仅针对未成交部分。请核对已成交数量。',expired:'委托已过期，请核对最终成交量和持仓。',
+ unknown:'平台未确认结果，请核对订单记录，不要重复下单。',mismatch:'请先核对平台持仓和保护单，不要重复下单。'
+}
 export function OrderStatus({report:r}:{report:Report}){
  return <article role="status" className="trade15-card"><strong className={'receipt15 '+r.state}>{labels[r.state]??'等待核实'}</strong><h2>{r.symbol}</h2>
  <dl><dt>成交数量</dt><dd>{r.quantity}</dd><dt>成交均价</dt><dd>{r.price}</dd></dl>
- <p>{r.stop??(['unknown','sent','mismatch'].includes(r.state)?'请核对平台记录，不要重复下单。':'请到策略页核对委托及保护状态。')}</p></article>
+ <p>{r.stop??receiptHelp[r.state]??(['unknown','sent','mismatch'].includes(r.state)?'请核对平台记录，不要重复下单。':'请到策略页核对委托及保护状态。')}</p></article>
 }
 
+function PriceLevels({price,stop,take}:{price:string;stop:string;take?:string}){
+ const levels=[['止损',stop],['参考价',price],...(take?[['止盈',take]]:[])]
+ levels.sort((a,b)=>Number(a[1])-Number(b[1]))
+ return <div className="levels15">{levels.map(([label,value])=><span key={label}>{label}<strong>{value}</strong></span>)}</div>
+}
 export function PlatformOrder({client,draft,rev,spot,requested,source}:{client:TradeClient;requested?:string;source?:string;spot?:boolean;draft:string;rev:number}){
  const [card,review]=useState<any>(),[tradeNotice,note]=useState(''),[busy,lock]=useState(false)
  const [channels,setChannels]=useState<Platform[]>([])
@@ -118,7 +144,12 @@ export function PlatformOrder({client,draft,rev,spot,requested,source}:{client:T
  return <div className="trade15-card">
   <b>{name}{!requested&&!choice?'（默认）':''} · {spot?'现货':'U 本位合约'}</b> <strong className="demo">平台模拟</strong>
   {channels.length>1&&<select aria-label="下单平台" disabled={busy} value={platform} onChange={e=>{choose(e.target.value as Platform);review(undefined);note('请重新核对')}}>{channels.map(p=><option key={p} value={p}>{sources[p].name}</option>)}</select>}
-  {card&&<><h3>{card.symbol} · {card.summary}</h3><div className="k7 risk15"><span>止损时预计亏损<strong>{card.loss}</strong></span><span>名义金额<strong>{card.cost}</strong></span></div><p>价格 {card.price}</p>
+  {card&&<><h3>{card.symbol} · {card.summary}</h3><div className="k7 risk15"><span>止损时预计亏损<strong>{card.loss}</strong></span><span>名义金额<strong>{card.cost}</strong></span></div>
+   {card.stopLevel?<PriceLevels price={card.price} stop={card.stopLevel} take={card.takeProfit}/>:<p>价格 {card.price}</p>}
+   <dl><dt>数量</dt><dd>{card.quantity}</dd>
+   {card.remaining!==undefined&&<><dt>预估剩余额度</dt><dd>{card.remaining==null?'待核对':card.remaining+' USDT / USDC'}</dd></>}</dl>
+   {card.remaining!==undefined&&<small>按本笔估算总投入剩余额度。负数表示超限，此处不代表账户余额。</small>}
+   {card.quoteUntil&&<p>报价有效至 {new Date(card.quoteUntil).toLocaleTimeString('zh-CN',{hour12:false})}（本机时间）</p>}
    {card.note&&<p>{card.note}</p>}
    <p>{spot&&platform==='hyperliquid'?'止损在本机':'止损在'+name}，{card.stop}。预计损失 {card.loss}。</p><p>{card.maximum}</p>
    {card.takeProfit&&<p>止盈 {card.takeProfit}</p>}{card.warning&&<p>{card.warning}</p>}</>}

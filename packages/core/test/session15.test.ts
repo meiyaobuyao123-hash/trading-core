@@ -3,7 +3,7 @@ import {type TrialPort} from '../src/trade/activation.js'
 import {fixture} from './sim15.js'
 import {Session,draftDigest} from '../src/trade/session.js'
 import {LivePort} from '../src/strategy/ports.js'
-import {defaults,venues,group,type Platform} from '../src/trade/types.js'
+import {defaults,venues,group,day,type Platform} from '../src/trade/types.js'
 
 afterEach(()=>{vi.useRealTimers()})
 async function bound(platform:Platform,mode:'demo'|'live'='live'){
@@ -124,5 +124,21 @@ it('trial waits for funds, does not send expired reviews or retry an uncertain r
   await expect(flow.confirm(third.review!.hash)).rejects.toThrow()
   await expect(flow.prepare()).rejects.toThrow(/核对/)
   expect(()=>flow.verified()).toThrow()
+ }finally{session.close()}
+})
+
+it.each(['demo','live'] as const)('private preview only aggregates demo crypto, even if other ledger exists (%s)',async mode=>{
+ const {session,confirm,broker:{db},port,intent}=await bound('binance',mode)
+ try{
+  await confirm()
+  await port.submit(intent)
+  db.db.prepare('INSERT OR REPLACE INTO daily(day,bucket,loss) VALUES(?,?,?)').run(day(Date.now(),'crypto'),'crypto/demo','1.25')
+  const h=await session.control({op:'history',value:{}}) as any
+  const used=mode==='demo'?'20':'0'
+  expect(h.budget).toMatchObject({used,pnl:'-1.25',remaining:mode==='demo'?'180':'200'})
+  expect(h.budget.byVenue.binance??'0').toBe(used)
+  expect(session.demoBudget('12.50')?.remaining).toBe(mode==='demo'?'167.5':'187.5')
+  expect(session.demoBudget('300')?.remaining).toBe(mode==='demo'?'-120':'-100')
+  expect(JSON.stringify(session.summary())).not.toContain('budget')
  }finally{session.close()}
 })

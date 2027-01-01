@@ -1,3 +1,4 @@
+import D from 'decimal.js'
 import {createHash} from 'node:crypto'
 import {ensure} from '../market/metrics.js'
 import {Entitlement,type Ticket} from '../strategy/entitlement.js'
@@ -6,7 +7,7 @@ import {Scheduler} from './scheduler.js'
 import {TradeBroker} from './broker.js'
 import {AccountUnavailable} from './adapters/transport.js'
 import {Ledger} from './ledger.js'
-import {type Venue,type Grant,type Intent,type Group,venues,closed,shape} from './types.js'
+import {type Venue,type Grant,type Intent,type Group,day,group,venues,closed,shape} from './types.js'
 
 type Platform=Grant['platform']
 type Environment=Grant['environment']
@@ -92,6 +93,25 @@ export class Session{
   this.next=0
   return result
  }
+ // A private UI estimate. Never use it as an available balance or for authorization.
+ demoBudget(additional='0'){
+  if(this.unavailable.size)return null
+  try{
+   const byVenue:Partial<Record<Platform,string>>={}
+   let used=new D(0)
+   for(const g of this.db.active()){
+    if(g.environment!=='demo'||group(g)!=='crypto')continue
+    const pos=this.broker.position(g)
+    const amount=pos.cost.add(pos.reserved).div(g.leverage)
+    byVenue[g.platform]=amount.add(byVenue[g.platform]??0).toFixed()
+    used=used.add(amount)
+   }
+   const loss=this.db.db.prepare('SELECT loss FROM daily WHERE day=? AND bucket=?').get(day(Date.now(),'crypto'),'crypto/demo')
+   const limit=this.db.get<number[]>('limits/crypto')?.[1]
+   return {used:used.toFixed(),byVenue,pnl:new D(String(loss?.loss??0)).negated().toFixed(),
+    remaining:limit===undefined?null:new D(limit).sub(used).sub(additional).toFixed()}
+  }catch{return null}
+ }
  summary(){
   return venues.map(platform=>{
    const supported=this.demo&&['binance','okx','hyperliquid'].includes(platform)
@@ -140,7 +160,7 @@ export class Session{
    }
    case 'halt':return this.broker.halt()
    case 'resume':ensure(this.valid()&&await this.poll(true),'请先核对');this.db.set('halt',false);return true
-   case 'history':return {unverified:this.unavailable.size>0,halt:this.db.get('halt')===true,strategies:this.db.grants().reverse().slice(0,40).map(g=>({
+   case 'history':return {budget:this.demoBudget(),unverified:this.unavailable.size>0,halt:this.db.get('halt')===true,strategies:this.db.grants().reverse().slice(0,40).map(g=>({
     id:g.strategy,platform:g.platform,market:g.market,local:!!this.db.get('local/'+g.strategy),remainder:this.db.get('dust/'+g.strategy),environment:g.environment,symbol:g.symbol,stop:g.stop,takeProfit:g.takeProfit,
     program:this.scheduler.read(g.strategy)?.note,steps:this.scheduler.read(g.strategy)?.c.index,
     state:this.db.ended(g.strategy)?'已结束':this.db.getGrant(g.strategy).stopped?'已停止':this.db.get('paused/'+g.strategy)?'已暂停':this.scheduler.read(g.strategy)?.c.finished?'守护持仓':'运行中',orders:this.orders(g.strategy)

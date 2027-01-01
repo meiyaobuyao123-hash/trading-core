@@ -145,7 +145,7 @@ export class DesktopTrading {
    const note='移动止损 · '+(p.activation?'激活价 '+p.activation:'立即跟随')+' · 回撤 '+(p.distance??p.trail+'%')+' · 本机跟踪，只收紧，不增加持仓'
    this.reviews.clear()
    this.reviews.set(hash,{grant:g,intent:arm,program:p,note,deadline:s.at+10000})
-   return {hash,platform:this.platform,environment:'demo',symbol:g.symbol,summary:note,quantity:pos.qty.toFixed(),cost:pos.cost.toFixed(),price:s.price,stop:g.stop,
+   return {hash,platform:this.platform,environment:'demo',symbol:g.symbol,summary:note,quantity:pos.qty.toFixed(),cost:pos.cost.toFixed(),quoteUntil:s.at+10000,stopLevel:g.stop,price:s.price,stop:g.stop,
     loss:pos.qty.mul(number(s.price).sub(g.stop!).abs()).toFixed(),maximum:'失联时不会移动止损，原有保护按确认位置执行。'}
   }
   const capital=number(p?.total??x.amount),side=x.action==='open_short'?'sell':'buy'
@@ -182,7 +182,9 @@ export class DesktopTrading {
   const limits=this.db.get<number[]>('limits/crypto')!
   const unit=this.platform==='hyperliquid'?' USDC':' USDT'
   const local=spot&&this.platform==='hyperliquid'
-  return {hash,note,platform:g.platform,environment:g.environment,symbol:g.symbol,quantity:qty,price,stop:(local?'本机监控，退出软件、休眠或断网时没有保护，触发价 ':spot?'现货最新成交价触发 ':'平台标记价触发 ')+g.stop,
+  return {hash,note,platform:g.platform,environment:g.environment,symbol:g.symbol,quantity:qty,price,
+   quoteUntil:s.at+10000,stopLevel:g.stop,remaining:this.app.demoBudget(cost.div(x.leverage).toFixed())?.remaining??null,
+   stop:(local?'本机监控，退出软件、休眠或断网时没有保护，触发价 ':spot?'现货最新成交价触发 ':'平台标记价触发 ')+g.stop,
    loss:(p?'首笔参考 ':'')+loss.toFixed()+unit+'（不含滑点及费用）',cost:cost.toFixed()+unit,summary:spot?'现货买入 '+qty+'，保护数量按实际到账扣费后计算':(side==='buy'?'开多':'开空')+' '+qty+'，'+x.leverage+' 倍逐仓',
    takeProfit:g.takeProfit,warning:cost.gt(limits[0])||x.leverage>limits[3]?'按你的实盘限额会被拒绝':'',maximum:spot?'极端情况下可能损失全部买入本金和费用':'极端情况下可能损失全部逐仓本金和费用'}
  }

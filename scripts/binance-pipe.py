@@ -126,6 +126,10 @@ globalThis.fetch=async(u,o)=>{
         if take:plan['takeProfit']='2600.088'
         review=call('preview',plan)
         assert review['stop'].endswith('2400.1')
+        if id=='aa':
+            assert review['stopLevel']=='2400.1' and review['quoteUntil']>int(time.time()*1000)+int(offset.read_text())
+            assert Decimal(review['remaining'])==200-Decimal(review['price'])*Decimal(review['quantity'])
+            assert call('history')['budget']['used']=='0'
         ref=dict(draft=id,rev=1,hash=review['hash'])
         intent=call('approve',ref)
         assert intent['strategy']==id
@@ -215,7 +219,12 @@ globalThis.fetch=async(u,o)=>{
     def row():
         return call('history')['strategies'][0]
     assert place('aa',True)['state']=='pending'
+    held=call('history')['budget']
+    assert Decimal(held['used'])>0 and held['byVenue'][platform_name]==held['used']
+    assert Decimal(held['used'])+Decimal(held['remaining'])==200
     manage('aa','cancel',row()['orders'][0]['id'])
+    assert call('history')['budget']['remaining']=='200'
+    print('PASS preview quote deadline, demo reservation and cancel release',flush=True)
     assert row()['state']=='已结束' and platform()['open']==0
     print('PASS GTC limit, cancel, idempotent approval and altered request denied',flush=True)
     first=place('bb',take=True)
