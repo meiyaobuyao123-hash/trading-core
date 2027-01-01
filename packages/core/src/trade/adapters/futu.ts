@@ -34,7 +34,7 @@ export class Futu implements Venue{
  private header
  constructor(private ctx:Context,private d:OpenD){
   if(d.localStream){
-   ensure(!d.live&&!d.encrypted&&verifiedLocalDemo(d.localStream),'仅支持本机富途模拟账户')
+   ensure(!d.encrypted&&verifiedLocalDemo(d.localStream)&&(!d.live||d.localStream.allows(1,d.account,d.market==='HK'?1:2)),'仅支持本机富途模拟账户')
    const stream=d.localStream
    this.d={...d,packet:()=>stream.packet(),rpc:stream.rpc.bind(stream)}
   }else ensure(d.encrypted&&(!d.live||d.plainRefused),'未能确认加密连接')
@@ -43,12 +43,12 @@ export class Futu implements Venue{
  }
  private check(g:Grant){
   ensure(g.platform==='futu'&&g.market===this.d.market&&g.environment===(this.d.live?'live':'demo')&&g.symbol.startsWith(this.d.market+'.'),'账户与市场不符')
-  ensure(this.d.localStream?!this.d.live&&verifiedLocalDemo(this.d.localStream):this.d.encrypted&&(!this.d.live||this.d.plainRefused),'加密连接异常')
+  ensure(this.d.localStream?verifiedLocalDemo(this.d.localStream)&&(!this.d.live||this.d.localStream.allows(1,this.d.account,this.d.market==='HK'?1:2)):this.d.encrypted&&(!this.d.live||this.d.plainRefused),'加密连接异常')
  }
  async snapshot(g:Grant){
   this.check(g)
   const p=await this.ctx.snapshot(g)
-  return {...p,tradable:p.tradable&&this.d.regular(),authorized:p.authorized&&(!this.d.live||this.d.unlocked)}
+  return {...p,tradable:p.tradable&&this.d.regular(),authorized:p.authorized&&(!this.d.live||!!this.d.localStream||this.d.unlocked)}
  }
  position(g:Grant){this.check(g);return this.ctx.position(g)}
  async lookup(g:Grant,row:Order):Promise<Receipt|null>{
@@ -68,10 +68,10 @@ export class Futu implements Venue{
   ensure(number(String(qty),true).lte(row.intent.qty)&&(!qty||number(String(x.fillAvgPrice)).gt(0)), '成交数量或均价不符')
   return receipt(phase,String(x.orderID),String(qty),String(x.fillAvgPrice??0))
  }
- async place(g:Grant,row:Order,signal:AbortSignal){
+ async place(g:Grant,row:Order,signal:AbortSignal):Promise<Receipt>{
   this.check(g)
   const i=row.intent
-  if(this.d.live&&!this.d.unlocked)return {...initial('rejected'),reason:'auth' as const}
+  if(this.d.live&&!this.d.localStream&&!this.d.unlocked)return {...initial('rejected'),reason:'auth' as const}
   const base={packetID:this.d.packet(),header:this.header}
   if(i.purpose==='cancel'){
    const t=this.ctx.target(i.target!)
@@ -85,7 +85,7 @@ export class Futu implements Venue{
    const r=await this.d.rpc(2202,{...base,trdSide:i.side==='buy'?1:2,code:g.symbol.split('.')[1],qty:+i.qty,
     orderType:sl?10:1,price:+i.price,...(sl?{auxPrice:+i.price}:{}),timeInForce:sl?1:0,
     adjustPrice:true,adjustSideAndLimit:i.side==='buy'?-0.01:0.01,remark:row.id,fillOutsideRTH:false},signal)
-   if(r.retType!==0)return initial('rejected')
+   if(r.retType!==0)return {...initial('rejected'),reason:this.d.live?'auth':'rule'}
   }
   return await this.lookup(g,row)??initial('unknown')
  }

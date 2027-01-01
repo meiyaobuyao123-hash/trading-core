@@ -204,7 +204,9 @@ export class Session{
   return venues.map(platform=>{
    const supported=this.demo&&['binance','okx','hyperliquid'].includes(platform)
    const phase=this.db.get<{phase:string}>('connection/'+platform+'/demo')?.phase
-   const bound=[...this.channels.values()].filter(c=>c.platform===platform&&!this.db.get('stop/'+binding(c)))
+   // This projection is a contract with the crypto credential helper. OpenD and
+   // fund connections have separate state methods and do not use that helper.
+   const bound=[...this.channels.values()].filter(c=>c.platform!=='futu'&&c.platform===platform&&!this.db.get('stop/'+binding(c)))
    const livePhase=this.live&&supported?this.db.get<{phase:string}>('connection/'+platform+'/live')?.phase:undefined
    return {platform,...(livePhase&&['verified','deleting'].includes(livePhase)?{livePhase}:{}),...(supported&&['verified','deleting'].includes(phase??'')?{phase}:{}),
     ready:(supported?(['demo',...(this.live?['live']:[])] as Environment[]).filter(e=>!bound.some(c=>c.environment===e)):[]),environments:bound.map(c=>c.environment)}

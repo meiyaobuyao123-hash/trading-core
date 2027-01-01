@@ -9,7 +9,8 @@ type State={platform:Platform;ready:Environment[];environments:Environment[];use
 type Budget={used:string;remaining?:string;limit?:number;pnl:string;byVenue:Partial<Record<Platform,string>>}
 type Review={platform:Platform;environment:Environment;symbol:string;summary:string;cost:string;loss:string;stop:string;hash:string;isDefault?:boolean;agreements?:string[]}
 type Report={state:string;symbol:string;quantity:string;price:string;stop?:string}
-export type TradeClient=(op:'readCaps'|'setCaps'|'status'|'diagnostics'|'authorize'|'limits'|'check'|'test'|'confirm'|'disable'|'orders'|'history'|'halt'|'resume'|'submit'|'preview'|'manage',params?:unknown)=>Promise<any>
+import {FundDesk} from './fund-trading.js'
+export type TradeClient=(op:'fund'|'stock'|'readCaps'|'setCaps'|'status'|'diagnostics'|'authorize'|'limits'|'check'|'test'|'confirm'|'disable'|'orders'|'history'|'halt'|'resume'|'submit'|'preview'|'manage',params?:unknown)=>Promise<any>
 const detail={hyperliquid:'永续与现货，API 钱包',binance:'现货与 U 本位合约，本机密钥',okx:'现货与 USDT 永续',futu:'港股与美股，登录 OpenD 后使用',fund:'场外基金申购与赎回'}
 const tips={hyperliquid:'到官方 API 页面创建专用钱包。不要使用主钱包私钥。现货由本机监控止损，Mac 必须保持运行。',binance:'先开通模拟合约账户，再创建专用模拟凭证。仅支持单向持仓、单币种保证金。不得填写实盘凭证。',okx:'在全球站创建读取和交易权限，使用买卖模式。未绑定 IP 的密钥可能因闲置失效。',futu:'只支持本机 127.0.0.1 的 OpenD 模拟账户。模拟止损由本机执行，睡眠时暂停。',fund:'请在同花顺 App 扫码。每一笔申购、赎回都需单独确认。'}
 const tradeLimitLabels=['单笔金额','总投入','单日亏损','杠杆倍数','同时运行策略数']
@@ -103,7 +104,9 @@ export function TradeSettings({client}:{client:TradeClient}){
   client('history').then(result=>{if(request===sequence.current){setAges(result.age??[]);setBudget(result.budget??undefined)}})
    .catch(()=>{if(request===sequence.current){setAges([]);setBudget(undefined)}})
  }
- const refresh=()=>client('status').then(x=>{setRows(x as State[]);readBudget();setTradeMessage('')}).catch(()=>{sequence.current++;setBudget(undefined);setTradeMessage('交易状态未能核对，开通已暂停。')})
+ const refresh=()=>client('status').then(async x=>{
+  const [stock,fund]=await Promise.all([client('stock',{step:'state'}).catch(()=>undefined),client('fund',{step:'state'}).catch(()=>undefined)])
+  setRows((x as State[]).map(r=>r.platform==='futu'&&stock?.connected?{...r,environments:[stock.environment]}:r.platform==='fund'&&fund?.caps?{...r,environments:['live']}:r));readBudget();setTradeMessage('')}).catch(()=>{sequence.current++;setBudget(undefined);setTradeMessage('交易状态未能核对，开通已暂停。')})
  useEffect(()=>{void refresh();const t=setTimeout(refresh,2200);return ()=>clearTimeout(t)},[client])
  const selected=rows.find(x=>x.platform===platform)
  async function run(op:Parameters<TradeClient>[0],body?:unknown){
@@ -137,7 +140,9 @@ export function TradeSettings({client}:{client:TradeClient}){
     try{
      for(const row of targets){
       let ok=false
-      try{ok=(await client('disable',{platform:row.platform,environment:row.env,body:row.env}))?.ok===true}catch{}
+      try{if(row.platform==='fund')ok=!(await client('fund',{step:'disable'})).caps
+      else if(row.platform==='futu')ok=(await client('stock',{step:'disable'})).connected===false
+      else ok=(await client('disable',{platform:row.platform,environment:row.env,body:row.env}))?.ok===true}catch{}
       messages.push(mode(row.env)+' · '+sources[row.platform].name+(ok?' · 已停用':' · 未确认，请到平台核对'))
       report([...messages])
      }
@@ -157,13 +162,17 @@ export function TradeSettings({client}:{client:TradeClient}){
    return ()=>modal.close()
  },[platform])
  const cancel=()=>{if(!guard.current){select(undefined);preview(undefined);setTradeMessage('')}}
- const enter=(p:Platform)=>{select(p);go(0);environment('demo');preview(undefined);setTradeMessage('')}
+ const [funds,showFunds]=useState(false)
+ const [stocks,showStocks]=useState(false)
+ const enter=(p:Platform)=>{if(p==='fund'||p==='futu')select(undefined);if(p==='fund'){showFunds(true);return}if(p==='futu'){showStocks(true);return}select(p);go(0);environment('demo');preview(undefined);setTradeMessage('')}
  const next=(e:Environment='demo')=>{
   const phase=e==='live'?selected?.livePhase:selected?.phase
   if(!selected?.ready.includes(e)||phase==='deleting')return
   environment(e);go(phase==='verified'?2:1)
  }
  return <section id="pref-交易" tabIndex={-1} className="trade15 g7">
+  {funds&&<FundDesk client={client} close={()=>{showFunds(false);void refresh()}}/>}
+  {stocks&&<StockDialog client={client} close={()=>{showStocks(false);void refresh()}}/>}
   {choice&&<DecisionDialog choice={choice} onClose={()=>ask(undefined)}/>}
   <header className="k7 sb budget15" title="平台模拟 · 本机账本含挂单和最近浮盈亏，USDT 和 USDC 按 1:1 合计">
    <div className="fx">
@@ -200,11 +209,11 @@ export function TradeSettings({client}:{client:TradeClient}){
     <div className="mbd"><h2 className="mh">{step? sources[platform].name+' · '+steps[step]:'选择平台'}</h2>
      <div className="scroll74">
      {step===0?<><div className="xs">{rows.map(r=><button key={r.platform} className={'xo'+(r.platform===platform?' on':'')} aria-pressed={r.platform===platform} onClick={()=>enter(r.platform)}>
-       <Mark id={r.platform}/><b className="b6">{sources[r.platform].name}</b><span className="f12 su">{{hyperliquid:'API 钱包',binance:'本机密钥',okx:'Key、Secret、口令',futu:'本机 OpenD 模拟账户',fund:'App 扫码'}[r.platform]}</span>
+       <Mark id={r.platform}/><b className="b6">{sources[r.platform].name}</b><span className="f12 su">{{hyperliquid:'API 钱包',binance:'本机密钥',okx:'Key、Secret、口令',futu:'本机 OpenD',fund:'App 扫码'}[r.platform]}</span>
       </button>)}</div>
       <div className="nt11 fx"><button className="b7 o" disabled={!selected.ready.includes('demo')||selected.phase==='deleting'} onClick={()=>next()}>平台模拟</button>
       {selected.ready.includes('live')?<button className="b7 d" disabled={busy||selected.livePhase==='deleting'} onClick={()=>next('live')}>实盘，使用真实资金</button>:!selected.environments.includes('live')&&<button className="b7" disabled>实盘 · 完成代码复查后开放</button>}</div>
-      {!selected.ready.length&&!selected.environments.length&&<p className="f13 su">{platform==='fund'?'场外基金没有平台模拟，暂不能提交。':platform==='futu'?'尚未接通本机 OpenD。仅支持模拟账户，已用模拟服务验证。':'本版本尚未接通此平台模拟账户。'}</p>}
+      {!selected.ready.length&&!selected.environments.length&&<p className="f13 su">{platform==='fund'?'请先在连接页扫码。':platform==='futu'?'请先打开 OpenD，选择账户。':'请先在连接页核对该平台。'}</p>}
       {selected.livePhase&&<button className="b7 d" disabled={busy} onClick={()=>void disable([selected],'删除实盘凭证','live')}>删除实盘凭证</button>}
       {selected.phase&&<button className="b7 d" disabled={busy} onClick={()=>void disable([selected],'删除平台模拟凭证','demo')}>删除平台模拟凭证</button>}
       {selected.environments.map(v=><button className="b7 d" key={v} disabled={busy} onClick={()=>void disable([selected],'停用'+sources[selected.platform].name,v)}>停用{mode(v)}</button>)}</>:
@@ -527,3 +536,56 @@ export function PlatformRecords({restricted,client,events,go,env='demo'}:{env?:E
  </section>
 }
 import {PageRows} from './pages.js'
+
+export function StockDialog({client,close}:{client:TradeClient;close:()=>void}){
+ const modal=useRef<HTMLDialogElement>(null),busyRef=useRef(false)
+ const [error,fail]=useState(''),[busy,setBusy]=useState(false)
+ const [accounts,list]=useState<any[]>([]),[selected,pick]=useState<any>(),[binding,bind]=useState<any>()
+ const [port,editPort]=useState('11111'),[code,editCode]=useState('AAPL'),[qty,setQty]=useState('1')
+ const [stop,setStop]=useState(''),[price,setPrice]=useState('')
+ const [cap,single]=useState('300'),[total,setTotal]=useState('1000')
+ const [decision,card]=useState<any>(),[receipt,result]=useState('')
+ const live=(binding?.environment??selected?.environment)==='live'
+ const currency=(binding?.market??selected?.market)==='HK'?'港元':'美元'
+ async function invoke(params:any){
+  if(busyRef.current)return
+  busyRef.current=true;setBusy(true);fail('');result('')
+  try{
+   const r=await client('stock',params)
+   if(r.accounts){list(r.accounts);pick(undefined)}
+   if(r.connected!=null){bind(r);pick(undefined);list([]);card(undefined)}
+   if(r.nonce)card(r)
+   if(r.result){
+    card(undefined)
+    result(r.result.reason==='auth'?'平台已拒绝，请在 OpenD 中解锁交易，核对后重新确认。':r.result.state==='filled'?'已成交，请在策略页查看保护状态':r.result.state==='pending'?'已委托，请到策略页核对挂单':r.result.state==='rejected'?'委托未通过':'请先核对委托结果，不要重复提交')
+   }
+  }catch(e){fail(String(e));card(undefined)}finally{busyRef.current=false;setBusy(false)}
+ }
+ useEffect(()=>{const d=modal.current!;d.showModal();void invoke({step:'state'});return ()=>d.close()},[])
+ return <dialog ref={modal} className="c7 cf dg decision33" aria-label="富途交易" style={{height:'auto',maxHeight:'85vh',overflow:'auto'}} onCancel={e=>{e.preventDefault();if(!busy)close()}}>
+  <section style={{padding:24,display:'grid',gap:14}}>
+   <h2 className="f18 b6">富途 OpenD · {binding?.connected?'管理':'连接'}</h2>
+   {live&&<b className="band15 live">实盘，使用真实资金</b>}
+   {decision?<><p>{decision.trial?'试挂一手限价单，核对后撤销。实际成交仍可能造成损失。第一笔真实买入由你在确认卡上决定。':decision.disable?'停用该账户的交易连接。仍有持仓或挂单时不能停用。':decision.symbol+' · 买入 '+decision.qty+' 股 · 限价 '+decision.price+' · 止损 '+decision.stop}</p>
+   {!decision.disable&&<b className="num">预计委托额 {decision.trial?.spend??decision.cost} {currency}</b>}
+   <button className="b7 p" disabled={busy} onClick={()=>invoke({step:decision.trial?'trial':decision.disable?'disable':'buy',nonce:decision.nonce,approved:true})}>{decision.trial?'确认试挂并撤单':decision.disable?'确认停用':'确认下单'}</button>
+   <button className="b7 o" disabled={busy} onClick={()=>card(undefined)}>返回修改</button></>:<>
+   {!binding?.connected&&<><label>本机端口 <input value={port} inputMode="numeric" onChange={e=>{editPort(e.target.value);list([]);pick(undefined)}}/></label>
+   <button className="b7 o" disabled={busy} onClick={()=>invoke({step:'list',port:Number(port)})}>重新检查</button>
+   {accounts.map(a=><button key={a.ref} aria-pressed={a.ref===selected?.ref} className={'b7 '+(a.ref===selected?.ref?'p':'o')} onClick={()=>{pick(a);editCode(a.market==='HK'?'00700':'AAPL');single(a.market==='HK'?'10000':'300');setTotal(a.market==='HK'?'30000':'1000')}}>{a.environment==='demo'?'模拟':'实盘'} · {a.market} · 尾号 {a.suffix}</button>)}</>}
+   {(selected||binding?.connected)&&<label>股票代码 <input value={code} onChange={e=>editCode(e.target.value.toUpperCase())}/></label>}
+   {selected&&<><label>单笔上限（{currency}）<input inputMode="decimal" value={cap} onChange={e=>single(e.target.value)}/></label>
+   <label>总投入（{currency}）<input inputMode="decimal" value={total} onChange={e=>setTotal(e.target.value)}/></label>
+   <button className="b7 p" disabled={busy} onClick={()=>invoke({step:'select',port:Number(port),ref:selected.ref,market:selected.market,environment:selected.environment,code,limits:[Number(cap),Number(total),selected.market==='HK'?1000:50,1,3]})}>查看试单</button></>}
+   {binding?.connected&&<>
+   <p>{binding.market} · {live?'仅在平台授权范围内使用':'平台模拟 · 本机止损要求软件运行'}</p>
+   <label>股数 <input value={qty} onChange={e=>setQty(e.target.value)}/></label>
+   <label>限价 <input value={price} placeholder="默认用卖一价" onChange={e=>setPrice(e.target.value)}/></label>
+   <label>止损 <input value={stop} onChange={e=>setStop(e.target.value)}/></label>
+   <button className="b7 p" disabled={busy} onClick={()=>invoke({step:'preview',code,qty:Number(qty),price,stop})}>核对买入单</button>
+   <button className="b7 o" disabled={busy} onClick={()=>card({disable:true})}>停用</button></>}</>}
+   {receipt&&<p role="status">{receipt}</p>}{error&&<p role="alert">{error}</p>}
+   <button className="b7 g" disabled={busy} onClick={close}>关闭</button>
+  </section>
+ </dialog>
+}

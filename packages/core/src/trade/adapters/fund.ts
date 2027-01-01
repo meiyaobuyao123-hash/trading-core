@@ -8,7 +8,7 @@ const paths={
  buy:'/openapi/ai/buy',render:'/openapi/ai/redemption/v1/render',redeem:'/openapi/ai/redemption/v2/redeem',revoke:'/openapi/ai/revoke',
  list:'/openapi/order/v2/ai/orderlist',detail:'/openapi/order/v2/ai/detail'
 }
-type Evidence={code:string;account:string;product:string;verified:boolean;risk:number;rating:number;
+export type Evidence={code:string;account:string;product:string;verified:boolean;risk:number;rating:number;
  minimum:string;available:string;canRedeem:boolean;fee:string;expected:string;agreements:{title:string;agreementUrl:string}[];
  kind:'subscribe'|'redeem'|'revoke';amount:string;mode:'0'|'1';hash:string;expires:number;serial?:string}
 export function checkFund(e:Evidence,now:number){
@@ -33,6 +33,14 @@ export function revokeFields(detail:any,serial:string){
  return {revokeAppSheetNo:serial,transActionAccountId:detail.transactionAccountId,
   refundSource:['020','022','039'].includes(detail.businessCode)&&String(detail.feeSource)==='0'?'1':'0'}
 }
+const phases=['已受理','已撤销','部分确认','已确认','确认失败','认购已受理','订单作废'] as const
+export function fundStatus(detail:Record<string,unknown>,serial:string){
+ ensure(/^\d+$/.test(serial)&&detail.appSheetSerialNo===serial&&/^[0-6]$/.test(String(detail.confirmFlag)),'基金确认结果不明，请到同花顺核对')
+ const flag=Number(detail.confirmFlag)
+ const decimal=(value:unknown)=>value==null?null:number(String(value),true).toFixed()
+ return {status:phases[flag],pending:[0,5].includes(flag),canRevoke:String(detail.cancelFlag)==='0'&&[0,5].includes(flag),
+  shares:decimal(detail.confirmShare??detail.confirmVol),nav:decimal(detail.netValue??detail.nav),flag}
+}
 export class Fund extends BoundVenue{
  private consumed=false
  private facts:Evidence
@@ -49,7 +57,7 @@ export class Fund extends BoundVenue{
   const res=await this.wire({method:get?'GET':'POST',url:op==='init'?url+'?fundCode='+code:url,
    headers:{Authorization:'Bearer '+this.token.toString(),'Content-Type':'application/json'},
    body:get||op==='init'?undefined:JSON.stringify(args)},signal)
-  ensure(res.status===200&&String(res.body?.code)==='0'&&res.body?.data,'请到同花顺核对，不能自动重试')
+  ensure(res.status===200&&(String(res.body?.code)==='0'||res.body?.status_code==='0000'||res.body?.error?.id===0)&&res.body?.data,'请到同花顺核对，不能自动重试')
   return res.body.data
  }
  verifyFundExit(g:Grant,i:Intent){
@@ -97,7 +105,13 @@ export class Fund extends BoundVenue{
   if(!id)return null
   const detail=await this.request('detail',{appSheetSerialNo:id})
   ensure(detail.appSheetSerialNo===id)
-  return detail.revoked===true?{...row.response,state:'cancelled' as const}:row.response
+  ensure(detail.transactionAccountId===this.facts.account&&(!detail.fundCode||detail.fundCode===g.symbol),'账户或基金不符')
+  const status=fundStatus(detail,id)
+  if(status.pending)return row.response
+  if(status.flag===1)return {...row.response,state:'cancelled' as const}
+  if(status.flag===4||status.flag===6)return {...row.response,state:'rejected' as const}
+  ensure(status.shares&&status.nav&&number(status.shares).gt(0)&&number(status.nav).gt(0),'缺少确认份额或净值，请到同花顺核对')
+  return {...row.response,state:status.flag===2?'partial' as const:'filled' as const,filled:status.shares,avg:status.nav}
  }
  destroy(){this.token.fill(0);this.consumed=true}
 }

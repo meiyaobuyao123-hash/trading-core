@@ -18,7 +18,7 @@ export class Okx extends BoundVenue{
  constructor(ctx:Context,private c:Config,wire?:Wire){
   super(ctx,wire);ensure(/^[A-Z0-9]{1,22}-USDT(-SWAP)?$/.test(c.symbol))
  }
- cancelOrphan(instId:string,id:string){
+ cancelBoundOrder(instId:string,id:string){
   ensure(instId===this.c.symbol&&/^ma[a-f0-9]{28}$/.test(id),'委托与市场不符')
   return this.request('POST','/api/v5/trade/cancel-order',{instId,clOrdId:id})
  }

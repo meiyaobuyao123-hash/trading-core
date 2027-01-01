@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto';
+import {fundLock} from './fund-lock.js';
 import {Funds} from '../packages/core/src/data/fund.js';
 import {OpenD} from '../packages/core/src/data/opend.js';
 import {ensure} from '../packages/core/src/market/metrics.js';
@@ -16,7 +17,7 @@ export class Holdings{
  private opened=0;
  private generation=0;
  private dismiss?:()=>void;
- constructor(base:string){
+ constructor(private base:string){
    this.prefs=stateFile(base,'external-holdings');
    const id=this.prefs.get('device')??randomUUID();
    this.prefs.put('device',id);
@@ -41,7 +42,7 @@ export class Holdings{
        }
      }
      if(this.prefs.get('fund')){
-       const r=await this.funds.view();
+       const r=await fundLock(this.base,()=>this.funds.view());
        if(g===this.generation)this.fundState=r
      }
    }finally{this.refreshing=false}
@@ -79,13 +80,13 @@ export class Holdings{
      return {state}
    }
    case 'cancelScan':this.clear();break;
-   case 'accept':await this.funds.confirm();this.generation++;this.prefs.put('fund',true);void this.refresh();break;
+   case 'accept':await fundLock(this.base,()=>this.funds.confirm());this.generation++;this.prefs.put('fund',true);void this.refresh();break;
    case 'fundCard':
      if(!this.prefs.get('fund'))return {reason:'尚未连接基金服务'}
-     try{return await this.funds.card(a.code,a.buy)}catch{return {reason:'未取得基金资料，请检查连接和扫码权限'}}
+     try{return await fundLock(this.base,()=>this.funds.card(a.code,a.buy))}catch{return {reason:'未取得基金资料，请检查连接和扫码权限'}}
    case 'fundOff':
      if(await native('fund','confirm')==='confirmed'){
-       this.clear();this.generation++;await this.funds.disconnect();this.prefs.put('fund',false);
+       this.clear();this.generation++;await fundLock(this.base,()=>this.funds.disconnect());this.prefs.put('fund',false);
        this.fundState={items:[],state:'未连接'}
      }
      break;

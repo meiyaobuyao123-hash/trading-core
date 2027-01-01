@@ -24,11 +24,12 @@ const unreal=(s:R)=>num(s.mark).sub(s.avg).times(s.qty);
 export function prepare(d:R,t:Frame,now:number){
  const f=d.fields,spot=f.market==='spot';
  if(f.source==='binance'&&(!d.preview?.identity||d.preview.source!=='binance'))rejectExternal(f)
- rejectExternal(f.source==='binance'?{...f,source:undefined}:f);
+ rejectExternal(f.source==='binance'||f.source==='okx'?{...f,source:undefined}:f);
  ensure(pairs(f.market)&&t.source===(f.source??'hyperliquid')&&num(t.mark).gt(0),'模拟盘行情来源不符');
  const route=paperObservation(f,t);
  const setup=preview(d.kind,f,t);
  const previous=d.preview;
+ if(t.source==='okx')ensure(t.identity&&t.kind==='crypto'&&t.step&&previous?.identity===t.identity&&previous.step===t.step&&previous.precision===t.size,'欧易规格已变化');
  if(t.source==='binance')ensure(previous?.identity===t.identity&&previous?.step===t.step&&previous?.minimum===t.minimum&&previous?.precision===t.size,'交易规格变更，需重新确认');
  ensure(previous&&previous.source===t.source,'没有符合要求的预估');
  const p:R={route,qty:'0',avg:'0',funding:'0',fees:'0',realized:'0',leverage:f.leverage??1,spot,
@@ -234,6 +235,7 @@ export class Paper{
     filledValue=num(0);
     const wanted=(dir<0&&spot?D.min(amount,position()):amount).toDP(n,D.ROUND_DOWN);
     ensure(wanted.gt(0),'可成交数量不足');
+    if(t.source==='okx'&&!exitOnly)ensure(wanted.mul(limit??mark).gte(t.minimum!),'低于欧易最小成交量');
     if(t.source==='binance'&&!exitOnly)ensure(wanted.mul(limit??mark).gte(t.minimum!),'名义金额低于币安最小金额');
     const fee=num(limit?d.preview.makerFeePct:d.preview.takerFeePct).div(100);
     let count=num(0);
@@ -455,11 +457,12 @@ export class Paper{
     if(now<s.threshold&&num(s.qty).isZero())continue;
     let pricing=false;
     try{
-     rejectExternal(f.source==='binance'?{...f,source:undefined}:f);
+     rejectExternal(f.source==='binance'||f.source==='okx'?{...f,source:undefined}:f);
      pricing=true;
      const t={...await this.feed(f)};
      s.route=paperObservation(f,t,undefined,s.route);
      ensure(num(t.mark).isFinite()&&num(t.mark).gt(0),'无效标记价');
+     if(t.source==='okx')ensure(t.identity&&t.identity===d.preview.identity&&t.step===d.preview.step&&t.size===d.preview.precision&&t.kind==='crypto','欧易规格不符');
      if(t.source==='binance')ensure(t.symbol===f.symbol+'USDT'&&t.identity&&t.identity===d.preview.identity&&t.step===d.preview.step&&t.minimum===d.preview.minimum&&t.size===d.preview.precision&&t.kind==='crypto','币安规格不符');
      ensure(t.source===d.preview.source&&t.source===(f.source??'hyperliquid')&&t.at<=Date.now()&&Date.now()-t.at<=10000,'行情不新鲜');
      if(t.at<=s.last || (s.lost&&t.at<=s.lost))continue;

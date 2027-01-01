@@ -66,6 +66,7 @@ import {Feed} from '../packages/core/src/strategy/feed.js';
 const live=process.env.MONEYAGENT_STREAM==='public'?new Feed():undefined;
 async function quote(f:Fields){
   ensure(!access||access.permitsSource(f),'该行情模块未开通');
+  if(f.source==='okx')return market.okx.frame({symbol:f.symbol,market:f.market});
   if(f.source==='binance')return catalog.frame(f.metric?f:{...f,metric:'simulation'});
   ensure(!f.source||f.source===(f.market==='cn_stock'?'同花顺':f.market.endsWith('_stock')?'富途':'hyperliquid'),'行情来源不一致');
   if(f.market.endsWith('_stock'))return domestic(f.symbol);
@@ -88,7 +89,8 @@ import {groups} from '../packages/core/src/registry.js'
 let sessions:SourceSessions|undefined;
 let engine:Strategy|undefined;
 if(process.argv[2]){
-  try{engine=new Strategy(new Book(process.argv[2]),quote,(f,t,m)=>f.source==='binance'?catalog.frame(f,m):market.history(t.coin??f.symbol,m?'1m':f.window??'1h'),async(f,t)=>{
+  try{engine=new Strategy(new Book(process.argv[2]),quote,(f,t,m)=>f.source==='okx'?market.okx.history({symbol:f.symbol,market:f.market},m?'1m':f.window??'1h').then(({rows:bars,metrics})=>({bars,indicators:metrics.indicators})):f.source==='binance'?catalog.frame(f,m):market.history(t.coin??f.symbol,m?'1m':f.window??'1h'),async(f,t)=>{
+     if(f.source==='okx')return market.okx.depth({symbol:f.symbol,market:f.market});
      if(f.source==='binance'){
        const d=await catalog.call('paperDepth',{symbol:f.symbol,market:f.market})
        ensure(d.source===t.source&&d.identity&&d.identity===(t as Fields).identity,'盘口与行情来源不同')
@@ -125,6 +127,18 @@ if(process.argv[2]){
       seq=message.seq;
       ensure(Number.isSafeInteger(seq)&&seq>0);
       ensure(engine,'策略数据库不可用，请先核对备份');
+      if(message.input.op==='builtInPrices'){
+        const values=await Promise.all(['hyperliquid','binance','okx'].map(async source=>{
+          try{
+           if(source==='binance'&&access&&!access.module('binance'))return {source}
+           const res=await market.query('market.overview',{coins:['BTC'],market:'perp',source},AbortSignal.timeout(4500))
+           const price=res.items?.[0]?.lastPrice,at=Date.parse(res.asOf)
+           ensure(Number(price)>0&&Number.isFinite(at))
+           return {source,price:String(price),at}
+          }catch{return {source}}
+        }))
+        process.stdout.write(JSON.stringify({seq,result:{values}})+'\n');return
+      }
       if(message.input.op==='programTick'){
         const {advance}=await import('../packages/core/src/strategy/program.js')
         const result=advance(message.input.tick)
@@ -136,7 +150,7 @@ if(process.argv[2]){
         process.stdout.write(JSON.stringify({seq,result})+'\n');return
       }
       if(message.input.op==='dismissCard'){sessions?.finish(message.input.id);process.stdout.write(JSON.stringify({seq,result:{ok:true}})+'\n');return}
-      if(message.input.op==='chooseBinance'||message.input.op==='toggleSource'&&engine.book.get(message.input.id).fields.source!=='binance'){
+      if(message.input.op==='chooseBinance'||message.input.op==='selectBinance'||message.input.op==='toggleSource'&&engine.book.get(message.input.id).fields.source!=='binance'){
         const status=await catalog.call('status',{}).catch(()=>null)
         ensure(Array.isArray(status)&&status.some((x:any)=>!x.stale&&x.markets?.perp),'当前网络无法访问币安')
       }

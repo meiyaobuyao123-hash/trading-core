@@ -25,7 +25,11 @@ export function preview(kind:string,f:Fields,t:Tick):Fields{
     return {...result,currency:f.market==='us_stock'?'USD':'HKD',quantity:quantity.toFixed(),amount:quantity.mul(basis).toFixed()}
   }
   const minimum=D.max(11,t.minimum??11)
-  if(t.source==='binance'){
+  if(t.source==='okx'){
+    ensure(t.step&&t.minimum&&t.identity&&t.kind==='crypto'&&t.symbol===f.symbol&&n>=0&&n<=12&&Number.isInteger(n),'欧易交易规格不完整')
+    Object.assign(result,{step:t.step,minimum:t.minimum,identity:t.identity,symbol:t.symbol,kind:t.kind,precision:n})
+    if(f.limitPrice)ensure(new D(f.limitPrice).mod(t.step).isZero(),'限价不符合欧易价格单位')
+  }else if(t.source==='binance'){
     ensure(t.step&&t.minimum&&t.kind==='crypto'&&t.identity&&t.symbol===f.symbol+'USDT'&&Number.isInteger(n)&&n>=0&&n<=12,'币安交易规格不完整');
     Object.assign(result,{step:t.step,minimum:t.minimum,identity:t.identity,symbol:t.symbol,kind:t.kind,precision:n});
     if(f.limitPrice)ensure(new D(f.limitPrice).mod(t.step).isZero(),'限价不符合币安价格单位')

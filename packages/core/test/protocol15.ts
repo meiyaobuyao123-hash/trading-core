@@ -186,7 +186,7 @@ const mockFund=(book:Book):Wire=>async r=>{
  if(path==='/openapi/order/v2/ai/detail'){
   const a=book.all.find(x=>String(x.no)===b.appSheetSerialNo)
   if(!a)return reply({code:1},404)
-  return data({appSheetSerialNo:String(a.no),revoked:a.phase==='cancelled'})
+  return data({appSheetSerialNo:String(a.no),transactionAccountId:'123',fundCode:'000001',confirmFlag:a.phase==='cancelled'?'1':'0',cancelFlag:a.phase==='cancelled'?'1':'0'})
  }
  return book.bad()
 }

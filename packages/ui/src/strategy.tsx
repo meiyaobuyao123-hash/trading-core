@@ -6,7 +6,7 @@ import React,{useEffect,useRef,useState} from 'react';
 type Row=Record<string,any>;
 export type StrategyControl=(input:Row)=>Promise<Row>;
 const names:Record<string,string>={alert:'盯盘提醒',order:'单笔买卖',trailing:'移动止损',protect:'止盈止损',twap:'分批买卖',recurring:'定投',grid:'网格',dca:'补仓',rule:'自定义规则',
-source:'来源',regularHoursOnly:'仅开盘时提醒',binance:'币安',hyperliquid:'Hyperliquid',kind:'类型',symbol:'标的',market:'市场',lower:'区间下限',upper:'区间上限',lowerStop:'下方止损',upperStop:'上方止损',spacing:'间距',grids:'格数',direction:'方向',amount:'金额',amountType:'金额单位',firstAmount:'首单金额',addAmount:'每次金额',leverage:'杠杆',stopLossPrice:'止损价',stopLossPct:'止损 %',takeProfitPct:'止盈 %',takeProfitAmount:'目标收益',action:'动作',compare:'比较方向',metric:'条件',value:'阈值',window:'周期',expiresAt:'到期',repeat:'重复',reason:'依据',orderType:'委托',limitPrice:'限价',durationMinutes:'时长（分钟）',trailPct:'回撤 %',trailDiff:'回撤价差',maxAdds:'加仓上限',stepPct:'间距 %',times:'次数',every:'周期',time:'时间',until:'截止',rounds:'轮次',conditions:'条件',join:'组合',weekday:'星期',monthDay:'每月几号',hours:'间隔小时',maxPrice:'价格上限',closePct:'平仓 %',reducePct:'减仓 %',activationPrice:'开始跟踪价',neutral:'中性',long:'做多',short:'做空',open_long:'开多',open_short:'开空',buy:'买入',sell:'卖出',close:'平仓',price:'标记价',above:'高于',below:'低于',arithmetic:'等差',geometric:'等比',limit:'限价',single:'单笔',week:'每周',day:'每天',month:'每月',spot:'现货',perp:'永续'};
+source:'来源',regularHoursOnly:'仅开盘时提醒',binance:'币安',okx:'欧易',hyperliquid:'Hyperliquid',kind:'类型',symbol:'标的',market:'市场',lower:'区间下限',upper:'区间上限',lowerStop:'下方止损',upperStop:'上方止损',spacing:'间距',grids:'格数',direction:'方向',amount:'金额',amountType:'金额单位',firstAmount:'首单金额',addAmount:'每次金额',leverage:'杠杆',stopLossPrice:'止损价',stopLossPct:'止损 %',takeProfitPct:'止盈 %',takeProfitAmount:'目标收益',action:'动作',compare:'比较方向',metric:'条件',value:'阈值',window:'周期',expiresAt:'到期',repeat:'重复',reason:'依据',orderType:'委托',limitPrice:'限价',durationMinutes:'时长（分钟）',trailPct:'回撤 %',trailDiff:'回撤价差',maxAdds:'加仓上限',stepPct:'间距 %',times:'次数',every:'周期',time:'时间',until:'截止',rounds:'轮次',conditions:'条件',join:'组合',weekday:'星期',monthDay:'每月几号',hours:'间隔小时',maxPrice:'价格上限',closePct:'平仓 %',reducePct:'减仓 %',activationPrice:'开始跟踪价',neutral:'中性',long:'做多',short:'做空',open_long:'开多',open_short:'开空',buy:'买入',sell:'卖出',close:'平仓',price:'标记价',above:'高于',below:'低于',arithmetic:'等差',geometric:'等比',limit:'限价',single:'单笔',week:'每周',day:'每天',month:'每月',spot:'现货',perp:'永续'};
 Object.assign(names,{change_24h:'24 小时涨跌',change_window:'区间涨跌',funding_hourly:'每小时资金费率',open_interest_1h:'未平仓量变化',rsi14:'RSI14',ema20_cross:'穿越均线 EMA20',ema50_cross:'穿越均线 EMA50',volume_ratio:'成交量倍数',position_pnl:'持仓盈亏',liquidation_distance:'距强平',cn_stock:'A 股',hk_stock:'港股',us_stock:'美股',open:'开仓',reduce:'减仓',notify:'提醒',once:'一次',any:'任一',all:'全部','1h':'1 小时','4h':'4 小时','5m':'5 分钟','15m':'15 分钟','1d':'1 天'})
 function condition(c:Row,f:Row){
  if(c.metric==='time')return '时间到 '+c.time
@@ -50,14 +50,15 @@ export function PricePreferences({call}:{call:StrategyControl}){
  useEffect(()=>{void call({op:'defaultSource'}).then(r=>update(r.source),()=>error('暂时无法读取'))},[call])
 
  return <section className="c7 block34"><h3>默认行情来源</h3>
- <div className="kv7"><span>加密货币</span><Pick value={current} label="加密货币" disabled={!current} items={ready?[['hyperliquid','Hyperliquid'],['binance','币安']]:[['hyperliquid','Hyperliquid']]} choose={id=>void call({op:id==='binance'?'chooseBinance':'chooseHL'}).then(v=>{update(v.source);error('')},()=>error('无法更新，已保留原设置'))}/></div>
+ <div className="kv7"><span>加密货币</span><Pick value={current} label="加密货币" disabled={!current} items={ready?[['okx','OKX'],['hyperliquid','Hyperliquid'],['binance','币安']]:[['okx','OKX'],['hyperliquid','Hyperliquid']]} choose={id=>void call({op:id==='okx'?'chooseOKX':id==='binance'?'chooseBinance':'chooseHL'}).then(v=>{update(v.source);error('')},()=>error('无法更新，已保留原设置'))}/></div>
  {['美股','港股','A 股','基金'].map((k,i)=><div className="kv7" key={k}><span>{k}</span><span>{i<2?'富途':'同花顺'}　<button className="b7 o" onClick={()=>window.dispatchEvent(new Event('ma:connections'))}>去连接</button></span></div>)}
  <small>已有策略沿用确认时的来源。</small>{issue&&<p role="alert">{issue}</p>}</section>
 
 }
 import {Code,Field,Ticket,Risk,PriceStrip,Pick,elapsed} from './ticket.js'
 import {Ladder,Schedule} from './ticket.js'
-import {PnlTrend,PlatformOrder,DecisionDialog,type Decision,type TradeClient} from './trade.js'
+import {FundDesk} from './fund-trading.js'
+import {StockDialog,PnlTrend,PlatformOrder,DecisionDialog,type Decision,type TradeClient} from './trade.js'
 type ReadFund=(action:Row)=>Promise<Row>
 function FundFields({code,buy,read}:{code:string,buy:boolean,read?:ReadFund}){
  const [data,set]=useState<Row>({}), [loading,load]=useState(false)
@@ -77,11 +78,12 @@ function FundFields({code,buy,read}:{code:string,buy:boolean,read?:ReadFund}){
    return <Field key={label} label={label}>{a?<a target="_blank" rel="noreferrer" href={a.url}>阅读</a>:na}</Field>
  })}</dl>
  <div><button type="button" className="b7 o" disabled={!read||loading} onClick={()=>void check()}>{loading?'正在查询':'核对基金资料'}</button></div>
- <p className="nt w" role="status">{data.reason} 基金没有模拟账户。此卡仅供核对，不能提交。</p></>
+ <p className="nt w" role="status">{data.reason} 基金没有模拟账户。请先核对全部协议，再逐笔确认。</p></>
 }
 export function Drafts({call,go,trade,visit,edit,readFund}:{readFund?:ReadFund;visit?:(id?:string)=>void;edit?:()=>void;call:StrategyControl,trade?:TradeClient,go?:(source:string)=>void}){
  const available=useBinance(call).perp
  const [cards,showCards]=useState<Row[]>([])
+ const [desk,openDesk]=useState(false)
  const [rows,set]=useState<Row[]>([]),[id,choose]=useState(''),[error,report]=useState(''),[note,hint]=useState(''),[busy,lock]=useState(false),[delayed,delay]=useState(false);
  const active=useRef(false);
  useEffect(()=>{
@@ -231,14 +233,15 @@ export function Drafts({call,go,trade,visit,edit,readFund}:{readFund?:ReadFund;v
         {f.limitPrice!=null&&<Field label="限价" origin={row.sources?.limitPrice}>{displayMoney(f.limitPrice)} {curr}</Field>}
         <Field label="止损" origin={row.sources?.stopLossPrice}>{stop}</Field>
         {f.stopLossPct!=null&&<Field label="止损比例" origin={row.sources?.stopLossPct}>{f.stopLossPct}%</Field>}</dl>
-        <p className="nt w">富途模拟交易未开通。隔夜跳空可能使亏损超过估算，估算未计费用。</p></>}
-      <p className="nt" role="status">实盘 · 完成代码复查后开放</p>
+        <p className="nt w">请核对账户、股数、价格和止损。隔夜跳空可能使亏损超过估算，估算未计费用。</p></>}
+      <p className="nt" role="status">{trade?'核对后仍需在交易窗口确认':'请在客户端核对'}</p>
+      {trade&&desk&&(fund?<FundDesk key={row.id} client={trade} close={()=>openDesk(false)} draft={{ref:row.id,code:f.symbol,amount:String(f.amount),kind:buy?'subscribe':'redeem'}}/>:<StockDialog client={trade} close={()=>openDesk(false)}/>)}
       {note&&<p role="status">{note}</p>}
      </div>
      <footer className="cff">
       <button className="b7 g" aria-label="放弃草稿" disabled={busy} onClick={()=>doAction('discard')}>放弃</button>
       <button className="b7" disabled={busy} onClick={()=>{edit?.();hint(fund?'请放弃原草稿后重新说明基金和金额。':'请在对话中说明要修改的数量或限价。')}}>修改</button>
-      <button className="b7 p" disabled>{fund?buy?'同意协议并申购':'确认赎回':'确认下单'}</button>
+      <button className="b7 p" disabled={!trade||busy||!waiting} onClick={()=>openDesk(true)}>{fund?'核对基金交易':'打开富途交易'}</button>
      </footer>
     </section>
    </aside>
@@ -260,10 +263,10 @@ export function Drafts({call,go,trade,visit,edit,readFund}:{readFund?:ReadFund;v
  const detail=[priceAlert?'盯盘提醒':null,show(f.market),f.direction?show(f.direction):null,f.leverage?f.leverage+' 倍':null,'第 '+row.rev+' 版'].filter(Boolean).join('，')
  const mark=p?.mark, stop=p?.stopPrice??f.lowerStop??f.stopLossPrice??f.upperStop
  const src=f.source??p?.source??'hyperliquid'
- const label=(exchange:string,market:string)=>(exchange==='binance'?'币安':'Hyperliquid ')+show(market)
+ const label=(exchange:string,market:string)=>(exchange==='okx'?'OKX ':exchange==='binance'?'币安':'Hyperliquid ')+show(market)
  const switchMarket=(exchange:string,market:string)=>{
   panel(false)
-  if(src!==exchange)void doAction('toggleSource',market!==f.market?'switch':undefined)
+  if(src!==exchange)void doAction(exchange==='okx'?'selectOKX':exchange==='binance'?'selectBinance':'selectHL',market!==f.market?'switch':undefined)
   else if(market!==f.market)void doAction('switch')
  }
  const blocks:Record<string,[string,string,unknown,unknown]>={
@@ -339,10 +342,10 @@ export function Drafts({call,go,trade,visit,edit,readFund}:{readFund?:ReadFund;v
 
     {(note||error)&&!changes&&!blocked&&<p role="status" className="nt w">{error||note}</p>}
     {crypto&&!row.replaces&&!changes?<div className="so7"><button className="sq7" aria-expanded={sourcePanel} disabled={busy} onClick={()=>panel(!sourcePanel)}>
-      <Mark id={src==='binance'?'binance':'hyperliquid'}/><span className="co"><span className="su f12">行情来源</span><b>{label(src,f.market)}</b></span><span className="t7" style={{marginLeft:'auto'}}>{row.sources?.source==='用户原话'?'你设定':'默认'}</span>⌄</button>
+      <Mark id={src==='okx'?'okx':src==='binance'?'binance':'hyperliquid'}/><span className="co"><span className="su f12">行情来源</span><b>{label(src,f.market)}</b></span><span className="t7" style={{marginLeft:'auto'}}>{row.sources?.source==='用户原话'?'你设定':'默认'}</span>⌄</button>
      {sourcePanel&&<div className="sm7 c7" ref={picker}><div className="sourceScroll74">{['perp','spot'].map(m=><React.Fragment key={m}><b className="f12 su">{show(m)}</b>
-       {['hyperliquid','binance'].map(e=><button key={e} className={m===f.market&&e===src?'on':''} disabled={busy||e==='binance'&&!available} onClick={()=>switchMarket(e,m)}>
-        <Mark id={e==='binance'?'binance':'hyperliquid'} small/><span className="co"><b>{label(e,m)}</b><span className="su f12">{alert?'盯盘提醒':'模拟成交'}{e==='binance'&&!available?' · 暂不可用':''}</span></span>
+       {['hyperliquid','binance','okx'].map(e=><button key={e} className={m===f.market&&e===src?'on':''} disabled={busy||e==='binance'&&!available} onClick={()=>switchMarket(e,m)}>
+        <Mark id={e==='okx'?'okx':e==='binance'?'binance':'hyperliquid'} small/><span className="co"><b>{label(e,m)}</b><span className="su f12">{alert?'盯盘提醒':'模拟成交'}{e==='binance'&&!available?' · 暂不可用':''}</span></span>
         {m===f.market&&e===src&&mark&&<span className="rt f13" style={{marginLeft:'auto'}}>{show(mark)}{Number.isFinite(age)&&age>=0&&<small className="su f12">{age} 秒前</small>}</span>}
        </button>)}</React.Fragment>)}</div>
        <p className="su f12">启动后不能更换来源，需停止后重新创建。</p></div>}

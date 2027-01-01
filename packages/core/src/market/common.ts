@@ -2,7 +2,7 @@ import {ensure} from './metrics.js';
 export const durations={overview:5000,candles:15000,orderbook:2000,funding:300000};
 export const intervals={'5m':300000,'15m':900000,'1h':3600000,'4h':14400000,'1d':86400000};
 export type Method=keyof typeof durations;
-export type Args={source:'hyperliquid'|'binance',market:'spot'|'perp',coins:string[],limit:number,days:number,interval:keyof typeof intervals};
+export type Args={source:'hyperliquid'|'binance'|'okx',market:'spot'|'perp',coins:string[],limit:number,days:number,interval:keyof typeof intervals};
 export const symbolPattern=/^[a-zA-Z0-9_]{1,24}$/;
 export function shape(data:any,keys:string[]){
   ensure(data&&Object.getPrototypeOf(data)===Object.prototype&&Object.keys(data).every(k=>keys.includes(k)),'未知字段');
@@ -13,7 +13,7 @@ export function parse(method:string,raw:any):[Method,Args]{
   shape(raw,['market','source',...(action==='overview'?['coins']:['coin']),
     ...(action==='candles'?['interval','limit']:action==='funding'?['days']:[])]);
   const {source='hyperliquid',market='perp',days=7,limit=120,interval='1h'}=raw;
-  ensure(['hyperliquid','binance'].includes(source)&&['perp','spot'].includes(market),'来源或市场无效');
+  ensure(['hyperliquid','binance','okx'].includes(source)&&['perp','spot'].includes(market),'来源或市场无效');
   ensure(action!=='candles'||typeof raw.interval==='string'&&Object.hasOwn(intervals,interval),'周期无效');
   ensure(Number.isInteger(days)&&days>=1&&days<=30&&Number.isInteger(limit)&&limit>=1&&limit<=300,'范围无效');
   const coins=action==='overview'?raw.coins:[raw.coin];

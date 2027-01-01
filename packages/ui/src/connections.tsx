@@ -14,6 +14,28 @@ type Row=Record<string,any>
 export function Connections({category="全部",options,portfolio,active,start,manage,other,assets=false,choose,chosen,picker=false,selectedId,disconnect,replace,tools,trade }:{selectedId?:string;disconnect:(b:HTMLElement,c:Connection)=>void;replace:(b:HTMLElement,c:Connection)=>void;tools?:React.ReactNode;trade:()=>void;picker?:boolean,category?:string,options:ShellOptions,portfolio:Row,active:Connection[],start:(b:HTMLElement,v:Venue)=>void,manage:(v:string)=>void,other:(k:'FT'|'TF')=>void,assets?:boolean,choose:(v:SourceId|null)=>void,chosen:SourceId|null}){
  const portal=options.portal, browser=!!portal?.handoff;
  const binance=useBinance(portal?.strategy)
+ const [prices,setPrices]=useState<Row>({})
+ const [clock,setClock]=useState(Date.now())
+ useEffect(()=>{
+  const call=portal?.strategy
+  if(!call||assets||category==='证券与基金')return
+  let stopped=false,pending=false
+  async function reload(){
+   if(pending||stopped||document.hidden)return
+   pending=true
+   try{const result=await call!({op:'builtInPrices'})
+    if(!stopped)setPrices(Object.fromEntries((result?.values??[]).map((x:Row)=>[x.source,x])))
+   }catch{if(!stopped)setPrices({})}finally{pending=false}
+  }
+  void reload()
+  const refresh=setInterval(reload,15000),tick=setInterval(()=>setClock(Date.now()),1000)
+  return ()=>{stopped=true;clearInterval(refresh);clearInterval(tick)}
+ },[portal?.strategy,assets,category])
+ const latest=(id:SourceId)=>{
+  const r=prices[id],age=Math.floor((clock-r?.at)/1000)
+  if(!r?.price||age>45)return id==='binance'?binance.label:'行情待更新'
+  return 'BTC '+Number(r.price).toLocaleString('en-US',{maximumFractionDigits:3})+' '+(id==='hyperliquid'?'USDC':'USDT')+' · '+Math.max(age,0)+' 秒前'
+ }
  const [selection,select]=useState<SourceId>('ths')
  const showCrypto=category!=='证券与基金',showStock=category!=='加密'
  const [snap,set]=useState<Row>({}),[busy,wait]=useState(false),[error,fail]=useState(''),[stage,step]=useState(0)
@@ -70,7 +92,7 @@ export function Connections({category="全部",options,portfolio,active,start,ma
  return <div className="g7 connections34">
  <div className="g7">
  {assets?<section className="c7"><h3 className="hd7">连接账户后查看资产</h3>{list(rows)}</section>:<>
- {showCrypto&&<section className="c7"><header className="hd7 sb"><b>已内置</b><span className="su">无需连接</span></header><div className="bi12 fx">{platformIds.filter(id=>sources[id].publicMarket).map(id=><div key={id} className="fx"><Mark id={id}/><div className="co"><b>{sources[id].name}</b><small className="su">{id==='binance'?binance.label:'公开行情'}</small></div></div>)}</div></section>}
+ {showCrypto&&<section className="c7"><header className="hd7 sb"><b>已内置</b><span className="su">无需连接</span></header><div className="bi12 fx">{platformIds.filter(id=>sources[id].publicMarket).map(id=><div key={id} className="fx"><Mark id={id}/><div className="co"><b>{sources[id].name}</b><small className="su">{latest(id)}</small></div></div>)}</div></section>}
  {has&&<section className="c7"><h3 className="hd7">已连接</h3>{active.map(a=><div className={'ro12 c12 '+(a.id===current?.id?'on':'')} key={a.id}><Mark id={a.venue}/><div className="co"><b>{a.alias}</b><small>{a.environment==='test'?'平台模拟':'实盘只读'} · {a.kind}</small></div>
  <span className="t7">{a.error?.message??(a.permission.source==='binance_test_unverified'?'测试网无法校验权限':a.state==='connected'?'已连接':'待检查')}</span><button className="b7" onClick={()=>manage(a.id)}>管理</button></div>)}{list(linked)}</section>}
  <h3>{has?'可添加':'行情与数据'}</h3>

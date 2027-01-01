@@ -29,6 +29,12 @@ export function assertObservation(binding:Binding,quote:Stamp&{mark:string},dept
 }
 export function paperObservation(fields:Fields,quote:Fields,depth?:Fields,pinned?:Binding){
   if(pinned)ensure(pinned.source===quote.source&&pinned.symbol===fields.symbol&&pinned.market===fields.market,'已确认的行情来源不能更改')
+  if(quote.source==='okx'){
+    ensure(fields.source==='okx'&&['perp','spot'].includes(fields.market),'欧易纸面成交不支持此来源')
+    const b=pinned??{source:'okx',market:fields.market,symbol:fields.symbol,coin:fields.symbol+'-USDT'+(fields.market==='spot'?'':'-SWAP')}
+    assertObservation(b,quote as Stamp&{mark:string},depth as Stamp|undefined,Date.now())
+    return b
+  }
   if(quote.source!=='hyperliquid')return
   // Untagged historical paper-only snapshots carry no venue instrument ID.
   // Never synthesize a missing tag for a tagged snapshot or its book.

@@ -1,6 +1,13 @@
 // The supervisor owns stdin. Secrets arrive only from the native helper on a separate FIFO.
 import {fstatSync,writeSync} from 'node:fs'
 import {Socket} from 'node:net'
+import {OpenDDesktop} from '../packages/core/src/trade/opend-desktop.js'
+import {dirname} from 'node:path'
+import {Funds} from '../packages/core/src/data/fund.js'
+import {FundDesktop} from '../packages/core/src/trade/fund-desktop.js'
+import {fundLock} from './fund-lock.js'
+import {stateFile} from './providers.js'
+import {credential} from './provider-native.js'
 import {Session} from '../packages/core/src/trade/session.js'
 import {Diagnostics,context,codes} from '../packages/core/src/trade/diagnostics.js'
 import {Ledger} from '../packages/core/src/trade/ledger.js'
@@ -37,6 +44,17 @@ if(typeof LOCAL_BINANCE_FIXTURE!=='undefined'){
 }
 const diagnostics=new Diagnostics(db)
 wire=diagnostics.observe(wire)
+const stock=demo?new OpenDDesktop(app,db):undefined
+const dataRoot=dirname(dirname(process.argv[2]))
+let prefs:ReturnType<typeof stateFile>|undefined
+const funds=demo&&allowLive&&typeof LOCAL_BINANCE_FIXTURE==='undefined'?new FundDesktop(db,()=>app.valid('fund'),work=>fundLock(dataRoot,async()=>{
+ ensure(process.argv[1]==='/Applications/MoneyAgent.app/Contents/Resources/runtime/trading/pinned/trade-broker.mjs','请在安装的客户端操作')
+ const flags=prefs??=stateFile(dataRoot,'external-holdings')
+ const device=flags.get('device')
+ ensure(flags.get('fund')&&typeof device==='string','请先在连接页扫码')
+ const provider=new Funds((op,value)=>credential('fund',op,value),device)
+ return provider.withWork(work)
+}),wire):undefined
 const connections=new Map<string,DesktopTrading>()
 for(const platform of ['binance','okx','hyperliquid'] as const)for(const env of ['demo','live'] as const)
  connections.set(platform+'/'+env,new DesktopTrading(app,db,wire,platform,env))
@@ -78,6 +96,7 @@ let last=0
 let tick:Promise<void>|undefined
 const timer=setInterval(()=>{
  if(tick)return
+ void funds?.poll().catch(()=>{})
  tick=app.poll().then(()=>{},()=>{if(Date.now()-last>30000){last=Date.now();emit({event:'unavailable'})}}).finally(()=>{tick=undefined})
 },1000)
 function dispatch(line:string){return context.run({},()=>dispatchOne(line))}
@@ -95,6 +114,8 @@ async function dispatchOne(line:string){
     exposed:running.some(g=>g.environment==='live'),fills:running.filter(g=>g.environment==='live').flatMap(g=>db.rows(g.strategy)
      .filter(o=>Number(o.response.filled)>0).map(o=>({symbol:g.symbol,id:o.id,qty:o.response.filled}))).slice(-50)}
   }
+  else if(x.op==='fund'&&funds)data=await funds.action(x.value)
+  else if(x.op==='stock'&&stock)data=await stock.action(x.value)
   else if(['status','orders','ticket','wake','programNext','programSend'].includes(x.op))data=await app.control({op:x.op,value:x.value})
   else{
    ensure(demo&&x.op==='desktop')
@@ -113,6 +134,7 @@ async function dispatchOne(line:string){
   emit({seq,data})
  }catch(e){
   const reason=context.getStore()?.reason
+  if(e instanceof Error&&['请在 OpenD 中解锁交易，然后点重试','没有找到 OpenD，请先打开','OpenD 还没有登录','OpenD 连接中断，请核对委托'].includes(e.message))return void emit({seq,error:e.message})
   if(e instanceof Error&&/^(?:总投入|单笔|杠杆|策略数|当日亏损) [0-9.]+，上限 [0-9.]+，请去修改限额$|^紧急：(binance|hyperliquid|okx) ETH 买入 [0-9.]+，试单收尾未确认，请再次处理或到平台核对$/.test(e.message))return void emit({seq,error:e.message})
   emit({seq,error:reason?codes[reason]:e instanceof Error&&/^[\u4e00-\u9fff，。、：]{2,48}$/.test(e.message)?e.message:'交易请求已拒绝'})}
 }

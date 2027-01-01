@@ -61,12 +61,22 @@ export class Funds{
  }
  cancel(){this.redeem.clear();this.pending=undefined;this.gen++}
  async disconnect(){this.cancel();this.stale=undefined;ensure(await this.store('remove')==='ok','未断开，请重试')}
+ async withWork<T>(fn:(work:Buffer,scopes:string[])=>Promise<T>){
+   const g=this.gen,raw=await this.store('read')
+   ensure(raw&&this.gen===g,'请先在连接页扫码')
+   const c=JSON.parse(raw),ticket=await this.obtainReadTicket(c,g)
+   const token=Buffer.from(ticket)
+   try{return await fn(token,this.scopes.slice())}finally{token.fill(0)}
+ }
+ private scopes:string[]=[]
  private async obtainReadTicket(c:Row,gen:number){
    const timestamp=this.now(),nonce=randomUUID().replaceAll('-',''),accessKey=c.accessKey;
    const signature=createHmac('sha256',digest(c.secretKey).toString('hex')).update([accessKey,timestamp,nonce].join('|')).digest('hex');
    const r=await this.post(work,{accessKey,timestamp,nonce,signature,refreshToken:c.refreshToken,version:'0.3.0',deviceInfo:this.device,deviceHash:c.deviceHash});
    ensure(r.workToken&&gen===this.gen,'需要重新扫码');
    if(r.newRefreshToken){c.refreshToken=r.newRefreshToken;ensure(await this.store('save',JSON.stringify(c))==='ok','需要重新扫码')}
+   const scopes=r.scopes??r.scope??r.permissions
+   this.scopes=Array.isArray(scopes)?scopes.filter(x=>typeof x==='string'):typeof scopes==='string'?scopes.split(/[ ,]+/):[]
    return r.workToken
  }
  async card(code:string,buy:boolean):Promise<Row>{
@@ -151,7 +161,12 @@ export function fundCard(code:string,init:Row,rule:Row,doc:Row){
   const range=clean(r?.money??r?.days,/^[\d万亿天元年以含上不下至小于大等月 .<>﹤﹥≤≥～~\-（），,]{1,48}$/u)
   return rate&&(range||tiers.length===1)?[[range,rate].filter(Boolean).join(' · ')]:[]
  }):[]
- return {risk:clean(init.fundRiskLevel??base.fundRiskLevel,/^(?:[RC]?[1-5]|中?[高中低]风险)$/),minimum:n(init.minBuyAmount??base.minPurchaseAmount??base.minSubscribeAmount??rule.minBuyAmount),
+ const complete=Array.isArray(doc.tradeInitTreaty)&&doc.tradeInitTreaty.length===agreements.length&&
+  new Set(agreements.map(a=>a.url)).size===agreements.length&&['合同','资料概要','风险揭示'].every(k=>agreements.some(a=>a.title.includes(k)))
+ return {name:clean(init.fundName??base.fundName,/^[\p{L}\p{N}（）《》·() ._-]{1,96}$/u),
+  assessment:clean(init.userRiskLevel??base.userRiskLevel,/^(?:[RC]?[1-5]|中?[高中低]风险)$/),complete,
+  arrival:clean(init.arrivalDate??init.expectedArrivalDate,/^\d{4}-?\d{2}-?\d{2}$/),
+  risk:clean(init.fundRiskLevel??base.fundRiskLevel,/^(?:[RC]?[1-5]|中?[高中低]风险)$/),minimum:n(init.minBuyAmount??base.minPurchaseAmount??base.minSubscribeAmount??rule.minBuyAmount),
   expected:clean(init.confirmDate??base.confirmDate??init.expectedConfirmDate,/^\d{4}-?\d{2}-?\d{2}$/),
   canRedeem:init.canRedeem===true?'可赎回':init.canRedeem===false?'暂不能赎回':undefined,available:n(base.maxRedemptionVol),fees,agreements}
 }

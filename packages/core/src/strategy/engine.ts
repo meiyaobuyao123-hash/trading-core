@@ -40,7 +40,8 @@ export class Strategy{
     this.watch.paperCommand=(d,op)=>this.paper.command(d,op);
   }
   defaultSource(){
-    return this.book.db.prepare("SELECT source FROM price_preferences WHERE market='crypto'").get()?.source==='binance'?'binance':'hyperliquid'
+    const v=this.book.db.prepare("SELECT source FROM price_preferences WHERE market='crypto'").get()?.source
+    return v==='binance'||v==='okx'?v:'hyperliquid'
   }
   rows(){return this.book.list('strategies').filter(r=>!r.archived)}
   async make(kind:string,input:Fields,session:string,lines:string[],old?:Fields){
@@ -56,8 +57,11 @@ export class Strategy{
       if(raw.market==='us_stock'&&/^[A-Z][A-Z0-9-]{0,12}$/.test(raw.symbol))raw.symbol='US.'+raw.symbol
     }
     const fixed=raw.market==='cn_stock'?'同花顺':'富途'
-    const chosen=raw.source??old?.fields?.source??(stock?fixed:this.defaultSource());
-    ensure(stock?chosen===fixed:['hyperliquid','binance'].includes(chosen),'该来源没有这个市场，请换一个');
+    const wantsOkx=/(?:okx|欧易)(?:的|平台)?\s*(?:行情|报价|价格|数据源|数据)/i.test(lines.at(-1)??'')
+    const preferred=raw.source??old?.fields?.source??(stock?fixed:wantsOkx?'okx':this.defaultSource())
+    if(executionPlatform==='okx'&&raw.source)ensure(raw.source==='okx','欧易交易必须使用欧易行情')
+    const chosen=executionPlatform==='okx'?'okx':preferred;
+    ensure(stock?chosen===fixed:['hyperliquid','binance','okx'].includes(chosen),'该来源没有这个市场，请换一个');
     if(!old&&kind!=='alert'&&chosen==='binance'&&this.defaultSource()!=='binance'){
       ensure(lines.some(line=>/币安|binance/i.test(line)),'未指定来源时，策略目前只支持 Hyperliquid 的加密货币，请在确认卡上选择')
     }
@@ -194,8 +198,8 @@ export class Strategy{
     const immediate=op==='notifyNow';
     if(immediate)op='confirm';
     if(op==='defaultSource')return {source:this.defaultSource()};
-    if(op==='chooseBinance'||op==='chooseHL'){
-      const source=op==='chooseBinance'?'binance':'hyperliquid';
+    if(op==='chooseBinance'||op==='chooseOKX'||op==='chooseHL'){
+      const source=op==='chooseOKX'?'okx':op==='chooseBinance'?'binance':'hyperliquid';
       ensure(!this.access||this.access.permitsSource({source}),'行情模块不可用');
       this.book.db.prepare("INSERT OR REPLACE INTO price_preferences VALUES('crypto',?)").run(source);
       return {source}
@@ -258,9 +262,9 @@ export class Strategy{
     ensure(d.kind!=='fund','基金提交将在完成代码复查后开放')
     if(op==='confirm'&&d.executionPlatform==='futu')throw Error('请选择已开通的富途交易账户');
     ensure(!this.access||this.access.permitsSource(d.fields),'该行情模块未开通');
-    if(op==='toggleSource'){
+    if(['toggleSource','selectOKX','selectHL','selectBinance'].includes(op)){
       ensure(!d.replaces&&['spot','perp'].includes(d.fields.market),'已启动或证券类策略不能在此切换')
-      const source=d.fields.source==='binance'?'hyperliquid':'binance';
+      const source=op==='selectOKX'?'okx':op==='selectBinance'?'binance':op==='selectHL'?'hyperliquid':d.fields.source==='binance'?'hyperliquid':'binance';
       const next={...d.raw,source};delete (next as Fields).regularHoursOnly
       return this.make(d.kind,next,d.session,Object.values(d.quotes),d)
     }

@@ -118,6 +118,10 @@ export class Activation{
     await this.sequence(['post','inspect','cancel','cancelled'],p.ref,first)
     this.persist({...p,phase:'waiting'})
    }
+   if(this.channel.platform==='futu'){
+    this.persist({...p,phase:'done'})
+    return {done:true,message:'试挂及撤单已核对。第一笔真实买入由你在确认卡上决定'}
+   }
    this.review=undefined
    const q=Object.freeze({...await this.port.quote()})
    if(!this.validate(q))return {done:false,message:'余额不足，入金后再试'}
