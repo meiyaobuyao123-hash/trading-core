@@ -141,7 +141,7 @@ export function Drafts({call,go,trade}:{call:StrategyControl,trade?:TradeClient,
    <p role="status">{error||note||row.next}</p>
    {row.kind==='alert'||f.action==='alert'?<small>只提醒，不下单。需保持 MoneyAgent 运行。</small>:<small>只启动模拟盘，实际成交可能更差。</small>}
   </section>
-  {trade&&waiting&&(row.kind==='order'&&['single','twap','trailing'].includes(f.kind)||['recurring','grid','dca'].includes(row.kind)||row.kind==='rule'&&f.action==='open')&&['perp','spot'].includes(f.market)&&(!row.executionPlatform||['binance','okx','hyperliquid'].includes(row.executionPlatform))&&<PlatformOrder requested={row.executionPlatform} source={f.source} spot={f.market==='spot'} client={trade} draft={row.id} rev={row.rev} key={row.id+row.rev}/>}
+  {trade&&waiting&&(row.kind==='order'&&['single','twap','trailing'].includes(f.kind)||['recurring','grid','dca'].includes(row.kind)||row.kind==='rule'&&f.action==='open')&&['perp','spot'].includes(f.market)&&(!row.executionPlatform||['binance','okx','hyperliquid'].includes(row.executionPlatform))&&<PlatformOrder stopHint={f.market==='perp'&&f.kind!=='trailing'&&!f.lowerStop&&!f.upperStop&&!f.stopLossPrice&&!f.stopLossPct?'required':f.market==='perp'&&(row.sources?.stopLossPrice==='AI 建议'||row.sources?.stopLossPct==='AI 建议')?'suggested':undefined} requested={row.executionPlatform} source={f.source} spot={f.market==='spot'} client={trade} draft={row.id} rev={row.rev} key={row.id+row.rev}/>}
   {waiting&&<footer><button disabled={busy} onClick={()=>doAction('discard')}>放弃</button><button onClick={()=>hint('在左边聊天中说出要修改的字段，再核对新版本。')}>去聊天里改</button>
     {row.warnings.some((w:string)=>w.includes('条件已经满足'))&&<button disabled={busy} onClick={()=>doAction('notifyNow')}>现在就提醒</button>}
     <button className="tc-primary" disabled={busy||row.state==='缺少信息'} onClick={()=>doAction(row.state==='行情中断'?'reprice':'confirm')}>{busy?delayed?'正在核对结果':'核对中…':row.state==='行情中断'?'刷新预估':row.kind==='alert'||f.action==='alert'?'确认盯盘':p?.capital!=null?'确认启动模拟盘':'确认记录'}</button></footer>}
@@ -199,8 +199,11 @@ function StopReview({title,cancel,children}:{title:string,cancel:()=>void,childr
   <h2>{title}</h2>{children}
  </dialog>
 }
-function Scale15({row:r}:{row:Row}){
+export function Scale15({row:r}:{row:Row}){
  const f=r.fields,p=r.paper,price=p?p.lost?null:p.mark:r.observation?.price
+ if(!p&&r.state==='已结束')return <span className="v7-row-price">
+  {r.lastTrigger?<><small>触发于 {new Date(r.lastTrigger).toLocaleString('zh-CN')}</small>
+   {r.lastTriggerPrice&&<strong>触发时价格 {r.lastTriggerPrice}</strong>}</>:<small>已结束 · 无触发记录</small>}</span>
  const target=(!p&&f.metric==='price')?f.value:null
  const levels:[string,unknown][]=[['当前',price],['触发',target],['止损',p?.stop??f.lowerStop],['止盈',p?.takeProfit],['下限',f.lower],['上限',f.upper]]
  for(const v of p?.levels??[])levels.push(['委托',v.price])

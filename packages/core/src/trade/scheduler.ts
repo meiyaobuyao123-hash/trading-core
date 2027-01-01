@@ -1,3 +1,4 @@
+import D from 'decimal.js'
 import {randomUUID} from 'node:crypto'
 import {isDeepStrictEqual} from 'node:util'
 import {ensure} from '../market/metrics.js'
@@ -48,9 +49,14 @@ export class Scheduler{
   ensure(this.can(g),'已暂停')
   this.db.transaction(()=>{
    this.db.set(key(id),{...run,c:m.state})
+   if(m.skipped==='funds'&&(m.state.shortfalls??0)>=3)this.db.set('paused/'+id,true)
    if(m.order||m.tighten||m.exit)this.db.set('inflight/'+id,true)
   })
   try{
+   if(m.skipped){
+    this.notify(id,m.skipped==='late'?'迟到超过三十分钟，跳过本次定投':(m.state.shortfalls??0)>=3?'连续三次余额不足，已暂停定投':'余额不足，已跳过本次定投')
+    return true
+   }
    if(m.exit)await this.broker.manage(id,'close')
    else if(m.tighten)await this.broker.manage(id,'changeStop',m.tighten)
    else if(m.order){
@@ -90,6 +96,11 @@ export class Scheduler{
    const first=orders.find(r=>r.intent.purpose==='open'&&+r.response.filled>0)
    if(first)t.first=first.response.avg
    if(pos.qty.gt(0))t.mean=pos.cost.div(pos.qty).toFixed()
+   // Send the decision bit only, never the balance, to the strategy worker.
+   if(p.kind==='recurring'){
+    const intent=advance(t).order
+    if(intent&&new D(s.available).mul(t.leverage).lt(new D(intent.qty).mul(intent.price)))t.insufficient=true
+   }
    const ref=randomUUID()
    this.offered.set(ref,{t,rowCount:orders.length,until:s.at+10000})
    return {ref,tick:t}
@@ -101,7 +112,7 @@ export class Scheduler{
   this.offered.delete(ref)
   ensure(q&&q.until>=Date.now(),'已过期')
   const id=q.t.id,{g}=this.db.getGrant(id),run=this.read(id)
-  ensure(run&&g.version===q.t.rev&&g.stop===q.t.stop&&isDeepStrictEqual(run.c,q.t.cursor)&&
+  ensure(run&&g.version===q.t.rev&&(g.stop??'')===q.t.stop&&isDeepStrictEqual(run.c,q.t.cursor)&&
    this.db.rows(id).length===q.rowCount&&isDeepStrictEqual(advance(q.t),move),'意图和授权不符')
   if(isDeepStrictEqual(move,{state:run.c}))return true
   return this.perform(g,run,move)

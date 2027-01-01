@@ -7,7 +7,7 @@ type State={platform:Platform;ready:Environment[];environments:Environment[];use
 type Budget={used:string;pnl:string;byVenue:Partial<Record<Platform,string>>}
 type Review={platform:Platform;environment:Environment;symbol:string;summary:string;cost:string;loss:string;stop:string;hash:string;isDefault?:boolean;agreements?:string[]}
 type Report={state:string;symbol:string;quantity:string;price:string;stop?:string}
-export type TradeClient=(op:'status'|'authorize'|'limits'|'check'|'test'|'confirm'|'disable'|'orders'|'history'|'halt'|'resume'|'submit'|'preview'|'manage',params?:unknown)=>Promise<any>
+export type TradeClient=(op:'status'|'diagnostics'|'authorize'|'limits'|'check'|'test'|'confirm'|'disable'|'orders'|'history'|'halt'|'resume'|'submit'|'preview'|'manage',params?:unknown)=>Promise<any>
 const detail={hyperliquid:'永续与现货，API 钱包',binance:'现货与 U 本位合约，本机密钥',okx:'现货与 USDT 永续',futu:'港股与美股，登录 OpenD 后使用',fund:'场外基金申购与赎回'}
 const tips={hyperliquid:'到官方 API 页面创建专用钱包。不要使用主钱包私钥。现货由本机监控止损，Mac 必须保持运行。',binance:'先开通模拟合约账户，再创建专用模拟凭证。仅支持单向持仓、单币种保证金。不得填写实盘凭证。',okx:'在全球站创建读取和交易权限，使用买卖模式。未绑定 IP 的密钥可能因闲置失效。',futu:'在 OpenD 选择本机密钥并重启。交易密码只在 OpenD 输入，用完请锁定。模拟止损由本机执行。',fund:'请在同花顺 App 扫码。每一笔申购、赎回都需单独确认。'}
 const tradeLimitLabels=['单笔金额','总投入','单日亏损','杠杆倍数','同时运行策略数']
@@ -50,6 +50,32 @@ function DecisionDialog({choice,onClose}:{choice:Decision;onClose:()=>void}){
   </div>
  </dialog>
 }
+export function DiagnosticExport({client,copy=false}:{client:TradeClient;copy?:boolean}){
+ const [notice,set]=useState('')
+ const run=async()=>{
+  try{
+   let before:number|undefined
+   const rows:string[]=[]
+   do{
+    const page=await client('diagnostics',{before})
+    if(!Array.isArray(page.lines)||page.lines.some((s:unknown)=>typeof s!=='string')||page.next&&!(page.next>0&&page.next<(before??Infinity)))throw Error()
+    rows.push(...page.lines)
+    before=page.next
+   }while(before)
+   if(!rows.length){set('最近七天暂无交易诊断记录');return}
+   const log=rows.join('\n')
+   if(copy){await navigator.clipboard.writeText(log);set('已复制诊断记录')}
+   else{
+    const link=document.createElement('a')
+    link.href=URL.createObjectURL(new Blob([log],{type:'text/plain;charset=UTF-8'}))
+    link.download='MoneyAgent-交易诊断.txt';link.click()
+    setTimeout(()=>URL.revokeObjectURL(link.href),3000)
+    set('如未出现下载，请使用复制诊断记录')
+   }
+  }catch{set('未能导出诊断记录，请检查系统权限')}
+ }
+ return <><button type="button" className="b7 g" onClick={()=>void run()}>{copy?'复制':'导出'}诊断记录</button><small role="status">{notice}</small></>
+}
 export function TradeSettings({client}:{client:TradeClient}){
  const [rows,setRows]=useState<State[]>(blank),[platform,select]=useState<Platform>(),[env,environment]=useState<Environment>('demo')
  const [step,go]=useState(0),[busy,working]=useState(false),[error,setTradeMessage]=useState(''),[review,preview]=useState<Review>()
@@ -73,7 +99,7 @@ export function TradeSettings({client}:{client:TradeClient}){
    if(op==='disable'||result.done){select(undefined);await refresh()}
    else if(result.review)preview(result.review)
    else{if(op==='authorize')await refresh();go(step+1)}
-  }catch{setTradeMessage('操作未确认，请先核对，避免重复操作。')}
+  }catch(e){setTradeMessage(typeof e==='string'?e:'操作未确认，请先核对，避免重复操作。')}
   finally{working(false);guard.current=false}
  }
  const [choice,ask]=useState<Decision>()
@@ -120,7 +146,7 @@ export function TradeSettings({client}:{client:TradeClient}){
  <main><Mark id="ths"/><span><b>同花顺 A 股</b><small>没有面向个人的下单接口，仅提供行情与提醒</small></span><span>仅行情</span></main></article>
  <p>停用后停止新订单，撤销会增加持仓的挂单，保留已挂的止损。删除凭证后本机不能再撤单。</p>
  {results.map(s=><p role="status" key={s}>{s}</p>)}
- {error&&<p role="alert">{error}</p>}
+ {error&&<p role="alert">{error}<DiagnosticExport client={client} copy/></p>}
  {platform&&selected&&<dialog open aria-label="开通交易">
  <div className="steps15"><b>开通交易</b>{['选择环境','授权','自动检查','设置限额','试一单'].map((v,i)=><span aria-current={step===i?'step':undefined} key={v}>{i+1}　{v}</span>)}<small>仅开通平台模拟。<br/>凭证保留在本机。</small></div><div className="onboard15">
  <h2>{sources[platform].name} · {['选择环境','授权','自动检查','设置限额','试一单'][step]}</h2>
@@ -133,7 +159,7 @@ export function TradeSettings({client}:{client:TradeClient}){
  step===3?<Limits groups={platform==='fund'?['fund']:platform==='futu'?['HK','US']:['crypto']} save={data=>run('limits',data)} busy={busy}/>:
  platform==='fund'?<p>首笔申购需要你确认</p>:review?<OrderReview client={client} review={review} onDone={()=>{void refresh();preview(undefined);select(undefined)}}/>:<button disabled={busy} onClick={()=>run('test')}>试挂最小限价单并撤销</button>}
  {results.map(s=><p role="status" key={s}>{s}</p>)}
- {error&&<p role="alert">{error}</p>}
+ {error&&<p role="alert">{error}<DiagnosticExport client={client} copy/></p>}
  {(step===1||step===3)&&<button disabled={busy} onClick={()=>{go(step-1);setTradeMessage('')}}>上一步</button>}
  <button disabled={busy} onClick={()=>{select(undefined);preview(undefined)}}>关闭</button></div></dialog>}
  </section>
@@ -175,7 +201,7 @@ function PriceLevels({price,stop,take}:{price:string;stop:string;take?:string}){
  levels.sort((a,b)=>Number(a[1])-Number(b[1]))
  return <div className="levels15">{levels.map(([label,value])=><span key={label}>{label}<strong>{value}</strong></span>)}</div>
 }
-export function PlatformOrder({client,draft,rev,spot,requested,source}:{client:TradeClient;requested?:string;source?:string;spot?:boolean;draft:string;rev:number}){
+export function PlatformOrder({client,draft,rev,spot,requested,source,stopHint}:{stopHint?:'required'|'suggested';client:TradeClient;requested?:string;source?:string;spot?:boolean;draft:string;rev:number}){
  const [card,review]=useState<any>(),[tradeNotice,note]=useState(''),[busy,lock]=useState(false)
  const [channels,setChannels]=useState<Platform[]>([])
  const [choice,choose]=useState<Platform>()
@@ -187,14 +213,28 @@ export function PlatformOrder({client,draft,rev,spot,requested,source}:{client:T
  const platform=choice??channels.find(p=>p===source)??channels[0]
  const name=platform?sources[platform].name:''
  const pending=useRef(false)
- async function run(op:'preview'|'submit'){
-  if(pending.current)return
-  pending.current=true;lock(true);note('正在核对'+name+(spot?'现货':'合约'))
+ const [amend,enter]=useState(''),[drift,flag]=useState(false)
+ const base=useRef<number>(0)
+ const value=amend.trim()?Number(amend):undefined
+ const invalid=value===undefined?stopHint==='required':!(value>0&&value<100)
+ useEffect(()=>{
+  if(!card)return
+  const id=setInterval(()=>void run('preview',true),3000)
+  return ()=>clearInterval(id)
+ },[card,platform,amend])
+ async function run(op:'preview'|'submit',refresh=false){
+  if(invalid||pending.current)return
+  pending.current=true;lock(true);if(!refresh)note('正在核对'+name+(spot?'现货':'合约'))
   try{
    let timer:ReturnType<typeof setTimeout>|undefined
    if(op==='submit')timer=setTimeout(()=>note('正在核对结果，请勿重复提交'),10000)
-   const data=await client(op,{platform,environment:'demo',draft,rev,hash:card?.hash}).finally(()=>clearTimeout(timer))
-   if(op==='preview'){review(data);note('报价有效期最多 10 秒。过期请重新检查。')}
+   const data=await client(op,{platform,environment:'demo',draft,rev,stopPct:value,hash:card?.hash}).finally(()=>clearTimeout(timer))
+   if(op==='preview'){
+    const price=Number(data.reference??data.price)
+    if(!refresh)base.current=price
+    flag(base.current>0&&Math.abs(price/base.current-1)>0.005)
+    review(data);note('报价每 3 秒刷新，确认时按最近报价核对。')
+   }
    else{review(undefined);note(data.state==='scheduled'?'策略已登记，请在策略页查看运行记录':labels[data.state]??'请核对平台订单')}
   }catch(e){review(undefined);note(typeof e==='string'?e:'请检查开通状态和最新草稿，勿重复提交')}
   finally{pending.current=false;lock(false)}
@@ -202,6 +242,8 @@ export function PlatformOrder({client,draft,rev,spot,requested,source}:{client:T
  if(!platform)return <p>{tradeNotice||'请先在设置的交易中开通'+(requested?sources[requested as Platform]?.name??'指定平台':'平台模拟')}</p>
  return <div className="trade15-card">
   <b>{name}{!requested&&!choice?'（默认）':''} · {spot?'现货':'U 本位合约'}</b> <strong className="demo">平台模拟</strong>
+  {stopHint&&<label>{stopHint==='suggested'?'AI 建议 · 可改为止损比例':'合约须先确定止损，可请 Agent 根据行情建议'}<input aria-label="修改止损比例" disabled={busy} value={amend} inputMode="decimal" onChange={e=>{enter(e.target.value);review(undefined);note('请重新核对')}}/>%</label>}
+  {card&&<p>{drift&&<strong role="alert">价格变动超过 0.5% · </strong>}{card.reference&&<>当前价 {card.reference} · {card.tolerance===10?'仅按指定限价或更优价格，限价偏离上限 10%':'市价按 0.5% 保护价取整，委托价偏离最新行情超过 1% 不提交'}</>}</p>}
   {channels.length>1&&<select aria-label="下单平台" disabled={busy} value={platform} onChange={e=>{choose(e.target.value as Platform);review(undefined);note('请重新核对')}}>{channels.map(p=><option key={p} value={p}>{sources[p].name}</option>)}</select>}
   {card&&<><h3>{card.symbol} · {card.summary}</h3><div className="k7 risk15"><span>止损时预计亏损<strong>{card.loss}</strong></span><span>名义金额<strong>{card.cost}</strong></span></div>
    {card.stopLevel?<PriceLevels price={card.price} stop={card.stopLevel} take={card.takeProfit}/>:<p>价格 {card.price}</p>}
@@ -210,10 +252,10 @@ export function PlatformOrder({client,draft,rev,spot,requested,source}:{client:T
    {card.remaining!==undefined&&<small>按本笔估算总投入剩余额度。负数表示超限，此处不代表账户余额。</small>}
    {card.quoteUntil&&<p>报价有效至 {new Date(card.quoteUntil).toLocaleTimeString('zh-CN',{hour12:false})}（本机时间）</p>}
    {card.note&&<p>{card.note}</p>}
-   <p>{spot&&platform==='hyperliquid'?'止损在本机':'止损在'+name}，{card.stop}。预计损失 {card.loss}。</p><p>{card.maximum}</p>
+   <p>{spot&&!card.stopLevel?<strong className="tc-danger" style={{color:'#ae2424'}}>没有止损，最多损失全部本金</strong>:<>{spot&&platform==='hyperliquid'?'止损在本机':'止损在'+name}，{card.stop}</>}。预计损失 {card.loss}。</p><p>{card.maximum}</p>
    {card.takeProfit&&<p>止盈 {card.takeProfit}</p>}{card.warning&&<p>{card.warning}</p>}</>}
   <p role="status">{tradeNotice}</p>
-  <button className="tc-primary" disabled={busy} onClick={()=>void run(card?'submit':'preview')}>{card?'确认在'+name+'模拟下单':'核对平台模拟单'}</button>
+  <button className="tc-primary" disabled={busy||invalid} onClick={()=>void run(card?'submit':'preview')}>{card?'确认在'+name+'模拟下单':'核对平台模拟单'}</button>
   {!LIVE_REVIEWED&&<button disabled>实盘 · 完成代码复查后开放</button>}
  </div>
 }

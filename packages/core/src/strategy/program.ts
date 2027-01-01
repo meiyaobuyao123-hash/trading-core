@@ -7,10 +7,10 @@ export type Program={kind:'grid'|'recurring'|'dca'|'twap'|'trailing'|'rule';size
  interval?:number;calendar?:{time:string;weekday?:number;monthDay?:number};maximum?:string;
  low?:string;high?:string;geo?:boolean;take?:number;step?:number;firstSize?:string;
  trail?:number;distance?:number;activation?:number;terms?:{above?:boolean;price?:number;time?:number}[];any?:boolean}
-export type Cursor={index:number;next:number;lastPrice?:string;best?:string;latched?:boolean;level?:number;finished?:boolean}
-export type Tick={id:string;rev:number;limitOnly?:true;symbol:string;program:Program;cursor:Cursor;at:number;side:'buy'|'sell';
+export type Cursor={shortfalls?:number;index:number;next:number;lastPrice?:string;best?:string;latched?:boolean;level?:number;finished?:boolean}
+export type Tick={insufficient?:true;id:string;rev:number;limitOnly?:true;symbol:string;program:Program;cursor:Cursor;at:number;side:'buy'|'sell';
  price:string;step:string;tick:string;minimum:string;qty:string;stop:string;first?:string;mean?:string;leverage:number;used:string}
-export type Move={state:Cursor;order?:Intent;tighten?:string;exit?:boolean}
+export type Move={skipped?:'late'|'funds';state:Cursor;order?:Intent;tighten?:string;exit?:boolean}
 const positive=(n:number)=>{ensure(Number.isFinite(n)&&n>0,'需要明确的正数');return new D(n)}
 const count=(n:number,max:number)=>{ensure(Number.isInteger(n)&&n>=1&&n<=max,'次数超出允许范围');return n}
 const text=(n:D)=>n.toDP(14,D.ROUND_DOWN).toFixed()
@@ -71,7 +71,7 @@ export function calendarAfter(p:Program,at:number){
  const [h,m]=time.split(':').map(Number),day=new Date(at)
  for(let i=0;i<65;i++){
   const d=new Date(day.getFullYear(),day.getMonth(),day.getDate()+i,h,m)
-  if(+d>at&&d.getHours()===h&&(!weekday||weekday===(d.getDay()||7))&&(!monthDay||d.getDate()===monthDay))return +d
+  if(+d>at&&d.getHours()===h&&(!weekday||weekday===(d.getDay()||7))&&(!monthDay||d.getDate()===Math.min(monthDay,new Date(d.getFullYear(),d.getMonth()+1,0).getDate())))return +d
  }
  throw Error('无法计算下一次日期')
 }
@@ -112,7 +112,7 @@ export function advance(t:Tick):Move{
   if(c.index>=p.count)return state
   if(p.kind==='recurring'&&now-c.next>1800000){
    c.next=calendarAfter(p,now)
-   return state
+   return {...state,skipped:'late'}
   }
   if(p.maximum&&px.gt(p.maximum)){c.next=calendarAfter(p,now);return state}
   c.next=calendarAfter(p,now)
@@ -126,6 +126,13 @@ export function advance(t:Tick):Move{
  if(units.lte(0)||units.mul(price).lt(t.minimum))return state
  const order:Intent={strategy:t.id,version:t.rev,symbol:t.symbol,side:buy?'buy':'sell',purpose:action,round:c.index,attempt:0,level,
   orderType:t.limitOnly?'limit':'market',tif:t.limitOnly?'GTC':'IOC',qty:units.toFixed(),price:price.toFixed()}
+ if(p.kind==='recurring'){
+  if(t.insufficient){
+   c.shortfalls=(c.shortfalls??0)+1
+   return {...state,skipped:'funds'}
+  }
+  c.shortfalls=0
+ }
  c.index++
  if((p.kind==='recurring'||p.kind==='twap'||p.kind==='rule')&&c.index>=p.count)c.finished=true
  return {state:c,order}

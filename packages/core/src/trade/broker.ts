@@ -639,7 +639,13 @@ export class TradeBroker{
   return this.serial(key,i.purpose==='open'?2:0,async()=>{
    try{
     const r=await this.send(i)
-    await this.checkLoss(this.db.getGrant(i.strategy).g)
+    const accepted=this.db.getGrant(i.strategy).g
+    // Never turn an acknowledged fill into a failed submit. Fail closed for the next opening.
+    try{await this.checkLoss(accepted)}
+    catch{
+     this.db.set('review/'+exposure(accepted),true)
+     this.host.notify(i.strategy,'盈亏行情待核对，已保留平台回执')
+    }
     return r
    }
    catch(err){this.db.event(this.host.time(),'intent','denied');throw Error(safe(err))}

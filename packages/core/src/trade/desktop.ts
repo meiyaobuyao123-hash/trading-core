@@ -170,7 +170,8 @@ export class DesktopTrading {
    quantize(number(s.price).mul(side==='buy'?'1.005':'.995').toFixed(),s.tick,side==='buy')
   const qty=number(g.single).div(number(price).mul(s.step)).floor().mul(s.step).toFixed()
   const cost=number(qty).mul(price)
-  ensure(cost.gte(s.minimum)&&number(s.available,true).gte(cost.div(x.leverage)),'余额不足或未达最小委托额')
+  ensure(cost.gte(s.minimum),'金额太小，请提高委托额')
+  ensure(number(s.available,true).gte(cost.div(x.leverage)),'余额不足，请减小委托额')
   const dir=side==='buy'?1:-1
   ensure((!g.stop||number(price).sub(g.stop).mul(dir).gt(0))&&(!g.takeProfit||number(g.takeProfit).sub(price).mul(dir).gt(0)),'止损或止盈方向错误')
   const intent:Intent={strategy:g.strategy,version:x.rev,symbol:x.symbol,side,qty,price,level:0,round:0,attempt:0,purpose:'open',orderType:g.orderType,tif:g.tif}
@@ -187,7 +188,7 @@ export class DesktopTrading {
   const unit=this.platform==='hyperliquid'?' USDC':' USDT'
   const local=spot&&this.platform==='hyperliquid'
   return {hash,note,platform:g.platform,environment:g.environment,symbol:g.symbol,quantity:qty,price,
-   quoteUntil:s.at+10000,stopLevel:g.stop,remaining:this.app.demoBudget(cost.div(x.leverage).toFixed())?.remaining??null,
+   reference:s.price,tolerance:x.orderType==='limit'?10:1,quoteUntil:s.at+10000,stopLevel:g.stop,remaining:this.app.demoBudget(cost.div(x.leverage).toFixed())?.remaining??null,
    stop:!g.stop?'没有止损，最多损失全部本金':(local?'本机监控，退出软件、休眠或断网时没有保护，触发价 ':spot?'现货最新成交价触发 ':'平台标记价触发 ')+g.stop,
    loss:(p?'首笔参考 ':'')+loss.toFixed()+unit+'（不含滑点及费用）',cost:cost.toFixed()+unit,summary:spot?'现货买入 '+qty+'，保护数量按实际到账扣费后计算':(side==='buy'?'开多':'开空')+' '+qty+'，'+x.leverage+' 倍逐仓',
    takeProfit:g.takeProfit,warning:cost.gt(limits[0])||x.leverage>limits[3]?'按你的实盘限额会被拒绝':'',maximum:spot?'极端情况下可能损失全部买入本金和费用':'极端情况下可能损失全部逐仓本金和费用'}

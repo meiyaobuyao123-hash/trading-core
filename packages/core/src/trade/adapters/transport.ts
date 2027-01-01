@@ -28,8 +28,11 @@ const destinations=new Set([
  'https://api.binance.com','https://fapi.binance.com','https://demo-api.binance.com','https://demo-fapi.binance.com',
  'https://www.okx.com','https://trade.5ifund.com'
 ])
+const approvedPaths=new Set(['/info','/exchange'])
+export const diagnosticPath=(s:string)=>approvedPaths.has(s)?s:'/other'
 export function route(origin:string,path:string,method:Request['method'],list:readonly string[]){
  ensure(destinations.has(origin)&&path.startsWith('/')&&new URL(path,origin).href===origin+path&&!/[?#]/.test(path)&&list.includes(method+' '+path),'接口未获准')
+ approvedPaths.add(path)
  return origin+path
 }
 export function quantize(value:string,step:string,up=false){

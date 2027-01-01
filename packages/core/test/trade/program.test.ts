@@ -6,9 +6,11 @@ function make(kind:string,options:Record<string,unknown>):Tick {
   price:'100',step:'0.01',tick:'0.1',minimum:'5',qty:'0',stop:'80',leverage:1,used:'0'}
 }
 describe('only operator-approved managed programs',()=>{
- it('skips missed calendars and unavailable dates',()=>{
+ it('clamps unavailable dates to month end and then returns to the 31st',()=>{
   const t=make('recurring',{every:'month',monthDay:31,time:'09:30',times:2,amount:40})
-  expect(calendarAfter(t.program,+new Date(2028,0,31,10))).toEqual(+new Date(2028,2,31,9,30))
+  expect(calendarAfter(t.program,+new Date(2028,0,31,10))).toEqual(+new Date(2028,1,29,9,30))
+  expect(calendarAfter(t.program,+new Date(2028,1,29,10))).toEqual(+new Date(2028,2,31,9,30))
+  expect(calendarAfter(t.program,+new Date(2027,0,31,10))).toEqual(+new Date(2027,1,28,9,30))
   expect(advance({...t,cursor:{index:0,next:now+60000}}).order).toBeUndefined()
  })
  it('one grid decision after sleeping across multiple levels',()=>{
@@ -62,7 +64,8 @@ it('a named execution venue is not a paper-price override',async()=>{
   const d=await engine.request('draft_recurring',{session:'qa',lines,args})
   expect(d).toMatchObject({state:'待确认'})
   const r=b.get(d.draftId)
-  expect(engine.tradeDraft(r.id,r.rev).executionPlatform).toBe('binance')
+  expect(()=>engine.tradeDraft(r.id,r.rev)).toThrow(/止损/)
+  expect(engine.tradeDraft(r.id,r.rev,3).executionPlatform).toBe('binance')
   expect(r.fields.source).toBe('hyperliquid')
   const mismatch=await engine.request('draft_recurring',{session:'qa',lines:['用币安行情，ETH 永续每次 35'],args})
   expect(mismatch).toMatchObject({state:'参数错误'})
@@ -77,4 +80,23 @@ it('trailing can coexist with an untouched resting profit order only after ackno
  for(const diff of [{external:''},{state:'unknown'},{filled:'1'},{state:'partial'}]){
   expect(blocksStep({...row,response:{...row.response,...diff}},'trailing')).toBe(true)
  }
+})
+it('定投迟到边界、余额不足不补买且三次暂停计数可恢复',()=>{
+ const t=make('recurring',{every:'day',time:'09:30',times:6,amount:40})
+ expect(advance({...t,at:now+1800000}).order).toBeDefined()
+ const late=advance({...t,at:now+1800001})
+ expect(late.skipped).toBe('late')
+ expect(late.state.index).toBe(0)
+ let c=t.cursor
+ for(let n=1;n<=3;n++){
+  const m=advance({...t,at:c.next,cursor:c,insufficient:true})
+  expect(m.skipped).toBe('funds')
+  expect(m.order).toBeUndefined()
+  expect(m.state.shortfalls).toBe(n)
+  expect(m.state.next).toBeGreaterThan(c.next)
+  c=m.state
+ }
+ const ok=advance({...t,at:c.next,cursor:c})
+ expect(ok.order).toBeDefined()
+ expect(ok.state.shortfalls).toBe(0)
 })

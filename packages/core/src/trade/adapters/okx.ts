@@ -58,7 +58,7 @@ export class Okx extends BoundVenue{
  }
  async snapshot(g:Grant){
   this.check(g)
-  const s=await super.snapshot(g);ensure(s.volume&&number(s.volume).gte(1e7),'成交量不足');return s
+  const s=await super.snapshot(g);if(g.environment==='live')ensure(s.volume&&number(s.volume).gte(1e7),'成交量不足');return s
  }
  async isolate(g:Grant){
   this.check(g);ensure(g.market==='perp'&&[1,2,3].includes(g.leverage))

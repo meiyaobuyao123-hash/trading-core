@@ -2,6 +2,7 @@
 import {fstatSync,writeSync} from 'node:fs'
 import {Socket} from 'node:net'
 import {Session} from '../packages/core/src/trade/session.js'
+import {Diagnostics,context,codes} from '../packages/core/src/trade/diagnostics.js'
 import {Ledger} from '../packages/core/src/trade/ledger.js'
 import {shape,LIVE_REVIEWED} from '../packages/core/src/trade/types.js'
 import {address} from '../packages/core/src/trade/adapters/hyperliquid.js'
@@ -29,6 +30,8 @@ if(typeof LOCAL_BINANCE_FIXTURE!=='undefined'){
   return direct({...r,url:base+u.pathname+u.search},s)
  }
 }
+const diagnostics=new Diagnostics(db)
+wire=diagnostics.observe(wire)
 const connections={binance:new DesktopTrading(app,db,wire),okx:new DesktopTrading(app,db,wire,'okx'),hyperliquid:new DesktopTrading(app,db,wire,'hyperliquid')}
 let exchange=false
 async function receive(desktop:DesktopTrading,restore:boolean){
@@ -66,7 +69,8 @@ async function receive(desktop:DesktopTrading,restore:boolean){
 emit({event:'ready',protocol:1})
 let last=0
 const timer=setInterval(()=>void app.poll().catch(()=>{if(Date.now()-last>30000){last=Date.now();emit({event:'unavailable'})}}),1000)
-async function dispatch(line:string){
+function dispatch(line:string){return context.run({},()=>dispatchOne(line))}
+async function dispatchOne(line:string){
  let seq=0
  try{
   const x=JSON.parse(line)
@@ -80,14 +84,17 @@ async function dispatch(line:string){
    const {op,body,platform='binance'}=x.value
    ensure(platform==='binance'||platform==='okx'||platform==='hyperliquid')
    const desktop=connections[platform as keyof typeof connections]
-   if(op==='load'||op==='authorize')data=await receive(desktop,op==='load')
+   if(op==='diagnostics')data=diagnostics.page(body?.before)
+   else if(op==='load'||op==='authorize')data=await receive(desktop,op==='load')
    else{
     data=await desktop.action(op,body)
     if(op==='disable')writeSync(15,Buffer.of(2))
    }
   }
   emit({seq,data})
- }catch(e){emit({seq,error:e instanceof Error&&/^[\u4e00-\u9fff，。、：]{2,48}$/.test(e.message)?e.message:'交易请求已拒绝'})}
+ }catch(e){
+  const reason=context.getStore()?.reason
+  emit({seq,error:reason?codes[reason]:e instanceof Error&&/^[\u4e00-\u9fff，。、：]{2,48}$/.test(e.message)?e.message:'交易请求已拒绝'})}
 }
 let buffer=''
 const pending=new Set<Promise<void>>()

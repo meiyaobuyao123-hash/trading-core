@@ -1,4 +1,4 @@
-import {TradeSettings,PlatformRecords,type TradeClient} from './trade.js'
+import {DiagnosticExport,TradeSettings,PlatformRecords,type TradeClient} from './trade.js'
 import {Connections,Mark} from './connections.js'
 import type {SourceId} from '../../core/src/registry.js'
 import {Lines} from './charts.js';
@@ -524,7 +524,7 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
             <div><h3>账户数据</h3><p>前台30秒、后台120秒；可随时手动刷新。断网暂停，恢复后重新校验。</p></div></section>
             <section tabIndex={-1} id="pref-模型"><h2>模型</h2><div><button aria-label="打开原有模型设置" onClick={()=>options.openAgentSettings?.()}>去设置</button>
               <h3>模型与 Agent</h3><p>模型凭据与交易所凭据相互独立，交易所凭据不会发送给模型。</p></div></section>
-            {options.authorization&&<section id="pref-关于" tabIndex={-1}><img width="64" height="64" src={appLogo} alt="MoneyAgent"/><h2>关于 MoneyAgent</h2><p>版本 0.14.1</p><p>策略演练只用模拟盘，不会操作真实账户。</p><p>各平台的名称和标志归其所有者所有。MoneyAgent 与这些平台没有合作或从属关系。</p></section>}
+            {options.authorization&&<section id="pref-关于" tabIndex={-1}><img width="64" height="64" src={appLogo} alt="MoneyAgent"/><h2>关于 MoneyAgent</h2><p>版本 0.15.2</p>{options.trade&&<><DiagnosticExport client={options.trade}/><DiagnosticExport client={options.trade} copy/></>}<p>策略演练只用模拟盘，不会操作真实账户。</p><p>各平台的名称和标志归其所有者所有。MoneyAgent 与这些平台没有合作或从属关系。</p></section>}
           </div></div>}
         </main>}
       </div>

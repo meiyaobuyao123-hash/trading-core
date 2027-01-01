@@ -132,7 +132,7 @@ if(process.argv[2]){
       }
       if(message.input.op==='tradeDraft'||message.input.op==='issueTrade'){
         const {op,id,rev,proposal}=message.input
-        const result=op==='tradeDraft'?engine.tradeDraft(id,rev):await engine.issueTrade(id,rev,proposal)
+        const result=op==='tradeDraft'?engine.tradeDraft(id,rev,message.input.stopPct):await engine.issueTrade(id,rev,proposal,message.input.stopPct)
         process.stdout.write(JSON.stringify({seq,result})+'\n');return
       }
       if(message.input.op==='dismissCard'){sessions?.finish(message.input.id);process.stdout.write(JSON.stringify({seq,result:{ok:true}})+'\n');return}

@@ -111,15 +111,17 @@ export class Watch{
    const state={last:confirmAt,met:closed||dual&&immediate?false:met,oi:[],cool:0,
      ...(dual?{first:immediate&&met&&!closed?t.sampleAt:null}:{})};
    this.save(started);this.store(d.id,state);
-   if(immediate&&met&&!dual&&!closed){this.fire(started,state,confirmAt);this.store(d.id,state);d.state=started.state;d.next=started.next}
+   if(immediate&&met&&!dual&&!closed){this.fire(started,state,confirmAt,undefined,t.mark);this.store(d.id,state);d.state=started.state;d.next=started.next}
  }
- private fire(d:Fields,s:Fields,at:number,hit?:Bar){
+ private fire(d:Fields,s:Fields,at:number,hit?:Bar,price?:unknown){
    if(s.cool>at)return;
    s.cool=at+1800000;
    const again=d.fields.repeat;
    d.next=again?'继续盯盘，30 分钟内合并提醒':'本次提醒已完成，请查看行情';
    if(!again)d.state='已结束';
    d.lastTrigger=hit?.start??at;
+   // A retrospective candle proves a crossing, not the execution-time quote.
+   d.lastTriggerPrice=!hit&&Number(price)>0?String(price):undefined;
    this.save(d);
    const note=hit?'发生在睡眠期间，时间约为 '+new Date(hit.start).toLocaleString('zh-CN')+'，':'';
    const f=d.fields;
@@ -230,11 +232,11 @@ export class Watch{
          if(dual){
            if(missed||!met)s.first=null;
            if(met===true&&s.met!==true){
-             if(s.first!=null&&t.sampleAt!=null&&t.sampleAt>s.first){this.fire(d,s,now);s.met=true;s.first=null}
+             if(s.first!=null&&t.sampleAt!=null&&t.sampleAt>s.first){this.fire(d,s,now,undefined,t.mark);s.met=true;s.first=null}
              else if(t.sampleAt!=null)s.first=t.sampleAt
            }else if(met===false)s.met=false;
          }else{
-           if(s.met===false&&(met===true||hit))this.fire(d,s,now,hit);
+           if(s.met===false&&(met===true||hit))this.fire(d,s,now,hit,t.mark);
            if(met!==undefined)s.met=met;
          }
          if(met==null&&!s.waiting)this.notify(d,now,f.symbol+' 指标数据不足，未触发，请核对数据');

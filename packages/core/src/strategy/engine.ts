@@ -136,7 +136,7 @@ export class Strategy{
     this.book.tx(()=>this.book.save(d));return this.response(d)
   }
   // Private supervisor-only operations. Neither method is exposed in the model tool list.
-  tradeDraft(id:string,rev:number){
+  tradeDraft(id:string,rev:number,chosen?:number){
     this.access?.require('create')
     const d=this.book.get(id),f=d.fields
     const kind=d.kind==='order'?f.kind:d.kind
@@ -146,19 +146,24 @@ export class Strategy{
     ensure(liveDraft(d)&&d.rev===rev&&Date.now()-d.changed<86400000&&!d.missing?.length&&
       ['spot','perp'].includes(f.market)&&(!d.executionPlatform||['binance','okx','hyperliquid'].includes(d.executionPlatform))&&
       (f.market==='spot'?action==='buy':['open_long','open_short'].includes(action))&&!d.replaces,'请核对市场和方向')
-    const stop=f.stopLossPrice??(action==='open_short'?f.upperStop:f.lowerStop)
-    ensure(trail||stop||f.stopLossPct||f.market==='spot','合约下单前请确认止损价或止损比例')
+    const field=f.stopLossPrice?'stopLossPrice':f.stopLossPct?'stopLossPct':null
+    const suggested=field&&d.sources?.[field]==='AI 建议'
+    const editable=f.market==='perp'&&!trail&&!f.upperStop&&!f.lowerStop&&(!field||suggested)
+    ensure(chosen==null||editable&&Number.isFinite(chosen)&&chosen>0&&chosen<100,'请重新确认合约止损')
+    const stop=chosen==null?f.stopLossPrice??(action==='open_short'?f.upperStop:f.lowerStop):undefined
+    const stopPct=chosen??f.stopLossPct
+    ensure(trail||stop||stopPct||f.market==='spot','合约下单前请确认止损价或止损比例')
     ensure(!(stop&&f.stopLossPct)&&!(f.takeProfitPct&&f.takeProfitPrice)&&(!f.amountType||f.amountType==='margin'||f.leverage===1),'请明确本金和保护价')
     ensure(!trail||(!f.amount&&!f.stopLossPrice&&!f.action&&!f.takeProfitPrice),'移动止损只用于已保护的持仓')
     return {draft:id,rev,...(d.executionPlatform?{executionPlatform:d.executionPlatform}:{}),market:f.market,symbol:f.symbol,action,
      amount:String(f.firstAmount??schedule?.size??f.amount),leverage:f.leverage??1,stop:stop?String(stop):'',
-     ...(schedule?{schedule}:{}),...(f.stopLossPct?{stopPct:f.stopLossPct}:{}),
+     ...(schedule?{schedule}:{}),...(stopPct?{stopPct}:{}),
      ...(f.takeProfitPct&&kind!=='dca'?{takePct:f.takeProfitPct}:{}),
      orderType:schedule?'market':f.orderType,...(f.takeProfitPrice?{takeProfit:String(f.takeProfitPrice)}:{}),
      ...(f.orderType==='limit'?{price:String(f.limitPrice)}:{})}
   }
-  async issueTrade(id:string,rev:number,proposal:import('../trade/types.js').Intent){
-    const d=this.tradeDraft(id,rev),row=this.book.get(id)
+  async issueTrade(id:string,rev:number,proposal:import('../trade/types.js').Intent,chosen?:number){
+    const d=this.tradeDraft(id,rev,chosen),row=this.book.get(id)
     if(d.schedule){
       const plan=proposal as unknown as {arm:string;strategy:string;version:number;symbol:string}
       ensure(plan.arm===d.schedule.kind&&plan.strategy===id&&plan.version===rev&&plan.symbol===d.symbol,'策略确认单不匹配')
@@ -171,7 +176,7 @@ export class Strategy{
     const {LivePort}=await import('./ports.js')
     let sent
     const port=new LivePort(async intent=>{sent=intent;return {state:'recorded',filled:'0',avg:'0',fee:'0'}})
-    this.tradeDraft(id,rev)
+    this.tradeDraft(id,rev,chosen)
     row.state='平台委托待核对';row.rev++;row.next='请在交易策略中核对平台状态'
     this.book.tx(()=>this.book.save(row))
     await port.submit({...proposal,strategy:id,version:rev,symbol:d.symbol,side:d.action==='open_short'?'sell':'buy',purpose:'open'})

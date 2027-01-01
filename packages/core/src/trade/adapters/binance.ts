@@ -98,7 +98,7 @@ export class Binance extends BoundVenue{
   this.check(g)
   if(g.market==='spot'&&g.takeProfit)ensure(this.c.oco&&this.c.orderTypes.includes('LIMIT_MAKER'),'此交易对不支持止盈止损组合')
   const rules=await super.snapshot(g)
-  ensure(rules.volume&&number(rules.volume).gte(10000000),'成交量不足')
+  if(g.environment==='live')ensure(rules.volume&&number(rules.volume).gte(10000000),'成交量不足')
   return rules
  }
  async isolate(g:Grant){
