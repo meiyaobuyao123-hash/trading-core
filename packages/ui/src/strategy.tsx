@@ -47,8 +47,10 @@ export function PricePreferences({call}:{call:StrategyControl}){
  <option value="hyperliquid">Hyperliquid</option><option value="binance" disabled={!ready}>{ready?'币安':'币安 · 当前网络无法访问'}</option></select></label>
  <p>美股和港股 · 富途　　A 股 · 同花顺</p><small>只影响新建的提醒和模拟策略，已有策略沿用确认时的来源。</small>{issue&&<p role="alert">{issue}</p>}</section>
 }
-import {PlatformOrder,type TradeClient} from './trade.js'
-export function Drafts({call,go,trade}:{call:StrategyControl,trade?:TradeClient,go?:(source:string)=>void}){
+import {Code,Field,Ticket,Risk,PriceStrip} from './ticket.js'
+import {Ladder,Schedule} from './ticket.js'
+import {PlatformOrder,DecisionDialog,type Decision,type TradeClient} from './trade.js'
+export function Drafts({call,go,trade,visit,edit}:{visit?:(id?:string)=>void;edit?:()=>void;call:StrategyControl,trade?:TradeClient,go?:(source:string)=>void}){
  const available=useBinance(call).perp
  const [cards,showCards]=useState<Row[]>([])
  const [rows,set]=useState<Row[]>([]),[id,choose]=useState(''),[error,report]=useState(''),[note,hint]=useState(''),[busy,lock]=useState(false),[delayed,delay]=useState(false);
@@ -65,12 +67,43 @@ export function Drafts({call,go,trade}:{call:StrategyControl,trade?:TradeClient,
    void refresh();const timer=setInterval(refresh,1800);return ()=>{closed=true;clearInterval(timer)};
  },[call]);
  const [tab,switchTab]=useState<'待确认'|'运行中'>();
+ const [ticket,setTicket]=useState<{id:string;demo:boolean}>()
+ const [sending,submitting]=useState(false)
+ const [previous,compare]=useState<Row>()
+ const [sourcePanel,panel]=useState(false)
+ const [review,ask]=useState<Decision>()
+ const [why,explain]=useState('')
  const pending=rows.filter(r=>['待确认','缺少信息','行情中断'].includes(r.state))
- const running=rows.filter(r=>!pending.includes(r))
+ const running=rows.filter(r=>!pending.includes(r)&&!['已结束','已归档'].includes(r.state))
  const group=tab??(pending.length?'待确认':'运行中')
  const list=group==='待确认'?pending:running
  const row=list.find(r=>r.id===id)??list[0];
- const tabs=<div className="s7 ma-tabs">{(['待确认','运行中'] as const).map(n=><button key={n} aria-pressed={n===group} onClick={()=>{switchTab(n);hint('')}}>{n} · {n==='待确认'?pending.length:running.length}</button>)}</div>
+ const tabs=<div className="s7 ma-tabs">{(['待确认','运行中'] as const).map(n=><button key={n} disabled={busy||sending} className={n===group?'on':''} aria-pressed={n===group} onClick={()=>{switchTab(n);hint('');panel(false)}}>{n} · {n==='待确认'?pending.length:running.length}</button>)}</div>
+ const manage=(r:Row)=>{
+  const resume=['已暂停','需要你处理'].includes(r.state)
+  const position=r.paper?.qty!=null&&+r.paper.qty!==0
+  const act=async(op:string)=>{
+   if(active.current)return
+   active.current=true;lock(true)
+   try{await call({op,id:r.id,rev:r.rev});set((await call({op:'list'})).items)}
+   catch{hint('未完成，请核对最新策略状态。')}
+   finally{active.current=false;lock(false)}
+  }
+  return <div className="fx"><button className="b7" disabled={busy} onClick={()=>ask({title:(resume?'恢复':'暂停')+r.fields.symbol,message:resume?'核对行情后继续运行。':'暂停新开仓，已有持仓不变。',confirmText:resume?'恢复':'暂停',accept:()=>void act(resume?'resume':'pause')})}>{resume?'恢复':'暂停'}</button>
+  <button className="b7 d" disabled={busy} onClick={()=>ask({title:'停止 '+r.fields.symbol+' '+show(r.kind),stop:position?'stop':undefined,spotPaper:r.fields.market==='spot',details:position?['持仓 '+r.paper.qty+' '+r.fields.symbol+'，预计盈亏 '+pnlText(r.paper.floating)]:[],message:position?'请选择如何处理模拟持仓。':'停止后不再检查信号。',danger:true,confirmText:'停止策略',accept:value=>void act(value==='close'?'flatten':'stop')})}>停止</button>
+  <button className="b7 o" onClick={()=>visit?.(r.id)}>详情</button></div>
+ }
+ if(tab==='运行中'||group==='运行中'&&running.length)return <aside className="agr ma-cards" aria-label="运行中的策略">
+  {tabs}{review&&<DecisionDialog choice={review} onClose={()=>ask(undefined)}/>}
+  {!running.length&&<p className="tile c7">暂无运行中的策略</p>}
+  {running.map(r=><section key={r.id} className="c7 tile"><div className="fx"><Code symbol={r.fields.symbol}/>
+    <div className="co"><b className="b6 f16">{r.fields.symbol} {show(r.kind)}</b><span className="f13 su fx"><i className={'dot '+(r.state==='运行中'?'':'off')}/>{r.state}</span></div>
+    {r.paper?.net!=null&&<b className={'b6 f18 rt '+(r.paper.net>=0?'up':'dn')}>{pnlText(r.paper.net)}</b>}</div>
+    <PriceStrip levels={[['止损',r.paper?.stop],['现价',r.paper?.mark],['止盈',r.paper?.takeProfit]]}/>{manage(r)}
+  </section>)}
+  <button className="b7 o" onClick={()=>visit?.()}>查看全部策略</button>
+  <p role="status">{error||note}</p>
+ </aside>
  const card=cards[0]
  if(card&&!row){
   const key:SourceId=card.source==='futu'||card.source==='ht'||card.source==='ths'?card.source:'hyperliquid'
@@ -90,12 +123,17 @@ export function Drafts({call,go,trade}:{call:StrategyControl,trade?:TradeClient,
  if(!row&&!error)return null;
  if(!row)return <aside className="ma-cards" role="status">{error}</aside>;
  const {fields:f,preview:p}=row;
- const doAction=async(op:string)=>{
+ const doAction=async(op:string,next?:string)=>{
    if(active.current)return;
    active.current=true;lock(true);hint('');delay(false);
    const timer=setTimeout(()=>delay(true),10000);
    try{
-     const r=await call({op,id:row.id,rev:row.rev});
+     let r=await call({op,id:row.id,rev:row.rev});
+     if(next){const updated=(await call({op:'list'})).items.find((v:Row)=>v.id===row.id)
+       if(updated?.rev!==row.rev+1)throw Error('草稿已经变化，请重新核对市场。')
+       r=await call({op:next,id:row.id,rev:updated.rev})}
+     if(r.recheck){compare(row.preview);explain(row.id)}
+     else explain('')
      hint(r.recheck?'价格或时间发生变化，请核对新版本再确认。':r.duplicate?'已在另一个窗口确认':r.next);
      set((await call({op:'list'})).items);
    }catch(e){hint(e instanceof Error?e.message:'操作未完成，请重新查看状态')}
@@ -110,15 +148,90 @@ export function Drafts({call,go,trade}:{call:StrategyControl,trade?:TradeClient,
    <button disabled title="完成代码复查后开放">{f.action==='申购'?'同意协议并申购':'确认赎回'}</button>
    <p role="status">完成代码复查后开放</p><button disabled={busy} onClick={()=>doAction('discard')}>放弃草稿</button>
    {note&&<p>{note}</p>}</section></aside>
- return <aside className="ma-cards" aria-label="策略卡片">
-  {tabs}<div className="ma-switch">{list.map(r=><button key={r.id} aria-pressed={r.id===row.id} onClick={()=>{choose(r.id);hint('')}}>{r.fields.symbol} · {r.state}</button>)}</div>
-  <section>
-   <div className="ma-title"><strong>{f.symbol} {show(f.kind&&f.kind!=='single'?f.kind:row.kind)}</strong>
-   {waiting&&['spot','perp'].includes(f.market)&&<button disabled={busy} onClick={()=>doAction('switch')}>改为{f.market==='perp'?'现货':'永续'}</button>}</div>
-   <small>模拟盘 · {show(f.market)} · 第 {row.rev} 版 · {row.state}</small>
-   <label className="ma-source-choice">行情来源 · {row.sources?.source==='你设定'?'你设定':'默认'}　
-   {waiting&&!row.replaces&&['spot','perp'].includes(f.market)?<select disabled={busy} value={f.source??'hyperliquid'} onChange={()=>void doAction('toggleSource')}>
-    <option value="hyperliquid">Hyperliquid</option><option value="binance" disabled={!available}>{available?'币安':'币安 · 当前网络无法访问'}</option></select>:show(f.source??p?.source)}</label>
+ const kind=f.kind&&f.kind!=='single'?f.kind:row.kind
+ const alert=kind==='alert'||f.action==='alert'
+ const crypto=['spot','perp'].includes(f.market)
+ const allowPlatform=!!trade&&waiting&&crypto&&(row.kind==='order'&&['single','twap','trailing'].includes(f.kind)||['recurring','grid','dca'].includes(row.kind)||row.kind==='rule'&&f.action==='open')&&(!row.executionPlatform||['binance','okx','hyperliquid'].includes(row.executionPlatform))
+ const demo=allowPlatform&&(ticket&&ticket.id===row.id?ticket.demo:!!row.executionPlatform)
+ const modify=()=>{edit?.();hint('在原对话说“把'+(alert?'提醒条件':'金额或止损')+'改成…”再核对。')}
+ const discard=()=>void doAction('discard')
+ const missing=row.state==='缺少信息'
+ const priceAlert=alert&&f.metric==='price'
+ const title=row.replaces?'修改 '+f.symbol+' '+show(kind):priceAlert?[f.symbol,f.compare==='below'?'跌至':'涨至',show(f.value)].join(' '):[f.symbol,show(kind)].join(' ')
+ const detail=[priceAlert?'盯盘提醒':null,show(f.market),f.direction?show(f.direction):null,f.leverage?f.leverage+' 倍':null,'第 '+row.rev+' 版'].filter(Boolean).join('，')
+ const mark=p?.mark, stop=p?.stopPrice??f.lowerStop??f.stopLossPrice??f.upperStop
+ const src=f.source??p?.source??'hyperliquid'
+ const label=(exchange:string,market:string)=>(exchange==='binance'?'币安':'Hyperliquid ')+show(market)
+ const switchMarket=(exchange:string,market:string)=>{
+  panel(false)
+  if(src!==exchange)void doAction('toggleSource',market!==f.market?'switch':undefined)
+  else if(market!==f.market)void doAction('switch')
+ }
+ const blocks:Record<string,[string,string,unknown,unknown]>={
+  grid:['最坏亏损','本金',p?.worst,p?.capital],
+  dca:[f.market==='spot'?'最坏亏损，Mac 离线':'最坏亏损','本金上限',p?.worst,p?.capital],
+  alert:priceAlert?['触发价','距现价',f.value,Number(mark)>0&&f.value!=null?(Math.abs(f.value/mark-1)*100).toFixed(2)+'%':null]:[names[f.metric]??'当前值','触发条件',mark,show(f.compare)+' '+show(f.value)],
+  twap:['最坏亏损','总金额',p?.worst,f.amount],
+  recurring:['最坏亏损','总投入',p?.worst,p?.capital],
+  trailing:['当前止损价','回撤',stop,f.trailPct?f.trailPct+'%':f.trailDiff],
+  order:['最坏亏损','本金',p?.worst,p?.capital],
+  rule:p?.worst!=null?['最坏亏损','最多投入',p.worst,p.capital]:['满足条件后','条件数',show(f.action),f.conditions?.length]
+ }
+ const age=p?.time?Math.floor((Date.now()-Date.parse(p.time))/1000):NaN
+ const [left,right,a,b]=blocks[kind]??blocks.order
+ const loss=left.startsWith('最坏亏损')
+ const params:Record<string,string[]>={grid:['lower','upper','grids','spacing','lowerStop','upperStop'],alert:['metric','compare','value','window','repeat','expiresAt'],recurring:['amount','every','weekday','monthDay','time','times','maxPrice'],twap:['durationMinutes','times','orderType','limitPrice'],dca:['firstAmount','addAmount','stepPct','maxAdds','takeProfitPct'],trailing:['activationPrice','trailPct','trailDiff','closePct'],rule:['conditions','join','action','amount'],order:['action','orderType','limitPrice','amount']}
+ const keys=[...new Set([...(params[kind]??[]),...Object.keys(f).filter(k=>!['kind','symbol','source','market','direction','leverage','regularHoursOnly','amountType'].includes(k))])]
+ const notes=row.warnings??[]
+ const todo:string[]=[...new Set<string>(row.missing?.length?row.missing:Object.keys(f).filter(k=>f[k]==null))]
+ const provided=keys.filter(k=>f[k]!=null&&!todo.includes(k))
+ const badge=(k:string)=>k==='stop'?'止损':k==='trail'?'回撤':names[k]??k
+ const periods=Number(f.times)
+ const schedule=['twap','recurring'].includes(kind)&&periods>0
+ const prior=row.replaces?rows.find(r=>r.id===row.replaces):null
+ const diff=why===row.id&&previous?.mark&&mark?Math.abs(Number(mark)/Number(previous.mark)-1)*100:0
+ return <aside className="ma-cards agr" aria-label="策略卡片">
+  {tabs}
+  {pending.length>1&&<select disabled={busy||sending} aria-label="选择待确认草稿" value={row.id} onChange={e=>{choose(e.target.value);panel(false);hint('')}}>{pending.map(v=><option key={v.id} value={v.id}>{v.fields.symbol} · {show(v.kind)}</option>)}</select>}
+  {allowPlatform&&!missing&&<div className="s7 channel"><button aria-pressed={!demo} className={!demo?'on':''} disabled={busy||sending} onClick={()=>setTicket({id:row.id,demo:false})}>模拟盘</button>
+   <button aria-pressed={demo} className={demo?'on':''} disabled={busy||sending} onClick={()=>setTicket({id:row.id,demo:true})}>平台模拟</button>
+   <button disabled title="完成代码复查后开放">实盘</button></div>}
+   {missing?<section className="c7 cf">
+     <div className="cfh"><Code symbol={f.symbol}/><div className="co"><h2 className="f18 b6">{title}</h2><span className="f13 su">草稿，{detail}</span></div><span className="t7 g">模拟盘</span></div>
+     <div className="cfb"><div className="sb f13"><b>已完成 {provided.length} / {provided.length+todo.length}</b><span>还需 {todo.length||'补充'} 项</span></div>
+     <progress className="missing74" max={provided.length+todo.length||1} value={provided.length}/>
+     <dl>{todo.map(k=><Field key={k} label={badge(k)}><span className="t7 a">待补充</span></Field>)}
+     {provided.map(k=><Field key={k} label={badge(k)} origin={row.sources?.[k]}>{show(f[k])}{/Pct$/.test(k)?'%':''}</Field>)}</dl>
+     <p className="nt">在对话中补充即可。{row.next}</p>{note&&<p role="status">{note}</p>}</div>
+     <footer className="cff"><button className="b7 g" onClick={discard} disabled={busy}>放弃</button><button className="b7 p" onClick={modify}>还需补充 {todo.length||''} 项</button></footer>
+   </section>:demo&&trade?<><PlatformOrder onSending={submitting} leverage={f.leverage} symbol={f.symbol} working={busy} discard={discard} edit={modify}
+    limit={f.orderType==='limit'} detail={kind==='order'?[f.orderType==='limit'?'限价':'市价',show(f.action)].join(''):show(kind)}
+    stopHint={f.market==='perp'&&f.kind!=='trailing'&&!f.lowerStop&&!f.upperStop&&!f.stopLossPrice&&!f.stopLossPct?'required':f.market==='perp'&&(row.sources?.stopLossPrice==='AI 建议'||row.sources?.stopLossPct==='AI 建议')?'suggested':undefined}
+    requested={row.executionPlatform} source={f.source} spot={f.market==='spot'} client={trade} draft={row.id} rev={row.rev} key={row.id+row.rev}/>
+    {(note||error)&&<p role="status">{error||note}</p>}</>:
+   <Ticket symbol={f.symbol} title={title} detail={detail} badge="模拟盘" discard={discard} edit={modify} busy={busy}
+    action={busy?delayed?'正在核对结果':'启动中…':row.state==='行情中断'?'刷新预估':kind==='alert'?'确认盯盘':row.replaces?'确认修改':p?.capital!=null?'确认启动':'确认记录'}
+    accept={()=>void doAction(row.state==='行情中断'?'reprice':'confirm')}>
+    {busy&&<ol className="pg7"><li className="go"><i/>正在重新核对行情和参数</li></ol>}
+    {why===row.id&&<><p className="nt w">价格变动{diff>0&&Number.isFinite(diff)?' '+diff.toFixed(2)+'%':''}，请重新核对。</p><dl><Field label="现价"><del>{previous?.mark}</del><mark>{mark}</mark></Field></dl></>}
+    {row.replaces&&<p className="nt w">修改运行中的策略 · 请核对变更后的参数{prior?.preview?.worst!=null?'，原预计最坏亏损 '+displayMoney(prior.preview.worst):''}</p>}
+    {row.state==='行情中断'?<p className="nt r">不能启动 · {row.next}</p>:
+     <Risk left={left} right={right} loss={loss} a={a==null?null:loss?'−'+displayMoney(a):show(a)} b={b==null?null:show(b)} levels={schedule?[]:alert?[['现价',mark],['触发',f.metric==='price'?f.value:null]]:[['止损',stop],['现价',mark],[f.upper?'上限':'止盈',f.upper??p?.takeProfit]]}>
+       {schedule?<Schedule times={periods} start={kind==='twap'?'立即开始':f.time} end={kind==='twap'?f.durationMinutes+' 分钟后':show(f.every)}/>:
+        kind==='grid'&&p?.buyCount!=null&&p?.sellCount!=null?<Ladder low={f.lowerStop??f.lower} high={f.upperStop??f.upper} buys={p.buyCount} sells={p.sellCount}/>:
+        kind==='rule'&&f.conditions?.length?<div className="logic74">{f.conditions.map((c:unknown,i:number)=><p key={i}>{i===0?'当':f.join==='or'?'或':'且'}　{show(c)}</p>)}</div>:null}
+     </Risk>}
+    {alert&&<p className="nt">仅提醒，不下单。Mac 睡眠期间不检查。</p>}
+    {(note||error)&&<p role="status" className="nt w">{error||note}</p>}
+    {crypto&&!row.replaces?<div className="so7"><button className="sq7" aria-expanded={sourcePanel} disabled={busy} onClick={()=>panel(!sourcePanel)}>
+      <Mark id={src==='binance'?'binance':'hyperliquid'}/><span className="co"><span className="su f12">行情来源</span><b>{label(src,f.market)}</b></span><span className="t7" style={{marginLeft:'auto'}}>{row.sources?.source==='用户原话'?'你设定':'默认'}</span>⌄</button>
+     {sourcePanel&&<div className="sm7 c7">{['perp','spot'].map(m=><React.Fragment key={m}><b className="f12 su">{show(m)}</b>
+       {['hyperliquid','binance'].map(e=><button key={e} className={m===f.market&&e===src?'on':''} disabled={busy||e==='binance'&&!available} onClick={()=>switchMarket(e,m)}>
+        <Mark id={e==='binance'?'binance':'hyperliquid'} small/><span className="co"><b>{label(e,m)}</b><span className="su f12">{alert?'盯盘提醒':'模拟成交'}{e==='binance'&&!available?' · 暂不可用':''}</span></span>
+        {m===f.market&&e===src&&mark&&<span className="rt f13" style={{marginLeft:'auto'}}>{show(mark)}{Number.isFinite(age)&&age>=0&&<small className="su f12">{age} 秒前</small>}</span>}
+       </button>)}</React.Fragment>)}
+       <p className="su f12">启动后不能更换来源，需停止后重新创建</p></div>}
+    </div>:<Field label="行情来源">{show(src)}</Field>}
    {f.source==='binance'&&p?.kind==='stock'&&f.market==='perp'&&<p>合约价，不是股价</p>}
    {f.source==='binance'&&<div className="ma-param ma-market-alert">
     <strong>{'币安 · '+(!p?.kind?'品种待核对':f.market==='spot'?(p?.kind==='stock'?'股票代币':'现货'):p?.kind==='stock'?({us:'美股',hk:'港股',cn:'A 股',tw:'台股',kr:'韩股'} as Row)[p.region]?.concat('合约')??'股票合约':p?.kind==='fx'?'外汇合约':p?.kind==='commodity'?'商品合约':'永续合约')}</strong>
@@ -128,23 +241,16 @@ export function Drafts({call,go,trade}:{call:StrategyControl,trade?:TradeClient,
     </>}
    </div>}
    {f.source==='binance'&&<MarketNotice key={JSON.stringify([row.id,f.symbol,f.market])} row={row} busy={busy} error={error}/>}
-   {p?.worst!=null&&<div className="k7 ma-worst"><span>最坏亏损<strong>{displayMoney(p.worst)} {quoteUnit(f)}</strong></span><span>本金<strong>{displayMoney(p.capital)}</strong></span></div>}
-   <Sketch row={row}/>
-   {f.market==='spot'&&row.kind!=='alert'&&<p className="ma-warning">现货止损依赖本机运行。关闭软件、断网或 Mac 睡眠期间无法执行。</p>}
-   {p?.capital!=null&&<dl className="ma-grid">{[['本金上限',p.capital],['杠杆',String(f.leverage??1)+' 倍'],['最大仓位',p.notional],['每格净收益',p.netPct?.join(' – ')+(p.netPct?'%':'')],['在线时止损',p.onlineLoss],['预估强平价',p.liquidation],['止损参考价',p.stopPrice],['止损基准',p.stopBasis],['预计单数',p.slices],['每单 '+quoteUnit(f),p.sliceAmount],['间隔（秒）',p.intervalSeconds],['月资金费 '+quoteUnit(f),p.monthlyFunding],['每小时资金费',p.ratePct!=null?p.ratePct+'%':null]].map(([label,value])=>value!=null&&value!=='undefined'&&<div key={label}><dt>{label}</dt><dd>{['预估强平价','止损参考价'].includes(label)
-     ?displayNumber(value,'price',p.tick??p.tickSize)
-     :['本金上限','最大仓位','在线时止损','每单 '+quoteUnit(f),'月资金费 '+quoteUnit(f)].includes(label)
-       ?displayMoney(value):show(value)}</dd></div>)}</dl>}
-   {p?.capital!=null&&<small>金额单位 {quoteUnit(f)} · 含手续费，滑点按 0.5% 估算</small>}
-   <dl>{Object.entries(f).map(([key,value])=><div className="ma-param" key={key}><dt>{names[key]??key}</dt><dd>{value==='market'?'市价':show(value)}</dd><small data-origin={row.sources[key]}>{row.sources[key]==='用户原话'?'你设定':row.sources[key]}</small></div>)}</dl>
-   {row.warnings.map((w:string)=><p className="ma-warning" key={w}>{w}</p>)}
-   <p role="status">{error||note||row.next}</p>
-   {row.kind==='alert'||f.action==='alert'?<small>只提醒，不下单。需保持 MoneyAgent 运行。</small>:<small>只启动模拟盘，实际成交可能更差。</small>}
-  </section>
-  {trade&&waiting&&(row.kind==='order'&&['single','twap','trailing'].includes(f.kind)||['recurring','grid','dca'].includes(row.kind)||row.kind==='rule'&&f.action==='open')&&['perp','spot'].includes(f.market)&&(!row.executionPlatform||['binance','okx','hyperliquid'].includes(row.executionPlatform))&&<PlatformOrder stopHint={f.market==='perp'&&f.kind!=='trailing'&&!f.lowerStop&&!f.upperStop&&!f.stopLossPrice&&!f.stopLossPct?'required':f.market==='perp'&&(row.sources?.stopLossPrice==='AI 建议'||row.sources?.stopLossPct==='AI 建议')?'suggested':undefined} requested={row.executionPlatform} source={f.source} spot={f.market==='spot'} client={trade} draft={row.id} rev={row.rev} key={row.id+row.rev}/>}
-  {waiting&&<footer><button disabled={busy} onClick={()=>doAction('discard')}>放弃</button><button onClick={()=>hint('在左边聊天中说出要修改的字段，再核对新版本。')}>去聊天里改</button>
-    {row.warnings.some((w:string)=>w.includes('条件已经满足'))&&<button disabled={busy} onClick={()=>doAction('notifyNow')}>现在就提醒</button>}
-    <button className="tc-primary" disabled={busy||row.state==='缺少信息'} onClick={()=>doAction(row.state==='行情中断'?'reprice':'confirm')}>{busy?delayed?'正在核对结果':'核对中…':row.state==='行情中断'?'刷新预估':row.kind==='alert'||f.action==='alert'?'确认盯盘':p?.capital!=null?'确认启动模拟盘':'确认记录'}</button></footer>}
+
+    {f.market==='spot'&&!alert&&<p className="nt r">现货止损依赖本机运行。关闭软件、断网或 Mac 睡眠期间无法执行。</p>}
+    <dl>{provided.filter(k=>!['conditions','join'].includes(k)||kind!=='rule').map(k=><Field key={k} label={badge(k)} origin={row.sources?.[k]}>{prior?.fields?.[k]!=null&&prior.fields[k]!==f[k]&&<del>{show(prior.fields[k])}</del>}{f[k]==='market'?'市价':show(f[k])}</Field>)}
+     {p?.netPct&&<Field label="每格净收益">{p.netPct.join(' – ')}%</Field>}
+     {([['最大仓位',p?.notional],['在线时止损',p?.onlineLoss],['预估强平价',p?.liquidation],['止损参考价',p?.stopPrice],['止损基准',p?.stopBasis],['预计单数',p?.slices],['每单 '+quoteUnit(f),p?.sliceAmount],['间隔（秒）',p?.intervalSeconds],['月资金费 '+quoteUnit(f),p?.monthlyFunding],['每小时资金费',p?.ratePct!=null?p.ratePct+'%':null]]).map(([k,v])=>v!=null&&<Field key={k} label={k}>{show(v)}</Field>)}
+    </dl>
+    {notes.map((w:string)=><p className="nt w" key={w}>{w}</p>)}
+    {notes.some((w:string)=>w.includes('条件已经满足'))&&<button className="b7 o" disabled={busy} onClick={()=>doAction('notifyNow')}>现在就提醒</button>}
+    <p className="nt">{alert?'只提醒，不下单。需保持 MoneyAgent 运行。':'仅模拟 · '+quoteUnit(f)+' 计价。含手续费，滑点按 0.5% 估算，实际损失可能更高。'}</p>
+   </Ticket>}
  </aside>;
 }
 
@@ -163,7 +269,7 @@ function useInbox(call:StrategyControl){
  },[call]);
  return info;
 }
-export function Notify({call,go,open,toggle}:{call:StrategyControl,go:(id:string)=>void,open:boolean,toggle:(v:boolean)=>void}){
+export function Notify({call,go,open,toggle,settings}:{settings?:boolean;call:StrategyControl,go:(id:string)=>void,open:boolean,toggle:(v:boolean)=>void}){
  const {events,items,offline}=useInbox(call);
  const [sources,select]=useState(false);
  const warnings=items.filter((v:Row)=>v.paper?.lost||v.autoPause);
@@ -179,10 +285,10 @@ export function Notify({call,go,open,toggle}:{call:StrategyControl,go:(id:string
  useEffect(()=>{if(!open)return;const escape=(e:KeyboardEvent)=>{if(e.key==='Escape')toggle(false)};
  document.addEventListener('keydown',escape);return()=>document.removeEventListener('keydown',escape)},[open,toggle]);
  return <div className="v73-actions">
- <button className="v73-health" onClick={()=>choose(true)}><i className={'tc-dot '+(offline||warnings.length?'degraded':items.length?'connected':'')}/>{offline?'服务中断':warnings.length?'行情中断':items.length?'行情状态':'暂无订阅'}</button>
- <button className="v73-bell" aria-label={'通知，未读 '+unread} aria-expanded={open&&!sources} onClick={()=>choose(false)}>
- <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><path d="M5 10a7 7 0 0 1 14 0v4l2 3H3l2-3zM9 20q3 3 6 0"/></svg>
- {!!unread&&<b>{unread>99?'99+':unread}</b>}</button>
+ {!settings&&<button className="fd7" onClick={()=>choose(true)}><i className={'dot '+(offline||warnings.length===items.length&&items.length?'bad':warnings.length?'warn':items.length?'':'off')}/>{offline||warnings.length===items.length&&items.length?'行情中断':warnings.length?'行情 '+(items.length-warnings.length)+' / '+items.length+' 正常':items.length?'行情正常':'暂无订阅'}</button>}
+ <button className="bl7 v73-bell" aria-label={'通知，未读 '+unread} aria-expanded={open&&!sources} onClick={()=>choose(false)}>
+ <svg width="21" height="21" viewBox="0 0 22 22" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M11 4a4.500 4.500 0 0 0-4.500 4.500c0 4-1.700 5.200-1.700 5.200h12.400s-1.700-1.200-1.700-5.200A4.500 4.500 0 0 0 11 4zM9.400 16.500a1.700 1.700 0 0 0 3.200 0"></path></svg>
+ {!!unread&&<i>{unread>99?'99+':unread}</i>}</button>
  {open&&<><button aria-label="关闭面板" className="v73-mask" onClick={()=>toggle(false)}/><aside className="v73-notes" aria-label={sources?'行情状态':'通知'}>
  <header><h2>{sources?'行情状态':'通知'}</h2>{!sources&&<button disabled={!unread} onClick={()=>void call({op:'seen'})}>全部标为已读</button>}</header>
  {sources?(items.filter((x:Row)=>x.state==='运行中').length?items.filter((x:Row)=>x.state==='运行中').map((v:Row)=>{
@@ -215,13 +321,14 @@ export function Scale15({row:r}:{row:Row}){
 }
 export function WatchPanel({page,call,go,summary,focusId}:{focusId?:string,page:string,call:StrategyControl,go:()=>void,summary?:React.ReactNode}){
  const {items,events,offline}=useInbox(call);
+ const [action,decide]=useState<Decision>()
  const [eventId,selectEvent]=useState<number>();
  const event=events.find((e:Row)=>e.n===eventId)??events[0]
  const [details,expand]=useState('');
  const [market,marketPick]=useState('全部');
- const [filter,set]=useState('交易策略'),[error,report]=useState(''),[id,pick]=useState(''),[ask,confirm]=useState('');
+ const [filter,set]=useState('交易策略'),[error,report]=useState(''),[id,pick]=useState(''),[ask,setReview]=useState('');
  const act=async(op:string,d?:Row)=>{
-  try{await call(d?{op,id:d.id,rev:d.rev}:{op});report('');confirm('')}catch{report('无法完成，请检查当前状态后重试')}
+  try{await call(d?{op,id:d.id,rev:d.rev}:{op});report('');setReview('')}catch{report('无法完成，请检查当前状态后重试')}
  };
  const target=items.find((v:Row)=>v.id===focusId)
  useEffect(()=>{if(target){set(target.state==='已结束'?'已结束':target.paper?'交易策略':'盯盘提醒');marketPick('全部');pick(target.id)}},[target?.id,focusId])
@@ -251,11 +358,11 @@ export function WatchPanel({page,call,go,summary,focusId}:{focusId?:string,page:
     <h4>是否需要处理</h4><p>{current?.autoPause||current?.paper?.lost||/失败|异常|中断|暂停|过期/.test(event.msg)?'请核对行情和策略状态，再决定是否恢复。':'请查看本条记录。单纯的盯盘通知不会下单。'}</p>
    </section></div>}
   </>:<>
-   <header><div className="tc-segments">{['交易策略','盯盘提醒','已结束'].map(x=><button key={x} aria-label={x} aria-pressed={x===filter} onClick={()=>{set(x);confirm('');expand('');pick('')}}>{x} <small>{items.filter((r:Row)=>x==='已结束'?r.state==='已结束':r.state!=='已结束'&&(x==='交易策略')===!!r.paper).length}</small></button>)}</div>
+   <header><div className="tc-segments">{['交易策略','盯盘提醒','已结束'].map(x=><button key={x} aria-label={x} aria-pressed={x===filter} onClick={()=>{set(x);setReview('');expand('');pick('')}}>{x} <small>{items.filter((r:Row)=>x==='已结束'?r.state==='已结束':r.state!=='已结束'&&(x==='交易策略')===!!r.paper).length}</small></button>)}</div>
    <select aria-label="按市场筛选" value={market} onChange={e=>marketPick(e.target.value)}><option value="全部">全部市场</option><option>加密</option><option>证券</option></select>
    <button className="tc-primary" onClick={go}>{filter==='交易策略'?'新建策略':'新建提醒'}</button></header>
    {!d?<div className="tc-empty"><strong>没有符合条件的策略</strong><p>在聊天里说出想盯的标的和触发条件，再到卡片上确认。</p><button onClick={go}>前往 Agent</button></div>:
-   <div className={details===d.id?'ma-list ma-expanded':'ma-list'}><div>{rows.map((r:Row)=><button key={r.id} className="entry15" aria-pressed={r.id===d.id} onClick={()=>{pick(r.id);confirm('')}}><span className="symbol15" aria-hidden="true">{r.fields.symbol.slice(0,4)}</span>
+   <div className={details===d.id?'ma-list ma-expanded':'ma-list'}><div>{rows.map((r:Row)=><button key={r.id} className="entry15" aria-pressed={r.id===d.id} onClick={()=>{pick(r.id);setReview('')}}><span className="cb7" aria-hidden="true">{r.fields.symbol}</span>
     <span className="v7-name"><strong>{r.fields.symbol} · {show(r.kind)}</strong><small>{r.testData?'测试数据':r.state}{!r.paper&&' · '+show(r.fields.compare)+' '+show(r.fields.value)}</small></span>
     <Scale15 row={r}/></button>)}</div>
     <section className="v7-detail">{filter==='已结束'&&<div className="k7 closed15">已结束策略合计 · USDC<strong>{pnlText(closed.reduce((n:number,r:Row)=>n+Number(r.paper.net??0),0))}</strong><small>盈利 {closed.filter((r:Row)=>Number(r.paper.net)>0).length} · 亏损 {closed.filter((r:Row)=>Number(r.paper.net)<0).length} · 不含测试数据</small></div>}<header><h2>{d.fields.symbol} · {show(d.kind)}</h2>
@@ -275,14 +382,20 @@ export function WatchPanel({page,call,go,summary,focusId}:{focusId?:string,page:
         {signed?pnlText(v):price&&v!=='无'?displayNumber(v,'price',d.preview?.tick??d.preview?.tickSize):show(v)}
        </dd></div>
      })}</dl>
-     {!d.testData&&Number(d.paper.qty)!==0&&<button onClick={()=>confirm('flatten-'+d.id)}>停止并模拟平仓</button>}
+     {!d.testData&&Number(d.paper.qty)!==0&&<button onClick={()=>setReview('flatten-'+d.id)}>停止并模拟平仓</button>}
      </>}
      {d.lastTrigger&&<p>上次触发 {date(d.lastTrigger)}</p>}
-     {(d.pending==='flatten'||ask==='flatten-'+d.id)?<StopReview title="确认模拟平仓" cancel={()=>d.pending?act('cancelPending',d):confirm('')}><p>仅模拟平仓 {d.paper.qty}，标记价 {show(d.paper.mark)}，预计盈亏 {pnlText(d.paper.floating)} {quoteUnit(d.fields)}，实际以盘口为准。</p>
-       <button className="tc-danger" onClick={()=>act('flatten',d)}>确认模拟平仓</button><button onClick={()=>d.pending?act('cancelPending',d):confirm('')}>取消</button></StopReview>:
-     d.state!=='已结束'&&(ask===d.id||d.pending?<StopReview title={d.pending==='pause'?'确认暂停':'确认停止'} cancel={()=>d.pending?act('cancelPending',d):confirm('')}><p>{d.fields.symbol} · {show(d.kind)}</p><p>确认{d.pending==='pause'?'暂停':'停止'}？之后不再检查新信号，持仓不变。</p>
-     <button onClick={()=>act(d.pending??'stop',d)}>确认</button><button onClick={()=>d.pending?act('cancelPending',d):confirm('')}>取消</button></StopReview>:
-     <><button onClick={()=>act(['已暂停','需要你处理'].includes(d.state)?'resume':'pause',d)}>{['已暂停','需要你处理'].includes(d.state)?'恢复':'暂停'}</button><button onClick={()=>confirm(d.id)}>停止</button></>)}
+     {action&&<DecisionDialog choice={action} onClose={()=>decide(undefined)}/>}
+     {(ask==='flatten-'+d.id||d.pending||ask===d.id)&&<DecisionDialog choice={{
+        title:(d.pending==='pause'?'暂停 ':'停止 ')+d.fields.symbol+' '+show(d.kind),
+        message:d.paper?'当前持有 '+d.paper.qty+' '+d.fields.symbol+'，预计盈亏 '+pnlText(d.paper.floating)+' '+quoteUnit(d.fields)+'。':'确认后不再检查提醒条件。',
+        stop:d.paper&&Number(d.paper.qty)!==0&&d.pending!=='pause'?(ask.startsWith('flatten-')||d.pending==='flatten'?'close':'stop'):undefined,
+        spotPaper:d.fields.market==='spot',danger:true,confirmText:d.pending==='pause'?'暂停':'停止策略',
+        accept:value=>void act(value==='close'?'flatten':d.pending==='pause'?'pause':'stop',d)
+      }} onClose={()=>d.pending?void act('cancelPending',d):setReview('')}/>}
+     {d.state!=='已结束'&&!d.pending&&<div className="fx">
+      <button className="b7" onClick={()=>{const resume=['已暂停','需要你处理'].includes(d.state);decide({title:(resume?'恢复 ':'暂停 ')+d.fields.symbol+' '+show(d.kind),message:resume?'按最新行情重新核对，恢复后可能立即触发策略。':'暂停新开仓，已有持仓保留。',confirmText:resume?'恢复':'暂停',accept:()=>void act(resume?'resume':'pause',d)})}}>{['已暂停','需要你处理'].includes(d.state)?'恢复':'暂停'}</button>
+      <button className="b7 d" onClick={()=>setReview(d.id)}>停止</button></div>}
     </section></div>}
   </>}
  </section>;

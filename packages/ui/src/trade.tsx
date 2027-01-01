@@ -1,10 +1,12 @@
+import {displayMoney} from './format.js'
 import React,{useEffect,useState,useRef} from 'react'
 import {LIVE_REVIEWED,venues,defaults,ceilings,type Platform,type Environment,type Group} from '../../core/src/trade/limits.js'
+import {Ticket,Field,Risk,Code,PriceStrip} from './ticket.js'
 import {Mark} from './connections.js'
 import {sources} from '../../core/src/registry.js'
 
 type State={platform:Platform;ready:Environment[];environments:Environment[];used?:string;day?:string;phase?:'verified'|'deleting'}
-type Budget={used:string;pnl:string;byVenue:Partial<Record<Platform,string>>}
+type Budget={used:string;remaining?:string;limit?:number;pnl:string;byVenue:Partial<Record<Platform,string>>}
 type Review={platform:Platform;environment:Environment;symbol:string;summary:string;cost:string;loss:string;stop:string;hash:string;isDefault?:boolean;agreements?:string[]}
 type Report={state:string;symbol:string;quantity:string;price:string;stop?:string}
 export type TradeClient=(op:'status'|'diagnostics'|'authorize'|'limits'|'check'|'test'|'confirm'|'disable'|'orders'|'history'|'halt'|'resume'|'submit'|'preview'|'manage',params?:unknown)=>Promise<any>
@@ -20,10 +22,10 @@ function Limits({groups,save,busy}:{groups:Group[],save:(v:unknown)=>void,busy:b
  return <>{groups.map((k,i)=><fieldset key={k}><legend>{units[k]}</legend>
  {k==='crypto'&&<p>USDC 和 USDT 按 1 比 1 计入同一个限额。</p>}
  {tradeLimitLabels.map((label,j)=>ceilings[k][j]&&(j!==3||k==='crypto')?<label key={j}>{label}<input inputMode="decimal" value={vals[i][j]} onChange={ev=>set(vals.map((row,n)=>n===i?row.map((v,m)=>j===m?ev.target.value:v):row))}/><small>这一版最高 {ceilings[k][j]}</small></label>:null)}</fieldset>)}
- <button className="tc-primary" disabled={busy||!valid} onClick={()=>save(groups.map((group,i)=>({group,limits:vals[i].map(Number)})))}>保存限额</button></>
+ <button className="b7 p tc-primary" disabled={busy||!valid} onClick={()=>save(groups.map((group,i)=>({group,limits:vals[i].map(Number)})))}>保存限额</button></>
 }
-type Decision={title:string;message:string;confirmText:string;details?:string[];danger?:boolean;initial?:string;stop?:'stop'|'close';accept:(value:string)=>void}
-function DecisionDialog({choice,onClose}:{choice:Decision;onClose:()=>void}){
+export type Decision={title:string;message:string;confirmText:string;details?:string[];alternate?:string;other?:()=>void;danger?:boolean;initial?:string;stop?:'stop'|'close';spotPaper?:boolean;levels?:[string,unknown][];accept:(value:string)=>void}
+export function DecisionDialog({choice,onClose}:{choice:Decision;onClose:()=>void}){
  const ref=useRef<HTMLDialogElement>(null)
  const [value,setValue]=useState(choice.stop??choice.initial??'')
  const sent=useRef(false)
@@ -35,14 +37,16 @@ function DecisionDialog({choice,onClose}:{choice:Decision;onClose:()=>void}){
    <div className="su" style={{marginTop:8,display:'grid',gap:14}}>
     <p>{choice.message}</p>
     {choice.details?.map((s,i)=><p key={i}>{s}</p>)}
+    {choice.levels&&<PriceStrip levels={choice.levels}/>}
     {choice.initial!=null&&<label>{choice.initial===''?'反向仓位的新止损价':'新止损价，只能收紧'}<input autoFocus inputMode="decimal" aria-label="新止损价" value={value} onChange={e=>setValue(e.target.value)}/></label>}
     {choice.stop&&(['stop','close'] as const).map(op=><button type="button" key={op} className={'op'+(op===value?' on':'')} aria-pressed={op===value} onClick={()=>setValue(op)}>
      <i/><span className="co"><b className="b6">{op==='stop'?'停止并保留持仓':'停止并平仓'}</b>
-     <span className="f13">{op==='stop'?'撤销开仓挂单，保留已有止损':'撤销开仓挂单，按市价平掉本策略的持仓'}</span></span></button>)}
+     <span className="f13">{op==='stop'?(choice.spotPaper?'撤销剩余模拟委托，停止本机止损保护':'撤销开仓挂单，保留已有止损'):'撤销开仓挂单，按市价平掉本策略的持仓'}</span></span></button>)}
    </div>
   </div>
   <div className="cff" style={{justifyContent:'flex-end',border:0,marginTop:4}}>
    <button type="button" className="b7 g" onClick={onClose}>取消</button>
+   {choice.alternate&&<button className="b7" onClick={()=>{onClose();choice.other?.()}}>{choice.alternate}</button>}
    <button type="button" className={'b7 '+(choice.danger?'d':'p')} disabled={!valid} data-decision="accept" onClick={()=>{
     if(sent.current||!valid)return
     sent.current=true;onClose();choice.accept(value)
@@ -111,7 +115,7 @@ export function TradeSettings({client}:{client:TradeClient}){
    const h=await client('history')
    const details=targets.map(row=>{
     const positions=h.strategies.filter((s:any)=>s.platform===row.platform&&s.state!=='已结束')
-    return sources[row.platform].name+' · '+(positions.map((s:any)=>s.quantity+' '+s.symbol+'，止损 '+s.protections+' 张'+(s.local?'（本机保护将失效）':'')).join('、')||'未记录持仓，止损 0 张')
+    return sources[row.platform].name+' · '+(positions.map((s:any)=>(s.quantity??'数量待核对')+' '+s.symbol+'，'+(s.protections==null?'保护状态待核对':'止损 '+s.protections+' 张')+(s.local?'（本机保护将失效）':'')).join('、')||'未记录持仓，止损 0 张')
    })
    ask({title,details,confirmText:'确认停用',danger:true,message:'以下为本机记录。请先到平台核对持仓和试单。停用将撤销开仓挂单，保留平台止损，删除本机交易凭证后无法再撤单。',accept:async()=>{
     if(guard.current)return
@@ -131,37 +135,75 @@ export function TradeSettings({client}:{client:TradeClient}){
   finally{working(false);guard.current=false}
  }
  const count=rows.filter(x=>x.environments.length).length
- return <section id="pref-交易" tabIndex={-1} className="trade15">
- {choice&&<DecisionDialog choice={choice} onClose={()=>ask(undefined)}/>}
- <header><h2>交易</h2><span>已开通 {count} / 5 个平台</span>{!!count&&<button disabled={busy} onClick={()=>void disable(rows.filter(r=>r.environments.length),'停用全部交易')}>停用全部交易</button>}
- <div className="budget15">
-  <span>总投入占用<strong>{budget?.used??'待核对'}</strong></span>
-  <span>今日账本盈亏<strong>{budget?.pnl??'待核对'}</strong></span>
-  <span>平台模拟 · 进入页面时的本机账本<br/>含挂单占用和最近浮盈亏，USDT 与 USDC 按 1 比 1 合计</span>
- </div></header>
- <article>{rows.map(row=><main data-trade-platform={row.platform} key={row.platform}><Mark id={row.platform}/><span><b>{sources[row.platform].name}</b><small>{detail[row.platform]}</small></span>
- <span><i className={'dot15'+(row.environments.length?' on':'')} aria-hidden="true"/>{row.environments.length?row.environments.map(mode).join('、'):'未开通'}
- {row.environments.includes('demo')&&['binance','okx','hyperliquid'].includes(row.platform)&&<small>占用 {budget?(budget.byVenue[row.platform]??'0')+(row.platform==='hyperliquid'?' USDC':' USDT'):'待核对'}</small>}</span>
- {row.ready.length||row.environments.length?<button onClick={()=>{select(row.platform);go(0);environment(row.ready[0]??row.environments[0]);setTradeMessage('')}}> {row.phase==='verified'?'继续开通':row.phase==='deleting'?'继续停用':row.environments.length?'管理':'开通'} </button>:<small>后续版本提供</small>}</main>)}
- <main><Mark id="ths"/><span><b>同花顺 A 股</b><small>没有面向个人的下单接口，仅提供行情与提醒</small></span><span>仅行情</span></main></article>
- <p>停用后停止新订单，撤销会增加持仓的挂单，保留已挂的止损。删除凭证后本机不能再撤单。</p>
- {results.map(s=><p role="status" key={s}>{s}</p>)}
- {error&&<p role="alert">{error}<DiagnosticExport client={client} copy/></p>}
- {platform&&selected&&<dialog open aria-label="开通交易">
- <div className="steps15"><b>开通交易</b>{['选择环境','授权','自动检查','设置限额','试一单'].map((v,i)=><span aria-current={step===i?'step':undefined} key={v}>{i+1}　{v}</span>)}<small>仅开通平台模拟。<br/>凭证保留在本机。</small></div><div className="onboard15">
- <h2>{sources[platform].name} · {['选择环境','授权','自动检查','设置限额','试一单'][step]}</h2>
- <p>{tips[platform]}</p>
- {step===0?<>{!LIVE_REVIEWED&&<button disabled>实盘 · 完成代码复查后开放</button>}{selected.phase&&<button disabled={busy} onClick={()=>void disable([selected],'删除平台模拟凭证')}>删除平台模拟凭证</button>}
- {selected.ready.filter(()=>selected.phase!=='deleting').filter(v=>v!=='live'||LIVE_REVIEWED).map(v=><button key={v} onClick={()=>{if(v==='demo'){environment(v);go(selected.phase==='verified'?2:1)}}}>{mode(v)}</button>)}
- {selected.environments.map(v=><button key={v} disabled={busy} onClick={()=>void disable([selected],'停用'+sources[selected.platform].name)}>停用{mode(v)}</button>)}</>:
- step===1?<button disabled={busy} onClick={()=>run('authorize')}>打开系统安全窗口</button>:
- step===2?<button disabled={busy} onClick={()=>run('check')}>检查权限和账户模式</button>:
- step===3?<Limits groups={platform==='fund'?['fund']:platform==='futu'?['HK','US']:['crypto']} save={data=>run('limits',data)} busy={busy}/>:
- platform==='fund'?<p>首笔申购需要你确认</p>:review?<OrderReview client={client} review={review} onDone={()=>{void refresh();preview(undefined);select(undefined)}}/>:<button disabled={busy} onClick={()=>run('test')}>试挂最小限价单并撤销</button>}
- {results.map(s=><p role="status" key={s}>{s}</p>)}
- {error&&<p role="alert">{error}<DiagnosticExport client={client} copy/></p>}
- {(step===1||step===3)&&<button disabled={busy} onClick={()=>{go(step-1);setTradeMessage('')}}>上一步</button>}
- <button disabled={busy} onClick={()=>{select(undefined);preview(undefined)}}>关闭</button></div></dialog>}
+ const wizard=useRef<HTMLDialogElement>(null)
+ const steps=['选择平台','授权','自动检查','设置限额','试一单']
+ useEffect(()=>{
+   if(!platform||!wizard.current)return
+   const modal=wizard.current
+   if(!modal.open)modal.showModal()
+   return ()=>modal.close()
+ },[platform])
+ const cancel=()=>{if(!guard.current){select(undefined);preview(undefined);setTradeMessage('')}}
+ const enter=(p:Platform)=>{select(p);go(0);environment('demo');preview(undefined);setTradeMessage('')}
+ const next=()=>{if(selected?.ready.includes('demo')&&selected.phase!=='deleting')go(selected.phase==='verified'?2:1)}
+ return <section id="pref-交易" tabIndex={-1} className="trade15 g7">
+  {choice&&<DecisionDialog choice={choice} onClose={()=>ask(undefined)}/>}
+  <header className="k7 sb budget15" title="平台模拟 · 本机账本含挂单和最近浮盈亏，USDT 和 USDC 按 1:1 合计">
+   <div className="fx">
+    <div className="co"><span className="f13">已开通</span><b className="b6">{count} / 5 个平台</b></div>
+    <div className="co"><span className="f13">占用本金</span><b className="b6">{budget?displayMoney(budget.used)+(budget.limit!=null?' / ' +displayMoney(budget.limit):'')+' USDC':'待核对'}</b></div>
+    <div className="co"><span className="f13">今日盈亏</span><b className="b6">{budget?displayMoney(budget.pnl)+' USDC':'待核对'}</b></div>
+   </div>
+   <button className="b7 w" disabled={busy||!count} onClick={()=>void disable(rows.filter(r=>r.environments.length),'停用全部交易')}>停用全部交易</button>
+  </header>
+  <article className="c7">{rows.map(row=>{
+    const enabled=!!row.environments.length
+    return <main className="ro12 c13" data-trade-platform={row.platform} key={row.platform}>
+     <Mark id={row.platform}/><div className="co"><b className="b6">{sources[row.platform].name}</b><span className="f13 su">{detail[row.platform]}</span></div>
+     <span className="fx f13 nw" title={budget?.byVenue[row.platform]?'平台模拟占用 '+budget.byVenue[row.platform]:undefined}>
+      <i className={'dot dot15 '+(enabled?'on':'off')} aria-hidden="true"/>{enabled?row.environments.map(mode).join('、'):'未开通'}</span>
+     <button className={'b7'+(enabled?'':' o')} disabled={busy} onClick={()=>enter(row.platform)}>{row.phase==='verified'?'继续开通':row.phase==='deleting'?'继续停用':enabled?'管理':'开通'}</button>
+    </main>
+  })}</article>
+  <section className="c7 sb fund74"><div className="fx"><Mark id="ths"/><div className="co"><b className="b6">同花顺 A 股</b><span className="f13 su">没有面向个人的下单接口，仅提供行情与提醒</span></div></div><span className="t7">仅行情</span></section>
+  <p className="f13 su">停用后立即停止发单，撤销会增加持仓的挂单，保留已挂的止损。</p>
+  {results.map(s=><p role="status" key={s}>{s}</p>)}
+  {error&&!platform&&<p role="alert">{error}<DiagnosticExport client={client} copy/></p>}
+  {platform&&selected&&<dialog ref={wizard} className="ov7 onboard15" aria-label="开通交易" onCancel={e=>{e.preventDefault();cancel()}}>
+   <div className="c7 mo">
+    <div className="mst"><p className="b6 f18">开通交易</p>
+     <ol>{steps.map((v,i)=><li key={v} className={step===i?'on':step>i?'ok':''}>
+      <button disabled={busy||i>=step||!!review} aria-current={step===i?'step':undefined} onClick={()=>go(i)}><i>{i+1}</i>{v}</button>
+     </li>)}</ol>
+     <p className="f13" style={{marginTop:'auto'}}>仅开通平台模拟。<br/>凭证保留在本机。</p>
+    </div>
+    <div className="mbd"><h2 className="mh">{step? sources[platform].name+' · '+steps[step]:'选择平台'}</h2>
+     <div className="scroll74">
+     {step===0?<><div className="xs">{rows.map(r=><button key={r.platform} className={'xo'+(r.platform===platform?' on':'')} aria-pressed={r.platform===platform} onClick={()=>enter(r.platform)}>
+       <Mark id={r.platform}/><b className="b6">{sources[r.platform].name}</b><span className="f12 su">{{hyperliquid:'API 钱包',binance:'本机密钥',okx:'Key、Secret、口令',futu:'OpenD 解锁',fund:'App 扫码'}[r.platform]}</span>
+      </button>)}</div>
+      <div className="nt11 fx"><button className="b7 o" disabled={!selected.ready.includes('demo')||selected.phase==='deleting'} onClick={next}>平台模拟</button>
+      {!LIVE_REVIEWED&&<button className="b7" disabled>实盘 · 完成代码复查后开放</button>}</div>
+      {!selected.ready.length&&!selected.environments.length&&<p className="f13 su">{platform==='fund'?'场外基金没有平台模拟，暂不能提交。':'本版本尚未接通此平台模拟账户。'}</p>}
+      {selected.phase&&<button className="b7 d" disabled={busy} onClick={()=>void disable([selected],'删除平台模拟凭证')}>删除平台模拟凭证</button>}
+      {selected.environments.map(v=><button className="b7 d" key={v} disabled={busy} onClick={()=>void disable([selected],'停用'+sources[selected.platform].name)}>停用{mode(v)}</button>)}</>:
+      step===1?<><p>{tips[platform]}</p><p className="nt11">只输入{sources[platform].name}的模拟凭证。请在系统安全窗口中填写，切勿粘贴到聊天中。</p></>:
+      step===2?<ol className="pg7">{['核对平台模拟权限','验证账户和持仓模式','核对是否允许挂止损'].map(t=><li key={t}><i/>{t}</li>)}</ol>:
+      step===3?<Limits groups={platform==='fund'?['fund']:platform==='futu'?['HK','US']:['crypto']} save={data=>run('limits',data)} busy={busy}/>:
+      platform==='fund'?<p>首笔申购需要你确认</p>:review?<OrderReview client={client} review={review} onDone={()=>{void refresh();preview(undefined);select(undefined)}}/>:<p>先获取一张最小限价试单。核对并确认后，使用模拟账户试挂并撤销。</p>}
+      {error&&<p role="alert">{error}<DiagnosticExport client={client} copy/></p>}
+     </div>
+     <div className="action74">
+      <button className="b7 g" disabled={busy} onClick={cancel}>取消</button>
+      <button className="b7" disabled={!step||busy||!!review} onClick={()=>{go(step-1);setTradeMessage('')}}>上一步</button>
+      {step===0?<button className="b7 p" disabled={!selected.ready.includes('demo')||selected.phase==='deleting'||busy} onClick={next}>下一步</button>:
+       step===1?<button className="b7 p" disabled={busy} onClick={()=>run('authorize')}>打开系统安全窗口</button>:
+       step===2?<button className="b7 p" disabled={busy} onClick={()=>run('check')}>检查权限和账户模式</button>:
+       step===4&&!review&&platform!=='fund'&&<button className="b7 p" disabled={busy} onClick={()=>run('test')}>试挂最小限价单并撤销</button>}
+     </div>
+    </div>
+   </div>
+  </dialog>}
  </section>
 }
 export function OrderReview({client,review,onDone}:{client:TradeClient;review:Review;onDone?:()=>void}){
@@ -196,12 +238,10 @@ export function OrderStatus({report:r}:{report:Report}){
  <p>{r.stop??receiptHelp[r.state]??(['unknown','sent','mismatch'].includes(r.state)?'请核对平台记录，不要重复下单。':'请到策略页核对委托及保护状态。')}</p></article>
 }
 
-function PriceLevels({price,stop,take}:{price:string;stop:string;take?:string}){
- const levels=[['止损',stop],['参考价',price],...(take?[['止盈',take]]:[])]
- levels.sort((a,b)=>Number(a[1])-Number(b[1]))
- return <div className="levels15">{levels.map(([label,value])=><span key={label}>{label}<strong>{value}</strong></span>)}</div>
-}
-export function PlatformOrder({client,draft,rev,spot,requested,source,stopHint}:{stopHint?:'required'|'suggested';client:TradeClient;requested?:string;source?:string;spot?:boolean;draft:string;rev:number}){
+export function PlatformOrder({client,draft,rev,spot,requested,source,onSending,leverage,stopHint,discard,edit,symbol='',detail='',limit=false,working=false}:{
+ onSending?:(value:boolean)=>void;leverage?:number;stopHint?:'required'|'suggested';client:TradeClient;requested?:string;source?:string;spot?:boolean;draft:string;rev:number
+ discard?:()=>void;edit?:()=>void;symbol?:string;detail?:string;limit?:boolean;working?:boolean
+}){
  const [card,review]=useState<any>(),[tradeNotice,note]=useState(''),[busy,lock]=useState(false)
  const [channels,setChannels]=useState<Platform[]>([])
  const [choice,choose]=useState<Platform>()
@@ -217,51 +257,81 @@ export function PlatformOrder({client,draft,rev,spot,requested,source,stopHint}:
  const base=useRef<number>(0)
  const value=amend.trim()?Number(amend):undefined
  const invalid=value===undefined?stopHint==='required':!(value>0&&value<100)
+ const [sent,finish]=useState(false)
+ const [retry,retryQuote]=useState(0)
+ const request=useRef(0)
  useEffect(()=>{
-  if(!card)return
-  const id=setInterval(()=>void run('preview',true),3000)
-  return ()=>clearInterval(id)
- },[card,platform,amend])
+  const sequence=++request.current
+  if(!platform||invalid||sent||working)return
+  const tick=()=>{if(!pending.current&&request.current===sequence)void run('preview',base.current>0)}
+  const start=setTimeout(tick,120)
+  const id=setInterval(tick,3000)
+  return ()=>{++request.current;clearInterval(id);clearTimeout(start)}
+ },[platform,invalid,sent,working,amend,rev,draft,retry])
  async function run(op:'preview'|'submit',refresh=false){
-  if(invalid||pending.current)return
+  if(!platform||invalid||sent||pending.current||working)return
+  if(op==='submit'&&(!card?.hash||card.quoteUntil!=null&&Date.now()>=Number(card.quoteUntil))){
+   review(undefined);note('报价已过期，请重新核对后确认。');retryQuote(n=>n+1);return
+  }
+  const sequence=request.current
+  if(op==='submit')onSending?.(true)
   pending.current=true;lock(true);if(!refresh)note('正在核对'+name+(spot?'现货':'合约'))
   try{
    let timer:ReturnType<typeof setTimeout>|undefined
    if(op==='submit')timer=setTimeout(()=>note('正在核对结果，请勿重复提交'),10000)
    const data=await client(op,{platform,environment:'demo',draft,rev,stopPct:value,hash:card?.hash}).finally(()=>clearTimeout(timer))
+   if(sequence!==request.current)return
    if(op==='preview'){
     const price=Number(data.reference??data.price)
     if(!refresh)base.current=price
     flag(base.current>0&&Math.abs(price/base.current-1)>0.005)
     review(data);note('报价每 3 秒刷新，确认时按最近报价核对。')
    }
-   else{review(undefined);note(data.state==='scheduled'?'策略已登记，请在策略页查看运行记录':labels[data.state]??'请核对平台订单')}
-  }catch(e){review(undefined);note(typeof e==='string'?e:'请检查开通状态和最新草稿，勿重复提交')}
-  finally{pending.current=false;lock(false)}
+   else{finish(true);review(undefined);note(data.state==='scheduled'?'策略已登记，请在策略页查看运行记录':labels[data.state]??'请核对平台订单')}
+  }catch(e){
+   if(sequence===request.current){
+    review(undefined)
+    if(op==='submit')finish(true)
+    note(typeof e==='string'?e:'请检查开通状态和最新草稿，勿重复提交')
+   }
+  }
+  finally{pending.current=false;lock(false);if(op==='submit')onSending?.(false)}
  }
- if(!platform)return <p>{tradeNotice||'请先在设置的交易中开通'+(requested?sources[requested as Platform]?.name??'指定平台':'平台模拟')}</p>
- return <div className="trade15-card">
-  <b>{name}{!requested&&!choice?'（默认）':''} · {spot?'现货':'U 本位合约'}</b> <strong className="demo">平台模拟</strong>
-  {stopHint&&<label>{stopHint==='suggested'?'AI 建议 · 可改为止损比例':'合约须先确定止损，可请 Agent 根据行情建议'}<input aria-label="修改止损比例" disabled={busy} value={amend} inputMode="decimal" onChange={e=>{enter(e.target.value);review(undefined);note('请重新核对')}}/>%</label>}
-  {card&&<p>{drift&&<strong role="alert">价格变动超过 0.5% · </strong>}{card.reference&&<>当前价 {card.reference} · {card.tolerance===10?'仅按指定限价或更优价格，限价偏离上限 10%':'市价按 0.5% 保护价取整，委托价偏离最新行情超过 1% 不提交'}</>}</p>}
-  {channels.length>1&&<select aria-label="下单平台" disabled={busy} value={platform} onChange={e=>{choose(e.target.value as Platform);review(undefined);note('请重新核对')}}>{channels.map(p=><option key={p} value={p}>{sources[p].name}</option>)}</select>}
-  {card&&<><h3>{card.symbol} · {card.summary}</h3><div className="k7 risk15"><span>止损时预计亏损<strong>{card.loss}</strong></span><span>名义金额<strong>{card.cost}</strong></span></div>
-   {card.stopLevel?<PriceLevels price={card.price} stop={card.stopLevel} take={card.takeProfit}/>:<p>价格 {card.price}</p>}
-   <dl><dt>数量</dt><dd>{card.quantity}</dd>
-   {card.remaining!==undefined&&<><dt>预估剩余额度</dt><dd>{card.remaining==null?'待核对':card.remaining+' USDT / USDC'}</dd></>}</dl>
-   {card.remaining!==undefined&&<small>按本笔估算总投入剩余额度。负数表示超限，此处不代表账户余额。</small>}
-   {card.quoteUntil&&<p>报价有效至 {new Date(card.quoteUntil).toLocaleTimeString('zh-CN',{hour12:false})}（本机时间）</p>}
-   {card.note&&<p>{card.note}</p>}
-   <p>{spot&&!card.stopLevel?<strong className="tc-danger" style={{color:'#ae2424'}}>没有止损，最多损失全部本金</strong>:<>{spot&&platform==='hyperliquid'?'止损在本机':'止损在'+name}，{card.stop}</>}。预计损失 {card.loss}。</p><p>{card.maximum}</p>
-   {card.takeProfit&&<p>止盈 {card.takeProfit}</p>}{card.warning&&<p>{card.warning}</p>}</>}
-  <p role="status">{tradeNotice}</p>
-  <button className="tc-primary" disabled={busy||invalid} onClick={()=>void run(card?'submit':'preview')}>{card?'确认在'+name+'模拟下单':'核对平台模拟单'}</button>
-  {!LIVE_REVIEWED&&<button disabled>实盘 · 完成代码复查后开放</button>}
- </div>
+ const unit=platform==='hyperliquid'?'USDC':'USDT'
+ const main=card?.symbol??symbol
+ const failure=sent||!card&&!busy&&!invalid&&!!tradeNotice
+ return <Ticket demo symbol={main} title={[main,detail||card?.summary].filter(Boolean).join(' ')}
+  detail={name+' · '+(spot?'现货':platform==='binance'?'U 本位合约':'永续合约')+(!spot&&leverage?' · '+leverage+' 倍':'')} badge="平台模拟" discard={sent?undefined:discard} edit={sent?undefined:edit}
+  disabled={!card||!platform||invalid||sent} busy={busy||working} action={sent?'请核对订单记录':'确认下单'} accept={()=>void run('submit')}>
+   {card&&<Risk left="最坏亏损（估算）" right={(card.capital!=null?'本金':'名义金额')+' · '+unit} a={card.loss?'−'+(String(card.loss).match(/[0-9]+(?:[.][0-9]+)?/)?.[0]??card.loss):null} b={card.capital!=null?displayMoney(card.capital):String(card.cost).replace(/\s*(USDT|USDC)$/, '')} loss
+    levels={[['止损',card.stopLevel],['委托',card.price],['止盈',card.takeProfit]]}/>}
+   {drift&&<strong role="alert">价格变动超过 0.5% · 请重新核对</strong>}
+   {!platform&&<p className="nt w">请先在设置的交易中开通{requested?sources[requested as Platform]?.name:'平台模拟'}</p>}
+   {stopHint&&<label className="nt w">{stopHint==='suggested'?'AI 建议 · 可改为止损比例':'合约须先确定止损，可请 Agent 根据行情建议'}
+    <input aria-label="修改止损比例" disabled={busy||sent} value={amend} inputMode="decimal" onChange={e=>{enter(e.target.value);review(undefined);note('请重新核对')}}/>%</label>}
+   <dl>
+   <Field label="下单平台">{channels.length>1?<select aria-label="下单平台" disabled={busy||sent} value={platform} onChange={e=>{choose(e.target.value as Platform);base.current=0;review(undefined);note('请重新核对')}}>{channels.map(p=><option key={p} value={p}>{sources[p].name}</option>)}</select>:name}</Field>
+   {card&&<>
+    <Field label="数量">{card.quantity} {main}</Field>
+    <Field label="止损">{card.stopLevel?(spot&&platform==='hyperliquid'?'本机监控，':'挂在'+name+'，')+card.stop:'未设置'}</Field>
+    <Field label="止盈">{card.takeProfit}</Field>
+    <Field label="有效期">{limit?'撤单前有效':'即时成交或取消'}</Field>
+    {card.remaining!==undefined&&<Field label="确认后剩余额度">{card.remaining==null?'待核对':card.remaining+' '+unit}</Field>}
+   </>}
+   </dl>
+   {card&&<>
+    {spot&&!card.stopLevel&&<p className="nt r">没有止损，最多损失全部本金</p>}
+    <p className="nt">{card.summary}。止损时估算 {card.loss}。{card.maximum} {card.warning} {card.note}</p>
+    {card.reference&&<p className="nt">当前价 {card.reference} · {card.tolerance===10?'仅按指定限价或更优价格，限价偏离上限 10%':'市价按 0.5% 保护价取整，委托价偏离最新行情超过 1% 不提交'}</p>}
+    {card.quoteUntil&&<span className="f12 su">本次报价有效至 {new Date(card.quoteUntil).toLocaleTimeString('zh-CN',{hour12:false})}</span>}
+   </>}
+   <p className={failure?'nt w':'nt'} role="status">{tradeNotice}</p>
+ </Ticket>
 }
-export function PlatformRecords({client,events}:{client:TradeClient;events:boolean}){
+export function PlatformRecords({client,events,go}:{go?:()=>void;client:TradeClient;events:boolean}){
+ const [selected,pick]=useState(''),[ended,archive]=useState(false),[filter,choose]=useState('全部市场')
  const [data,save]=useState<any>(),[warning,warn]=useState(''),[busy,working]=useState(false)
- const update=()=>client('history').then(save).catch(()=>warn('平台委托暂时无法核对'))
+ const update=()=>client('history').then(h=>{save(h);warn('')}).catch(()=>warn('平台委托暂时无法核对'))
  useEffect(()=>{void update();const t=setInterval(update,3000);return ()=>clearInterval(t)},[client])
  const [decision,ask]=useState<Decision>()
  const guard=useRef(false)
@@ -274,7 +344,7 @@ export function PlatformRecords({client,events}:{client:TradeClient;events:boole
     '当前止损 '+(s.stop||'未设置')+(s.mark?'，上次核对价 '+s.mark:'')]:[]
   const reversal=body.op==='adopt'&&s.mismatch?.held?.startsWith('-')
   ask({title,stop,details,message:reversal?'原方向的策略将停止，只为反向持仓设置止损。请确认方向和数量。保护无法挂出时可能紧急平仓。':stop?'请选择持仓的处理方式。':label,danger:!!stop||op==='halt'||body.op==='cancel',
-   initial:reversal?'':body.op==='changeStop'?s.stop:undefined,confirmText:stop?'停止策略':'确认',accept:async value=>{
+   levels:body.op==='changeStop'?[['旧止损',s.stop],['最近价',s.mark]]:undefined,initial:reversal?'':body.op==='changeStop'?s.stop:undefined,confirmText:stop?'停止策略':'确认',accept:async value=>{
     if(guard.current)return
     guard.current=true;working(true);warn('')
     try{
@@ -285,30 +355,98 @@ export function PlatformRecords({client,events}:{client:TradeClient;events:boole
     finally{guard.current=false;working(false)}
    }})
  }
- if(!data?.strategies?.length&&!data?.halt)return <p className="tc-empty">{warning||(data?'暂无平台模拟记录':'正在读取平台委托…')}</p>
- return <section className="trade15" id="platform-orders">
-  {decision&&<DecisionDialog choice={decision} onClose={()=>ask(undefined)}/>}
-  <header><b>平台模拟 · {events?'订单记录':'交易策略'}</b>
-   {!events&&<button disabled={busy} onClick={()=>void control(data.halt?'resume':'halt',{},data.halt?'允许新策略开仓？不会自动重启已停止的策略。':'暂停所有新开仓、撤开仓挂单并保留保护？')}>{data.halt?'允许新开仓':'暂停全部'}</button>}</header>
-  {data.unverified&&<p role="alert">需要你处理 · 账户验证失败，已暂停开仓。下方是上次核对时的成交与挂单，止损状态可能已变化。请在平台核对持仓、挂单和保护单，并检查凭证、权限及 IP 限制。</p>}
-  {warning&&<p role="alert">{warning}</p>}
-  {data.strategies.map((s:any)=><details key={s.id} id={'order-'+s.id} open>
-   <summary>{s.symbol} · {sources[s.platform as Platform].name}{s.market==='spot'?'现货':'合约'} · {s.state} · 止损 {s.stop}</summary>
+ if(!data)return <p role="status">{warning||'正在读取平台委托…'}</p>
+ const history:any[]=data.strategies??[]
+ const archived=(r:any)=>r.state==='已结束'
+ const closed=ended||(!history.some(s=>!archived(s))&&history.length>0)
+ const rows=history.filter(s=>(events||archived(s)===closed)&&(filter==='全部市场'||sources[s.platform as Platform].name===filter))
+ const current=rows.find(s=>s.id===selected)??rows[0]
+ const budget=data.budget
+ const title=(s:any)=>s.symbol+' '+(({single:'单笔',grid:'网格',twap:'分批',recurring:'定投',dca:'补仓',trailing:'移动止损',rule:'规则'} as Record<string,string>)[s.kind]??'委托')
+ const controls=(s:any)=><>
    {s.exit&&<p>{s.exit.reason} · {s.exit.avg?'成交均价 '+s.exit.avg+'，手续费 '+s.exit.fee:'成交明细待核对'}</p>}
    {s.program&&<p>{s.program} · 已处理 {s.steps} 次</p>}
    {s.local&&<p role="alert">本机监控止损，退出软件、休眠或断网时没有保护。</p>}
    {s.remainder&&<p>未卖出的零头 {s.remainder} {s.symbol} 低于交易步长，仍在平台账户。</p>}
-   {s.orders.map((r:any)=><p key={r.id}>{({open:'开仓',cancel:'撤单',protect:'止损',reduce:'减仓'} as Record<string,string>)[r.purpose]} · {labels[r.state]}　{r.filled} @ {r.average}　手续费 {r.fee} {s.platform==="hyperliquid"?"USDC":"USDT"}{r.baseFee&&'（已折算，实际扣 '+r.baseFee+' '+s.symbol+'）'}
-    {r.purpose==='open'&&['pending','partial'].includes(r.state)&&!events&&<button disabled={busy} onClick={()=>void control('manage',{strategy:s.id,op:'cancel',value:r.id},'撤销这笔挂单？')}>撤单</button>}</p>)}
+
+   <div className="controls74">
    {!events&&s.state!=='已结束'&&<>
-    {s.program&&['运行中','已暂停'].includes(s.state)&&<button disabled={busy} onClick={()=>void control('manage',{strategy:s.id,op:s.state==='运行中'?'pause':'continue'},s.state==='运行中'?'暂停策略并保留止损？':'核对持仓后继续？')}>{s.state==='运行中'?'暂停策略':'继续策略'}</button>}
-    {s.blocked&&<><b>需要你处理</b><button disabled={busy} onClick={()=>control('manage',{strategy:s.id,op:'retry'},'重试上次未确认的操作？')}>重试</button></>}
+    {s.program&&['运行中','已暂停'].includes(s.state)&&<button className="b7" disabled={busy} onClick={()=>void control('manage',{strategy:s.id,op:s.state==='运行中'?'pause':'continue'},s.state==='运行中'?'暂停策略并保留止损？':'核对持仓后继续？')}>{s.state==='运行中'?'暂停策略':'继续策略'}</button>}
+    {s.blocked&&<><b>需要你处理</b><button className="b7" disabled={busy} onClick={()=>control('manage',{strategy:s.id,op:'retry'},'重试上次未确认的操作？')}>重试</button></>}
     {(s.mismatch||s.blocked)&&<><p>持仓不一致 · 本机 {s.quantity} · 平台 {s.mismatch?.held??'待核对'}</p>
-     <button disabled={busy} onClick={()=>control('manage',{strategy:s.id,op:'adopt',value:s.mismatch?.held},'以平台为准，核对数量并按剩余持仓更新止损？')}>以平台为准</button></>}
-    {s.stop&&<button disabled={busy} onClick={()=>control('manage',{strategy:s.id,op:'changeStop'},'新止损价须在现价和旧止损价之间。')}>改止损</button>}
-    <button disabled={busy} onClick={()=>void control('manage',{strategy:s.id,op:'stop'},'停止开仓，保留现有止损？')}>停止</button>
-    <button disabled={busy} onClick={()=>void control('manage',{strategy:s.id,op:'close'},'撤销开仓挂单，平掉本策略的模拟持仓？')}>停止并平仓</button>
+     <button className="b7" disabled={busy} onClick={()=>control('manage',{strategy:s.id,op:'adopt',value:s.mismatch?.held},'以平台为准，核对数量并按剩余持仓更新止损？')}>以平台为准</button></>}
+    {s.stop&&<button className="b7" disabled={busy} onClick={()=>control('manage',{strategy:s.id,op:'changeStop'},'新止损价须在现价和旧止损价之间。')}>改止损</button>}
+    <button className="b7" disabled={busy} onClick={()=>void control('manage',{strategy:s.id,op:'stop'},'停止开仓，保留现有止损？')}>停止</button>
+    <button className="b7" disabled={busy} onClick={()=>void control('manage',{strategy:s.id,op:'close'},'撤销开仓挂单，平掉本策略的模拟持仓？')}>停止并平仓</button>
    </>}
-  </details>)}
+   </div>
+ </>
+ const order=(s:any,r:any)=>{
+  const live=!events&&!archived(s)
+  const canCancel=live&&r.purpose==='open'&&['pending','partial'].includes(r.state)
+  const cancelled=()=>control('manage',{strategy:s.id,op:'cancel',value:r.id},'撤销这笔挂单？已成交的部分仍在持仓中。')
+  const unknown=['sent','unknown','recorded'].includes(r.state)
+  const failed=['expired','rejected'].includes(r.state)
+  const category=({open:'开仓',cancel:'撤单',protect:'止损',reduce:'减仓'} as Record<string,string>)[r.purpose]
+  return <article className="c7 cf order74" key={r.id}>
+   <div className="cfh"><Mark id={s.platform}/><div className="co"><b className="b6">{s.symbol} {category}</b><span className="f12 su">{sources[s.platform as Platform].name} · {r.side==='sell'?'卖出':r.side==='buy'?'买入':category}</span></div>
+    <span className={'t7 '+(failed?'r':unknown?'a':r.state==='filled'?'g':'u')}>{labels[r.state]??'待核对'}</span></div>
+   <div className="cfb">
+    {unknown?<ol className="pg7"><li className="ok"><i/>已记录委托</li><li className="go"><i/>正在核对结果</li></ol>:
+     <dl><Field label="委托价">{r.price}</Field>
+      {canCancel&&<Field label="现价">{s.mark}</Field>}
+      {r.state==='partial'&&<Field label="止损">{s.stop??'待核对'}</Field>}<Field label="已成交">{r.filled}{r.qty?' / '+r.qty:''}</Field>
+      {Number(r.filled)>0&&<Field label="成交均价">{r.average}</Field>}
+      <Field label="手续费">{r.fee} {s.platform==='hyperliquid'?'USDC':'USDT'}{r.baseFee&&'（已折算，实际扣 '+r.baseFee+' '+s.symbol+'）'}</Field></dl>}
+    {failed&&<p className="nt r">{r.purpose==='protect'?'止损没有挂出，请立即核对持仓和保护状态。':receiptHelp[r.state]}</p>}
+    {r.state==='filled'&&r.purpose==='open'&&!!s.protections&&<p className="nt">已成交，止损已挂出</p>}
+    {unknown&&<p className="nt w">先向平台核实结果，不能重复提交。</p>}
+    {canCancel&&r.state==='pending'&&r.price&&go&&<button className="b7" disabled={busy} onClick={()=>control('manage',{strategy:s.id,op:'cancel',value:r.id},'改价须先撤单。请等待平台确认撤销，核对成交后，在对话中按新价格重新起草。')}>改价</button>}
+    {live&&r.state==='filled'&&r.purpose==='open'&&s.market==='spot'&&Number(s.quantity)>0&&<button className="b7 d" disabled={busy} onClick={()=>control('manage',{strategy:s.id,op:'close'},'卖出本策略剩余现货持仓并停止策略？')}>卖出</button>}
+    {canCancel&&<button className="b7 d" disabled={busy} onClick={cancelled}>{r.state==='partial'?'撤销剩余':'撤单'}</button>}
+    {failed&&go&&r.purpose==='open'&&<button className="b7 o" onClick={go}>修改数量，重新起草</button>}
+    <details><summary>查看过程</summary><span className="f12 su">{new Date(r.at).toLocaleString('zh-CN')} · {labels[r.state]}</span></details>
+   </div>
+  </article>
+ }
+ return <section className="trade15 g7 two orders74" id="platform-orders">
+  {decision&&<DecisionDialog choice={decision} onClose={()=>ask(undefined)}/>}
+  <div className="g7">
+  {data.unverified&&<p role="alert">需要你处理 · 账户验证失败，已暂停开仓。下方是上次核对时的成交与挂单，止损状态可能已变化。请在平台核对持仓、挂单和保护单，并检查凭证、权限及 IP 限制。</p>}
+  {warning&&<p role="alert">{warning}</p>}
+
+  {!events&&<section className="k7 ov11">
+   <div className="co"><span>总盈亏</span><b className="big">{budget?.total??'待核对'}</b><span className="f13">今日 {budget?.pnl??'待核对'}</span></div>
+   <div/>
+   <div className="co"><span>已用本金</span><b className="f18">{budget?.used??'待核对'}{budget?.limit!=null?' / '+budget.limit:''} U</b>
+   {budget?.limit>0&&<progress value={budget.used} max={budget.limit}/>}</div>
+  </section>}
+  <section className="c7">
+   <header className="sb">
+    {events?<b>订单记录</b>:<nav className="tab7">
+     <button className={closed?'':'on'} onClick={()=>archive(false)}>交易策略<i>{history.filter(s=>!archived(s)).length}</i></button>
+     <button className={closed?'on':''} onClick={()=>archive(true)}>已结束<i>{history.filter(archived).length}</i></button>
+    </nav>}
+    <div className="fx">
+    <select aria-label="筛选平台" className="sl7" value={filter} onChange={e=>choose(e.target.value)}><option>全部市场</option>{venues.map(v=><option key={v}>{sources[v].name}</option>)}</select>
+    {!events&&<button className="b7 d" disabled={busy} onClick={()=>void control(data.halt?'resume':'halt',{},data.halt?'允许新策略开仓？不会自动重启已停止的策略。':'暂停所有新开仓、撤开仓挂单并保留保护？')}>{data.halt?'允许新开仓':'全部暂停'}</button>}
+    </div>
+   </header>
+   {!current&&<p className="tile">暂无平台模拟记录</p>}
+   {rows.map(s=><button id={'order-'+s.id} data-strategy={s.id} key={s.id} aria-pressed={s===current} className={'s11'+(s===current?' on':'')} onClick={()=>pick(s.id)}>
+    <Code symbol={s.symbol}/><span className="co"><b>{title(s)}</b><span className="f13 su">{s.state}{s.program?' · 已处理 '+s.steps+' 次':''}</span></span>
+    <span className="co"><span className="su f13">{sources[s.platform as Platform].name} {s.market==='spot'?'现货':'永续'}</span>{s.mark}</span>
+    <span className="f13">{s.mismatch?'持仓不一致':s.exit?.reason??(s.stop||s.mark?<PriceStrip levels={[['止损',s.stop],['现价',s.mark],['止盈',s.takeProfit]]}/>:null)}</span>
+    <span className={'rt '+(Number(s.floating)>0?'up':Number(s.floating)<0?'dn':'')}>{s.floating!=null?displayMoney(s.floating):labels[s.orders.at(-1)?.state]}</span>
+   </button>)}
+  </section></div>
+  {current&&<aside className="g7" key={current.id}>
+   <section className="c7 tile" data-current={current.id}><div className="sb"><h2 className="f18">{title(current)}</h2><span className="t7">{current.state}</span></div>
+    <span className="f13 su">{sources[current.platform as Platform].name} · {current.market==='spot'?'现货':'永续'} {current.quantity}</span>
+    <PriceStrip levels={[['止损',current.stop],['现价',current.mark],['止盈',current.takeProfit]]}/>
+    {controls(current)}
+   </section>
+   {current.orders.slice().reverse().map((r:any)=>order(current,r))}
+  </aside>}
  </section>
 }

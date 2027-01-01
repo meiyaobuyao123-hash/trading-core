@@ -119,8 +119,9 @@ export class Session{
     used=used.add(amount)
    }
    const loss=this.db.db.prepare('SELECT loss FROM daily WHERE day=? AND bucket=?').get(day(Date.now(),'crypto'),'crypto/demo')
+   const lifetime=(this.db.db.prepare('SELECT loss FROM daily WHERE bucket=?').all('crypto/demo')).reduce((total,row)=>total.sub(String(row.loss)),new D(0))
    const limit=this.db.get<number[]>('limits/crypto')?.[1]
-   return {used:used.toFixed(),byVenue,pnl:new D(String(loss?.loss??0)).negated().toFixed(),
+   return {used:used.toFixed(),byVenue,total:lifetime.toFixed(),limit,pnl:new D(String(loss?.loss??0)).negated().toFixed(),
     remaining:limit===undefined?null:new D(limit).sub(used).sub(additional).toFixed()}
   }catch{return null}
  }
@@ -141,7 +142,7 @@ export class Session{
  }
  cancelTrial(channel:Channel){this.trials.delete(binding(channel));channel.destroy()}
  orders(id:string){
-  return this.db.rows(id).slice(-20).map(({id,intent,response,stamp})=>({id,purpose:intent.purpose,symbol:intent.symbol,at:stamp,state:response.state,filled:response.filled,average:response.avg,fee:response.fee,baseFee:response.baseFee,external:response.external,child:response.childId}))
+  return this.db.rows(id).slice(-20).map(({id,intent,response,stamp})=>({id,purpose:intent.purpose,symbol:intent.symbol,side:intent.side,price:intent.price,qty:intent.qty,at:stamp,state:response.state,filled:response.filled,average:response.avg,fee:response.fee,baseFee:response.baseFee,external:response.external,child:response.childId}))
  }
  owned(g:Grant){return this.broker.position(g)}
  register(g:Grant){
@@ -173,7 +174,7 @@ export class Session{
    case 'halt':return this.broker.halt()
    case 'resume':ensure(this.valid()&&await this.poll(true),'请先核对');this.db.set('halt',false);return true
    case 'history':return {budget:this.demoBudget(),unverified:this.unavailable.size>0,halt:this.db.get('halt')===true,strategies:this.db.grants().reverse().slice(0,40).map(g=>({
-    id:g.strategy,platform:g.platform,market:g.market,local:!!this.db.get('local/'+g.strategy),remainder:this.db.get('dust/'+g.strategy),environment:g.environment,symbol:g.symbol,stop:g.stop,takeProfit:g.takeProfit,
+    id:g.strategy,platform:g.platform,kind:g.kind,side:g.side,leverage:g.leverage,market:g.market,local:!!this.db.get('local/'+g.strategy),remainder:this.db.get('dust/'+g.strategy),environment:g.environment,symbol:g.symbol,stop:g.stop,takeProfit:g.takeProfit,
     quantity:this.owned(g).qty.toFixed(),mark:this.db.get('mark/'+g.strategy),floating:this.db.get('floating/'+g.strategy),
     protections:this.db.rows(g.strategy).filter(r=>r.intent.purpose==='protect'&&['pending','partial'].includes(r.response.state)).length,
     mismatch:this.db.get('mismatch/'+g.strategy),exit:this.db.get('exit/'+g.strategy),blocked:!!this.db.get('blocked/'+g.strategy),
