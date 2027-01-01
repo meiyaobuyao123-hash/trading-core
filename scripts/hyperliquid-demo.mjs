@@ -19,7 +19,7 @@ function signer({signature:s,action,nonce,expiresAfter}){
 }
 const events=[],fills=[],book=new Map()
 const token='@151',perp='ETH',asset=10151
-let wallet='',offset=0,skew=0,seq=3000,nonce=0,stale=false,fault='',pressure=false,spotPrice=2500,perpPrice=2500
+let retired='',wallet='',offset=0,skew=0,seq=3000,nonce=0,stale=false,fault='',pressure=false,spotPrice=2500,perpPrice=2500
 let eth=new D('2.5'),pos=new D(0),cash=new D(8000)
 const now=()=>Date.now()+offset
 const live=()=>[...book.values()].filter(x=>x.status==='open')
@@ -54,6 +54,7 @@ const server=createServer(async(req,res)=>{
   if(fault==='rate'){fault='';return send({},429)}
   if(path==='/info'){
    if(q.type==='userRole'){
+    if(retired&&q.user===retired)return send({role:'missing'})
     if(!wallet)wallet=q.user
     if(q.user!==wallet)return send({role:'missing'})
     return send({role:'agent',data:{user:fixture.owner}})
@@ -107,6 +108,13 @@ server.listen(0,'127.0.0.1',()=>answer({port:server.address().port}))
 createInterface({input:process.stdin}).on('line',l=>{
  const p=JSON.parse(l)
  if(p.op==='fixture')return answer(fixture)
+ // The demo user authorizes a fresh API wallet only after disabling the prior one.
+ if(p.op==='rotateTestWallet'){
+  if(!wallet||live().length||!pos.eq(0))return answer({rotated:false})
+  retired=wallet;wallet=''
+  return answer({rotated:true})
+ }
+ if(p.op==='walletRotated')return answer({changed:!!retired&&!!wallet&&retired!==wallet})
  if(p.op==='quote')perpPrice=p.px
  if(p.op==='advance')offset=p.ms
  if(p.op==='clock')skew=p.ms

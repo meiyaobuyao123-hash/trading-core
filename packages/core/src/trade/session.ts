@@ -1,5 +1,6 @@
 import D from 'decimal.js'
 import {createHash} from 'node:crypto'
+import {setTimeout as sleep} from 'node:timers/promises'
 import {ensure} from '../market/metrics.js'
 import {Entitlement,type Ticket} from '../strategy/entitlement.js'
 import {Activation,type TrialPort} from './activation.js'
@@ -25,6 +26,8 @@ export class Session{
  private broker:TradeBroker
  readonly scheduler:Scheduler
  private polling=false
+ private shutdown=new AbortController()
+ private recovering=new Set<Promise<void>>()
  private checked=0
  private stale=true // clock / restore only, never the result of another venue's reconciliation
  private failed=new Set<string>()
@@ -41,7 +44,7 @@ export class Session{
    time:Date.now,active:()=>this.licence.state()==='ACTIVE'&&!this.stale,
    enabled:g=>this.ready(g),
    venue:g=>{const c=this.channels.get(binding(g));ensure(c,'尚未开通');return c.api},
-   notify,wait:ms=>new Promise(r=>setTimeout(r,ms))
+   notify,wait:ms=>sleep(ms,undefined,{signal:this.shutdown.signal})
   },live)
   this.scheduler=new Scheduler(db,this.broker,g=>this.channels.get(binding(g))?.api,g=>this.valid(g.platform)&&!this.stale&&!this.failed.has(this.scope(g))&&!db.get('stop/'+binding(g)),notify)
  }
@@ -101,7 +104,15 @@ export class Session{
  async intent(x:Intent){
   if(this.stale||Date.now()-this.checked>45000)await this.poll(true)
   const result=await this.broker.submit(x)
-  if(result.state==='unknown')void this.broker.recover(x.strategy).catch(()=>{this.failed.add(this.scope(this.db.getGrant(x.strategy).g))})
+  if(result.state==='unknown'){
+   // Capture identity before shutdown. Abort only backoff timers, never discard a pending order.
+   const scope=this.scope(this.db.getGrant(x.strategy).g)
+   const recovery=this.broker.recover(x.strategy).then(()=>{},()=>{
+    if(!this.shutdown.signal.aborted)this.failed.add(scope)
+   })
+   this.recovering.add(recovery)
+   void recovery.then(()=>this.recovering.delete(recovery))
+  }
   this.next=0
   return result
  }
@@ -120,12 +131,14 @@ export class Session{
    }
    const loss=this.db.db.prepare('SELECT loss FROM daily WHERE day=? AND bucket=?').get(day(Date.now(),'crypto'),'crypto/demo')
    let lifetime=new D(0)
-   const curve=this.db.db.prepare('SELECT loss FROM daily WHERE bucket=? ORDER BY day').all('crypto/demo').map(row=>{
+   const history=this.db.db.prepare('SELECT day,loss FROM daily WHERE bucket=? ORDER BY day').all('crypto/demo')
+   const curveDays=history.slice(-30).map(row=>String(row.day))
+   const curve=history.map(row=>{
     lifetime=lifetime.sub(String(row.loss))
     return lifetime.toFixed()
    }).slice(-30)
    const limit=this.db.get<number[]>('limits/crypto')?.[1]
-   return {used:used.toFixed(),byVenue,curve,total:lifetime.toFixed(),limit,pnl:new D(String(loss?.loss??0)).negated().toFixed(),
+   return {used:used.toFixed(),byVenue,curve,curveDays,total:lifetime.toFixed(),limit,pnl:new D(String(loss?.loss??0)).negated().toFixed(),
     remaining:limit===undefined?null:new D(limit).sub(used).sub(additional).toFixed()}
   }catch{return null}
  }
@@ -204,5 +217,9 @@ export class Session{
    default:throw Error('拒绝未授权操作')
   }
  }
- close(){for(const t of this.trials.values())t.channel.destroy();this.trials.clear();for(const c of this.channels.values())c.destroy();this.channels.clear();this.db.close()}
+ async drain(){
+  this.shutdown.abort()
+  await Promise.allSettled(this.recovering)
+ }
+ close(){this.shutdown.abort();for(const t of this.trials.values())t.channel.destroy();this.trials.clear();for(const c of this.channels.values())c.destroy();this.channels.clear();this.db.close()}
 }

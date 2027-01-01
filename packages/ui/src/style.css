@@ -607,7 +607,7 @@ body,h1,h2,h3,p,ol{margin:0}
 .ik .sb{flex-wrap:wrap}
 .ik svg{width:100%;height:34px;display:block}
 .agr .cb7,.pg .cb7{overflow-wrap:anywhere;line-height:1.15;text-align:center}
-.agr .sm7{background:white}.sourceScroll74{max-height:192px;overflow-y:auto;scrollbar-width:thin;padding:2px}.agr .sm7 p{background:white}.agr .sm7 button{min-height:56px}.sm7 .rt small{display:block}
+.agr .sm7{display:flex;flex-direction:column;background:white}.sourceScroll74{min-height:0;overflow-y:auto;scrollbar-width:thin;padding:2px}.agr .sm7 p{flex:none;background:white}.agr .sm7 button{min-height:56px}.sm7 .rt small{display:block}
 .sm7 button,.sq7{white-space:normal;padding:10px}
 .agr .s7.channel{align-self:stretch;justify-content:center}
 .channel button{padding:0 10px}
@@ -623,7 +623,8 @@ body,h1,h2,h3,p,ol{margin:0}
 .budget15 .b6{font-size:24px;line-height:1.4}
 .pg :is(.ro12,.xo,.sq7,.sm7,.fund74) .v73-mark{display:grid;place-items:center;width:40px;height:40px;border-radius:13px;background:#F3F5F9;box-shadow:inset 0 0 0 1px rgba(13,23,42,.09)}
 .pg .v73-mark img{max-height:28px;max-width:28px;object-fit:contain}
-.fund74{padding:17px 18px}
+.fund74{padding:14px 18px;flex-wrap:wrap}.fund74 .fx{gap:13px}
+.venue-list74{overflow:hidden}.venue-list74 .co{min-width:0}.venue-list74 .nw{gap:9px}
 .ov7{position:fixed;padding:20px;border:none;max-width:none;max-height:none;width:100%;height:100%}
 .ov7:not([open]),.decision33:not([open]){display:none}
 .ov7::backdrop{background:none}
@@ -658,7 +659,13 @@ body,h1,h2,h3,p,ol{margin:0}
 
 .pg .orders74{grid-template-columns:minmax(0,1fr) 296px;gap:14px}
 .orders74,.orders74 .g7{align-items:start;align-content:start;gap:14px}
-.orders74 .ov11{min-height:147px}.orders74 .ov11 svg{width:100%;display:block;max-height:88px}
+.orders74 .ov11{min-height:147px}.orders74 .ov11 svg{width:100%;display:block;max-height:111px}
+.capital74{gap:8px}
+.capital74 b{font-size:24px;font-weight:600;line-height:1.2;overflow-wrap:anywhere}
+.orders74 .capital74 .f13{font-weight:400;color:#98A3B8}
+.meter74{display:flex;justify-content:space-between;align-items:flex-end;height:20px}
+.meter74 i{flex:none;width:3px;height:72%;border-radius:3px;background:rgba(255,255,255,.16)}
+.meter74 .now{height:100%;background:white}.meter74 .past{background:#6E9AFF}
 .orders74 .ov11 span{color:#b4c0d4}
 .orders74 header{min-height:54px;padding:0 18px;flex-wrap:wrap}
 .pg .tab7 button{display:inline-flex;align-items:center;gap:6px;min-height:50px;color:#5A5F6A;border-bottom:2px solid transparent;margin-bottom:-1px}

@@ -1,6 +1,6 @@
 // Independent SPOT order book for the Binance loopback server. No internet transport.
 import D from 'decimal.js'
-export function spotBook(){
+export function spotBook(stamp){
  const orders=new Map(),lists=new Map(),fills=new Map()
  let balance=new D('2.500000'),stable=new D(6000),id=10100
  const live=o=>['NEW','PARTIALLY_FILLED'].includes(o.status)
@@ -13,7 +13,7 @@ export function spotBook(){
  function order(q,tag,type,price='0',list=-1){
   const row={symbol:q.symbol,orderId:id++,orderListId:list,clientOrderId:tag,origQty:q.quantity,
    type,price,side:q.side,stopPrice:q.belowStopPrice||q.stopPrice||'0',timeInForce:q.timeInForce||'GTC',
-   executedQty:'0',cummulativeQuoteQty:'0',status:'NEW',transactTime:Date.now(),updateTime:Date.now()}
+   executedQty:'0',cummulativeQuoteQty:'0',status:'NEW',transactTime:stamp(),updateTime:stamp()}
   orders.set(tag,row);return row
  }
  function settle(row,price,partial=false){
@@ -24,7 +24,7 @@ export function spotBook(){
   stable=buy?stable.sub(cost):stable.add(cost.sub(fee))
   row.status=partial?(row.timeInForce==='IOC'?'EXPIRED':'PARTIALLY_FILLED'):'FILLED'
   row.executedQty=qty.toFixed();row.cummulativeQuoteQty=cost.toFixed()
-  fills.set(row.orderId,[{orderId:row.orderId,id:id++,symbol:row.symbol,qty:qty.toFixed(),price:String(price),quoteQty:cost.toFixed(),commission:fee.toFixed(),commissionAsset:buy?'ETH':'USDT',time:Date.now()}])
+  fills.set(row.orderId,[{orderId:row.orderId,id:id++,symbol:row.symbol,qty:qty.toFixed(),price:String(price),quoteQty:cost.toFixed(),commission:fee.toFixed(),commissionAsset:buy?'ETH':'USDT',time:stamp()}])
   return row
  }
  function cancel(row){
@@ -40,7 +40,7 @@ export function spotBook(){
   if(a==='manualCancel')open().filter(x=>x.side==='BUY').forEach(cancel)
  }
  function handle(name,method,q,opt,send){
-  const now=Date.now(),symbol='ETHUSDT'
+  const now=stamp(),symbol='ETHUSDT'
   const bad=(code=-2013)=>send({code,msg:'Rejected'},400)
   const data=()=>({symbol,status:'TRADING',baseAsset:'ETH',quoteAsset:'USDT',isSpotTradingAllowed:true,ocoAllowed:true,
    orderTypes:['LIMIT','LIMIT_MAKER','MARKET',opt.fault==='stopLimit'?'STOP_LOSS_LIMIT':'STOP_LOSS'],filters:[

@@ -76,6 +76,25 @@ export function Drafts({call,go,trade,visit,edit}:{visit?:(id?:string)=>void;edi
  useEffect(()=>()=>awaiting.current?.abort(),[])
  const [cannot,denyStart]=useState('')
  const [sourcePanel,panel]=useState(false)
+ const picker=useRef<HTMLDivElement>(null)
+ React.useLayoutEffect(()=>{
+  const menu=picker.current, area=menu?.closest('.cfb'),anchor=menu?.parentElement
+  if(!sourcePanel||!menu||!area||!anchor)return
+  // Retain the warning inside the scrollable card, above its sticky action buttons.
+  const fit=()=>{
+   const bounds=area.getBoundingClientRect(),trigger=anchor.getBoundingClientRect()
+   const below=bounds.bottom-trigger.bottom-12,above=trigger.top-bounds.top-12
+   const up=below<220&&above>below
+   menu.style.top=up?'auto':'calc(100% + 8px)'
+   menu.style.bottom=up?'calc(100% + 8px)':'auto'
+   menu.style.maxHeight=Math.max(152,Math.floor(up?above:below))+'px'
+  }
+  const observer=new ResizeObserver(fit)
+  observer.observe(area);observer.observe(anchor)
+  area.addEventListener('scroll',fit)
+  fit()
+  return ()=>{observer.disconnect();area.removeEventListener('scroll',fit)}
+ },[sourcePanel])
  const [review,ask]=useState<Decision>()
  const [why,explainRequote]=useState('')
  const pending=rows.filter(r=>['待确认','缺少信息','行情中断'].includes(r.state))
@@ -291,12 +310,12 @@ export function Drafts({call,go,trade,visit,edit}:{visit?:(id?:string)=>void;edi
     {(note||error)&&!changes&&!blocked&&<p role="status" className="nt w">{error||note}</p>}
     {crypto&&!row.replaces&&!changes?<div className="so7"><button className="sq7" aria-expanded={sourcePanel} disabled={busy} onClick={()=>panel(!sourcePanel)}>
       <Mark id={src==='binance'?'binance':'hyperliquid'}/><span className="co"><span className="su f12">行情来源</span><b>{label(src,f.market)}</b></span><span className="t7" style={{marginLeft:'auto'}}>{row.sources?.source==='用户原话'?'你设定':'默认'}</span>⌄</button>
-     {sourcePanel&&<div className="sm7 c7"><div className="sourceScroll74">{['perp','spot'].map(m=><React.Fragment key={m}><b className="f12 su">{show(m)}</b>
+     {sourcePanel&&<div className="sm7 c7" ref={picker}><div className="sourceScroll74">{['perp','spot'].map(m=><React.Fragment key={m}><b className="f12 su">{show(m)}</b>
        {['hyperliquid','binance'].map(e=><button key={e} className={m===f.market&&e===src?'on':''} disabled={busy||e==='binance'&&!available} onClick={()=>switchMarket(e,m)}>
         <Mark id={e==='binance'?'binance':'hyperliquid'} small/><span className="co"><b>{label(e,m)}</b><span className="su f12">{alert?'盯盘提醒':'模拟成交'}{e==='binance'&&!available?' · 暂不可用':''}</span></span>
         {m===f.market&&e===src&&mark&&<span className="rt f13" style={{marginLeft:'auto'}}>{show(mark)}{Number.isFinite(age)&&age>=0&&<small className="su f12">{age} 秒前</small>}</span>}
        </button>)}</React.Fragment>)}</div>
-       <p className="su f12">启动后不能更换来源，需停止后重新创建</p></div>}
+       <p className="su f12">启动后不能更换来源，需停止后重新创建。</p></div>}
     </div>:changing?null:<Field label="行情来源">{show(src)}</Field>}
    {f.source==='binance'&&p?.kind==='stock'&&f.market==='perp'&&<p>合约价，不是股价</p>}
    {f.source==='binance'&&<div className="ma-param ma-market-alert">

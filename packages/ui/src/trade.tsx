@@ -156,12 +156,13 @@ export function TradeSettings({client}:{client:TradeClient}){
    </div>
    <button className="b7 w" disabled={busy||!count} onClick={()=>void disable(rows.filter(r=>r.environments.length),'停用全部交易')}>停用全部交易</button>
   </header>
-  <article className="c7">{rows.map(row=>{
+  <article className="c7 venue-list74">{rows.map(row=>{
     const enabled=!!row.environments.length
     return <main className="ro12 c13" data-trade-platform={row.platform} key={row.platform}>
      <Mark id={row.platform}/><div className="co"><b className="b6">{sources[row.platform].name}</b><span className="f13 su">{detail[row.platform]}</span></div>
      <span className="fx f13 nw" title={budget?.byVenue[row.platform]?'平台模拟占用 '+budget.byVenue[row.platform]:undefined}>
-      <i className={'dot dot15 '+(enabled?'on':'off')} aria-hidden="true"/>{enabled?row.environments.map(mode).join('、'):'未开通'}</span>
+      <i className={'dot dot15 '+(enabled?'on':row.phase==='verified'?'warn':'off')} aria-hidden="true"/>
+      {enabled?row.environments.map(mode).join('、'):row.phase==='verified'?'待试单':row.phase==='deleting'?'停用中':'未开通'}</span>
      <button className={'b7'+(enabled?'':' o')} disabled={busy} onClick={()=>enter(row.platform)}>{row.phase==='verified'?'继续开通':row.phase==='deleting'?'继续停用':enabled?'管理':'开通'}</button>
     </main>
   })}</article>
@@ -328,6 +329,28 @@ export function PlatformOrder({client,draft,rev,spot,requested,source,onSending,
    <p className={failure?'nt w':'nt'} role="status">{tradeNotice}</p>
  </Ticket>
 }
+function PnlTrend({series,days}:{series?:string[];days?:string[]}){
+ const id=React.useId()
+ if(!series||series.length<2)return null
+ const numbers=series.map(Number)
+ if(!numbers.every(Number.isFinite))return null
+ const lo=Math.min(0,...numbers),hi=Math.max(0,...numbers)
+ const y=(v:number)=>hi===lo?49:84.3-70.4*(v-lo)/(hi-lo)
+ const base=y(0),last=y(numbers[numbers.length-1])
+ const path=numbers.map((n,i)=>(i?'L':'M')+294*i/(numbers.length-1)+' '+y(n)).join('')
+ return <svg viewBox="0 0 300 112" role="img" aria-label="每日累计盈亏">
+  <defs><linearGradient id={id} x1="0" y1="0" x2="0" y2="1">
+   <stop offset="0" stopColor="#5B8CFF" stopOpacity=".42"/><stop offset="1" stopColor="#5B8CFF" stopOpacity="0"/>
+  </linearGradient></defs>
+  <path d={'M0 '+base+'H300'} stroke="white" strokeOpacity=".14"/>
+  <path d={path+'L294 '+base+'L0 '+base+'Z'} fill={'url(#'+id+')'}/>
+  <path d={path} fill="none" stroke="#7FA6FF" strokeWidth="2.2" strokeLinejoin="round"/>
+  <circle cx="294" cy={last} r="4" fill="white"/>
+  {days?.length===series.length&&<g fill="#98A3B8" fontSize={12}>
+   <text x="0" y="108">{days[0].slice(5)}</text><text x="300" y="108" textAnchor="end">{days[days.length-1].slice(5)}</text>
+  </g>}
+ </svg>
+}
 export function PlatformRecords({client,events,go}:{go?:()=>void;client:TradeClient;events:boolean}){
  const [selected,pick]=useState(''),[ended,archive]=useState(false),[filter,choose]=useState('全部市场')
  const [data,save]=useState<any>(),[warning,warn]=useState(''),[busy,working]=useState(false)
@@ -432,14 +455,15 @@ export function PlatformRecords({client,events,go}:{go?:()=>void;client:TradeCli
 
   {!events&&<section className="k7 ov11">
    <div className="co"><span>总盈亏</span><b className="big">{budget?.total!=null?<>{pnlText(budget.total).split('.')[0]}{pnlText(budget.total).includes('.')&&<small>.{pnlText(budget.total).split('.')[1]}</small>}<em>USDC</em></>:'待核对'}</b><span className="f13" style={{color:budget?.pnl>=0?'#7FE0B0':'#FF9A94'}}>今日 {budget?.pnl!=null?pnlText(budget.pnl):'待核对'}</span></div>
-   <div>{budget?.curve?.length>1&&<svg viewBox="0 0 300 80" role="img" aria-label="每日累计盈亏">
-     <polyline fill="none" stroke="#b6d1ff" strokeWidth="2" points={budget.curve.map((n:string,i:number,points:string[])=>{
-       const values=points.map(Number),lo=Math.min(...values),hi=Math.max(...values)
-       return (i*290/(points.length-1)+5)+','+(hi===lo?40:75-70*(Number(n)-lo)/(hi-lo))
-     }).join(' ')}/></svg>}</div>
-   <div className="co" style={{gap:8}}><div className="sb"><span>已用本金</span>{budget?.limit>0&&<span className="f13">{Math.round(100*budget.used/budget.limit)}%</span>}</div>
-     <b className="f18">{budget?.used!=null?displayMoney(budget.used):'待核对'}{budget?.limit!=null?' / '+budget.limit:''} USDC</b>
-     {budget?.limit>0&&<svg viewBox="0 0 190 20" role="img" aria-label="已用额度">{Array.from({length:38},(_,i)=><rect key={i} x={5*i} width={3} rx={1} height={20} fill={i<38*budget.used/budget.limit?'#78A5FF':'#4e5b75'}/>)}</svg>}</div>
+   <div style={{minWidth:0}}><PnlTrend series={budget?.curve} days={budget?.curveDays}/></div>
+   <div className="co capital74">
+    <div className="sb"><span className="f14">已用本金</span>{budget?.limit>0&&<span className="f13">{Math.round(100*budget.used/budget.limit)}%</span>}</div>
+    <b title="加密平台模拟资金折合 USDC">{budget?.used!=null?displayMoney(budget.used):'待核对'}{budget?.limit!=null&&<span className="f13"> / {budget.limit.toLocaleString('zh-CN')}</span>}</b>
+    {budget?.limit>0&&<div className="meter74" aria-label="已用额度">{Array.from({length:26},(_,i)=>{
+     const at=Math.min(25,Math.round(25*budget.used/budget.limit))
+     return <i key={i} className={i===at?'now':i<at?'past':''}/>
+    })}</div>}
+   </div>
   </section>}
   <section className="c7">
    <header className="sb">

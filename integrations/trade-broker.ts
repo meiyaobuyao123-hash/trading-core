@@ -68,7 +68,11 @@ async function receive(desktop:DesktopTrading,restore:boolean){
 }
 emit({event:'ready',protocol:1})
 let last=0
-const timer=setInterval(()=>void app.poll().catch(()=>{if(Date.now()-last>30000){last=Date.now();emit({event:'unavailable'})}}),1000)
+let tick:Promise<void>|undefined
+const timer=setInterval(()=>{
+ if(tick)return
+ tick=app.poll().then(()=>{},()=>{if(Date.now()-last>30000){last=Date.now();emit({event:'unavailable'})}}).finally(()=>{tick=undefined})
+},1000)
 function dispatch(line:string){return context.run({},()=>dispatchOne(line))}
 async function dispatchOne(line:string){
  let seq=0
@@ -111,4 +115,10 @@ try{
   ensure(buffer.length<=16384)
  }
 }catch{process.exitCode=65}
-finally{clearInterval(timer);vault?.destroy();await Promise.allSettled(pending);app.close()}
+finally{
+ clearInterval(timer)
+ await Promise.allSettled([...pending,tick])
+ await app.drain()
+ vault?.destroy()
+ app.close()
+}

@@ -80,7 +80,13 @@ globalThis.fetch=async(u,o)=>{
         ticket()
     def stop():
         worker.stdin.close()
-        assert worker.wait(timeout=5)==0
+        rc=worker.wait(timeout=5)
+        if rc:
+            import re
+            stderr=(root/'stderr').read_bytes()
+            noLeak(stderr)
+            print('worker exit',rc, re.findall(rb"(?m)^(?:(?:\w+)?Error|Warning|Node.js v)[\w: ._\-]*",stderr)[-5:],re.findall(rb"(?m)trade.mjs:\d+[:\d]*",stderr)[-8:],flush=True)
+        assert rc==0
         os.close(writer);os.close(reader)
     notices=[]
     def call(op,body=None,fail=False):

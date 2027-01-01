@@ -1,6 +1,5 @@
 // Synthetic exchange, loopback only. No proxies or upstream connections.
 import {spotBook} from './binance-spot-demo.mjs'
-const spot=spotBook()
 import {createServer} from 'node:http'
 import {createHmac,randomBytes} from 'node:crypto'
 import {createInterface} from 'node:readline'
@@ -9,6 +8,7 @@ const orders=new Map(),algos=new Map(),fills=new Map(),positions=new Map(),lever
 const wall=Date.now
 let offset=0
 const stamp=()=>wall()+offset
+const spot=spotBook(stamp)
 let skew=0,pressure=false,stale=false
 let serial=101,event=0,fault='',price=2500,period='',mode=false
 const pack=(n)=>String(Number(n.toFixed(8)))

@@ -105,7 +105,7 @@ function mock(mountTradingShell){
   plat('p1','运行中',[order('ma1','open','pending')]),plat('p2','运行中',[order('ma2','open','filled','0.034','3290'),order('ma3','protect','pending')],{symbol:'BTC',stop:'95000'}),
   plat('p3','已结束',[order('ma4','open','filled','0.5','190'),order('ma5','reduce','filled','0.5','196')],{symbol:'SOL',platform:'okx',market:'spot',stop:'180'})]}
  const state=q.get('state')
- Object.assign(history.budget,{limit:200,total:'12.46',curve:['0.12','3.20','1.04','6.32','7.45','11.36','12.46']})
+ Object.assign(history.budget,{limit:200,total:'12.46',curveDays:['2026-12-22','2026-12-23','2026-12-24','2026-12-25','2026-12-26','2026-12-27','2026-12-28'],curve:['0.12','3.20','1.04','6.32','7.45','11.36','12.46']})
  const record=history.strategies[0]
  Object.assign(record,{mark:'2905',stop:'2750',quantity:'0.034',floating:'0.17',kind:'single'})
  Object.assign(record.orders[0],{qty:'0.034',price:'2900',side:'buy'})
@@ -265,7 +265,7 @@ for(const [id,[no,query,act]] of Object.entries(SCENES).sort(([a],[b])=>a.locale
  bad.push(...await p.evaluate(inspect,{...CHECKS[id],frame:/^(0[6-9]|1|2[0-4]|3[23])/.test(id)}))
  const rects=await p.evaluate(()=>{
   const boxes={}
-  for(const s of ['.rl','.rl .lg','.rl button','.tb','.tc-agent','.ma-cards','.agr>.cf','.ov11','.orders74>.g7>section.c7','.orders74>aside','.budget15','#pref-交易>div.c7','.ro12','.mo','.mst','dialog.decision33','.tc-main','.orders74 header','.s11','.cf .cb7','.cf .ik']){
+  for(const s of ['.rl','.rl .lg','.rl button','.tb','.tc-agent','.ma-cards','.agr>.cf','.ov11','.orders74>.g7>section.c7','.orders74>aside','.budget15','#pref-交易>div.c7','.ro12','.mo','.mst','dialog.decision33','.tc-main','.orders74 header','.s11','.cf .cb7','.cf .ik','.agr .cfb','.sm7','.sm7 p','.venue-list74','.fund74']){
    const e=document.querySelector(s)
    if(e&&e.getClientRects().length){
     const r=e.getBoundingClientRect();boxes[s]=[r.x,r.y,r.width,r.height].map(n=>Math.round(n))
@@ -278,6 +278,10 @@ for(const [id,[no,query,act]] of Object.entries(SCENES).sort(([a],[b])=>a.locale
  const bounds={'dialog.decision33':[null,null,435],'.rl':[0,0,84],'.rl .lg':[null,null,42,42],'.rl button':[null,null,60,56],'.tb':[84,0,null,68],'.ma-cards':[804,14,340],'.cf .cb7':[null,null,44,44],...CHECKS[id].boxes}
  if(id==='06p')Object.assign(bounds,{'.ov11':[84,68,746,147],'.orders74>aside':[844,68,296],'.orders74>.g7>section.c7':[84,229,746]})
  if(id==='32')bounds['.budget15']=[276,68,864,94]
+ if(id==='03'){
+  const area=rects.boxes['.agr .cfb'],note=rects.boxes['.sm7 p']
+  if(!note||!area||note[1]<area[1]||note[1]+note[3]>area[1]+area[3])bad.push('行情来源提示被遮住')
+ }
  if(id==='33')bounds['.mo']=[200,130,760,540]
  for(const [s,b] of Object.entries(bounds)){
    const got=rects.boxes[s]
