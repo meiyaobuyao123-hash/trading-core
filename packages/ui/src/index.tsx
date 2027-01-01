@@ -125,13 +125,13 @@ export function Assets({active,now,snapshots}:{active:Connection[];now:number;sn
      <div className="as2 co"><b>未实现盈亏</b>{snapshots.map(s=><span key={s.connectionId}>{alias(s)}　{money(s.positions.reduce((v,r)=>v.add(r.unrealizedPnl??0),new Decimal(0)).toFixed())}</span>)}</div>
     </div>
     <div className="g7 g2s tools34"><section className="c7"><h3 className="hd7">余额</h3>{!snapshots.some(x=>x.balances.length)&&<p className="block34">当前没有可展示的余额</p>}{snapshots.flatMap(s=>s.balances.map((r,i)=><div className="ba" key={s.connectionId+i}>
-     <b className="cb7">{r.asset}</b><div className="co"><b>{alias(s)}</b><small>占用 {r.used} {Number(r.debt)>0?' · 负债 '+r.debt:''}</small><span className="meter34"><i style={{width:Math.min(100,Math.max(0,100*Number(r.used)/(Number(r.total)||1)))+'%'}}/></span></div><div className="rt co"><b>{r.total}</b><small>可用 {r.free}</small></div>
+     <b className="cb7">{r.asset}</b><div className="co"><b>{alias(s)}</b><small>占用 {amount(r.used)} {Number(r.debt)>0?' · 负债 '+amount(r.debt):''}</small><span className="meter34"><i style={{width:Math.min(100,Math.max(0,100*Number(r.used)/(Number(r.total)||1)))+'%'}}/></span></div><div className="rt co"><b>{amount(r.total)}</b><small>可用 {amount(r.free)}</small></div>
     </div>))}</section>
     <div className="g7"><section className="c7 block34 g7"><h3>持仓</h3>
-    {snapshots.flatMap(s=>s.positions.map((r,i)=><article key={s.connectionId+i}><div className="sb"><b>{r.market} · {alias(s)}</b><span className="t7">{r.side==='long'?'多':'空'} {r.quantity} {marginMode(r.marginMode)} {leverage(r.leverage)}</span></div>
+    {snapshots.flatMap(s=>s.positions.map((r,i)=><article key={s.connectionId+i}><div className="sb"><b>{r.market} · {alias(s)}</b><span className="t7">{r.side==='long'?'多':'空'} {amount(r.quantity)} {marginMode(r.marginMode)} {leverage(r.leverage)}</span></div>
      <Lines data={[['强平',r.liquidationPrice],['入场',r.entryPrice],['标记',r.markPrice],...s.orders.filter(o=>o.market===r.market).map(o=>['挂单',o.price] as [string,unknown])]}/>
-     <small>未实现盈亏 {r.unrealizedPnl} {r.contracts&&' · '+r.contracts+' 张'}</small></article>))}</section>
-     <section className="c7 block34"><h3>普通挂单</h3>{snapshots.flatMap(s=>s.orders.map((r,i)=><div className="kv7" key={s.connectionId+i}><span>{r.market} · {alias(s)}<br/>{orderLabel(r.side)} {orderLabel(r.type)} · {r.price} × {r.quantity}</span><span>{orderLabel(r.status)} · 剩余 {r.remaining}<br/>{localTime(r.createdAt,now)}</span></div>))}</section></div></div>
+     <small>未实现盈亏 {amount(r.unrealizedPnl)} {r.contracts&&' · '+amount(r.contracts)+' 张'}</small></article>))}</section>
+     <section className="c7 block34"><h3>普通挂单</h3>{snapshots.flatMap(s=>s.orders.map((r,i)=><div className="kv7" key={s.connectionId+i}><span>{r.market} · {alias(s)}<br/>{orderLabel(r.side)} {orderLabel(r.type)} · {amount(r.price)} × {amount(r.quantity)}</span><span>{orderLabel(r.status)} · 剩余 {amount(r.remaining)}<br/>{localTime(r.createdAt,now)}</span></div>))}</section></div></div>
     <details className="tc-more">
       <summary>换算明细（{new Set(excluded.map(e=>e.asset)).size} 个币种没计入）</summary>
       {snapshots.some(s=>Array.isArray(s.estimate.sources)&&s.estimate.sources.some(p=>typeof p==='string'&&p.includes('(USDT0)'))) && <p>Hyperliquid 的 USDT0 按 USDT 计价，使用 USDT0/USDC 现货中间价换算。</p>}

@@ -39,3 +39,11 @@ it('旧空资产记录缺换算来源时也展示空表，不编造换算途径'
  const html=renderToStaticMarkup(React.createElement(Assets,{snapshots:[s],active:[connection],now}));
  expect(html).toContain('当前没有可展示的');expect(html).not.toContain('USDT0/USDC');
 });
+it('资产余额、占用和挂单显示千分位，原始小数不截断',()=>{
+ const sample=snap()
+ sample.balances=[{...sample.balances[0],total:'13000.0075',free:'11000.0075',used:'2000',debt:'0'}]
+ sample.orders=[{side:'BUY',type:'LIMIT',status:'NEW',market:'BTCUSDT',quantity:'5421',price:'80234.250',remaining:'3123',id:'1'}]
+ const text=renderToStaticMarkup(React.createElement(Assets,{snapshots:[sample],active:[],now:Date.now()}))
+ for(const display of ['13,000.0075','11,000.0075','2,000','80,234.250','5,421','3,123'])expect(text).toContain(display)
+ expect(sample.balances[0].total).toBe('13000.0075')
+})
