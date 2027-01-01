@@ -132,6 +132,11 @@ export class Hyperliquid extends BoundVenue{
   const status=r.order.status
   if(g.wholeStop&&row.intent.purpose==='protect'&&status==='open')ensure(order.isPositionTpsl===true&&order.isTrigger===true&&order.side===(row.intent.side==='buy'?'B':'A')&&number(String(order.triggerPx)).eq(row.intent.price),'未确认仓位级止损')
   if(row.intent.purpose==='cancel')return initial(status==='canceled'?'cancelled':'unknown')
+  // A resting order whose remaining size still equals its original size has
+  // no executions to price. Never infer this for a terminal or partially filled order.
+  if(status==='open' && order.origSz!=null && order.sz!=null &&
+     number(String(order.origSz),true).eq(number(String(order.sz),true)) &&
+     number(row.response.filled,true).isZero())return receipt('pending',order.oid,'0','0')
   const fills=(await this.info('userFillsByTime',{startTime:Math.max(0,row.stamp-5000)})).filter((f:any)=>String(f.oid)===String(order.oid))
   let qty=new D(0),cost=new D(0),fee=new D(0),deducted=new D(0)
   const units=new Set<string>(),seen=new Set<string>()

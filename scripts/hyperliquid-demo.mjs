@@ -46,7 +46,7 @@ const server=createServer(async(req,res)=>{
   for await(const chunk of req)raw+=chunk
   const q=JSON.parse(raw),a=q.action,o=a?.orders?.[0],path=req.url,ts=now()
   const weight=path==='/exchange'?1:q.type==='userRole'?60:['l2Book','allMids','clearinghouseState','spotClearinghouseState','orderStatus','exchangeStatus'].includes(q.type)?2:20
-  if(!charge('ip',weight+(q.type==='userFillsByTime'?Math.ceil(fills.length/20):0),1200))return send({},429)
+  if(!charge('ip',weight+(q.type==='userFillsByTime'?Math.ceil(fills.length/20):0),1200)){events.push({method:'POST',path,type:q.type??'exchange',rate:429,when:ts});return send({},429)}
   if(req.method!=='POST')return send({},400)
   const type=o?(o.t.trigger?'trigger':'limit'):a?.type??q.type
   events.push({path,method:req.method,when:ts,reduce:o?.r,type,spot:o?.a===asset})
@@ -108,7 +108,7 @@ const server=createServer(async(req,res)=>{
   if(!o.t.trigger&&(o.b?+o.p>=px:+o.p<=px))state=fill(x,px,fault==='partial')
   if(fault==='partial')fault=''
   if(fault==='lost'){fault='';return req.socket.destroy()}
-  if(fault==='crash'){fault='';return}
+  if(fault==='crash'||fault==='crashAfterBuy'&&pos.gt(0)){fault='';return}
   return result('order',state)
  }catch{return send({},400)}
 })

@@ -299,7 +299,7 @@ export function Drafts({call,go,trade,visit,edit,readFund}:{readFund?:ReadFund;v
 {pending.length>1&&<Pick label="选择待确认草稿" disabled={busy||sending} value={row.id} choose={v=>{choose(v);panel(false);hint('')}} items={pending.map(v=>[v.id,v.fields.symbol+' · '+show(v.kind)])}/>}
   {allowPlatform&&!missing&&<div className="s7 channel"><button aria-pressed={!demo} className={!demo?'on':''} disabled={busy||sending} onClick={()=>setTicket({id:row.id,demo:false})}>模拟盘</button>
    <button aria-pressed={demo} className={demo?'on':''} disabled={busy||sending} onClick={()=>setTicket({id:row.id,demo:true})}>平台模拟</button>
-   <button disabled title="完成代码复查后开放">实盘</button></div>}
+   </div>}
    {missing?<section className="c7 cf">
      <div className="cfh"><Code symbol={f.symbol}/><div className="co"><h2 className="f18 b6">{title}</h2><span className="f13 su">草稿，{detail}</span></div><span className="t7 g">模拟盘</span></div>
      <div className="cfb"><div className="sb f13"><b>已完成 {provided.length} / {provided.length+todo.length}</b><span>还需 {todo.length||'补充'} 项</span></div>

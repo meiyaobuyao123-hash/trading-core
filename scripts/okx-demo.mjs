@@ -117,7 +117,7 @@ const server=createServer(async(req,res)=>{
   else if(q.ordType==='ioc')row.state='canceled'
   if(fault==='partial')fault=''
   if(fault==='lost'){fault='';return req.socket.destroy()}
-  if(fault==='crash'){fault='';return}
+  if(fault==='crash'||fault==='crashAfterBuy'&&pos.gt(0)){fault='';return}
   return send(ack({ordId:row.ordId,clOrdId:q.clOrdId}))
  }catch{return refused()}
 })

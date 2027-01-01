@@ -207,7 +207,7 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
         if(n!==reviewSerial.current)return
         const active=(ledger?.strategies??[]).filter((s:{state:string})=>s.state!=='已结束')
         const count=(inbox?.items??[]).filter((s:{state:string})=>s.state!=='已结束').length
-        const details=active.map((s:{symbol:string;local?:boolean})=>s.symbol+' · '+(s.local?'本机止损将失效':'平台已挂止损继续有效，程序停止管理'))
+        const details=active.map((s:{symbol:string;local?:boolean;environment?:string})=>(s.environment==='live'?'实盘，使用真实资金 · ':'')+s.symbol+' · '+(s.local?'本机止损将失效':'平台已挂止损继续有效，程序停止管理'))
         if(count)details.push(count+' 条模拟策略或提醒停止检查')
         if(!active.length&&!count&&Array.isArray(ledger?.strategies)&&!ledger.unverified&&Array.isArray(inbox?.items)){
           await options.shellAction?.('ready');await options.shellAction?.('exit')

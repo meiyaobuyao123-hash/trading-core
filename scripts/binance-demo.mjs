@@ -106,7 +106,7 @@ const server=createServer((req,res)=>{
     if(orders.has(q.newClientOrderId))return end({code:-4116},400)
     const crosses=q.type==='MARKET'||(q.side==='BUY'?+q.price>=price:+q.price<=price)
     const row=trade(q,crosses?(fault==='partial'?'partial':'full'):'empty')
-    if(fault==='crash'){fault='';return}
+    if(fault==='crash'||fault==='crashAfterBuy'&&(positions.get(symbol)??0)>0){fault='';return}
     if(fault==='lost'){fault='';return end({msg:'Unknown error'},503)}
     if(fault==='partial')fault=''
     return end(row)

@@ -20,7 +20,7 @@ export function hyperliquidChannel(input:Record<string,string>,db:Ledger,transpo
  const owner=input.owner.toLowerCase(),key=Buffer.from(input.seed,'base64')
  ensure(key.length===32&&/^0x[\da-f]{40}$/.test(owner)&&address(key)!==owner,'仅允许独立的 API 钱包')
  const identity={platform:'hyperliquid',environment,account:createHash('sha256').update('hyperliquid/'+environment+'/'+owner+'/'+address(key)).digest('hex').slice(0,32)} as const
- let until=0
+ let until=0,expiry=0
  const wire:Wire=async(r,s)=>{
   ensure(Date.now()>=until,'平台限流中')
   const ans=await transport(r,s)
@@ -103,7 +103,7 @@ export function hyperliquidChannel(input:Record<string,string>,db:Ledger,transpo
      rulesAt:at,tick:hlTick(price,m.szDecimals,spot),step:new D(10).pow(-fresh.szDecimals).toFixed(),available:w.available,tradable:true,minimum:'10',authorized:true}
    }
   },owner,Buffer.from(key),environment==='live',{asset:m.asset,szDecimals:m.szDecimals,symbol:g.symbol},wire)
-  try{await c.verify();return {at,c}}catch(e){c.destroy();throw e}
+  try{expiry=await c.verify();return {at,c}}catch(e){c.destroy();throw e}
  }
  async function resolveVenue(g:Grant):Promise<Hyperliquid>{
   ensure(g.platform===identity.platform&&g.environment===environment&&g.account===identity.account&&['spot','perp'].includes(g.market))
@@ -152,7 +152,11 @@ export function hyperliquidChannel(input:Record<string,string>,db:Ledger,transpo
    if(r.intent.purpose!=='cancel')db.trackRef(g,r.cloid,true)
    try{return await (await resolveVenue(g)).place(g,r,s)}
    finally{for(const k of readings.keys())if(k.includes('State/'))readings.delete(k)}
-  },lookup:async(g,r)=>(await resolveVenue(g)).lookup(g,r),
+  },lookup:async(g,r)=>{
+   const receipt=await (await resolveVenue(g)).lookup(g,r)
+   if(receipt&&receipt.filled!==r.response.filled)for(const k of readings.keys())if(k.includes('State/'))readings.delete(k)
+   return receipt
+  },
   recentExit:async(g,qty,since)=>{
    const rows=await info('userFillsByTime',undefined,since)
    const fills=rows.filter((f:any)=>f.coin===g.symbol&&f.side===(g.side==='buy'?'A':'B')&&/Close|Liquidat/i.test(f.dir))
@@ -161,6 +165,6 @@ export function hyperliquidChannel(input:Record<string,string>,db:Ledger,transpo
   },
   leverage:async(g,n)=>(await resolveVenue(g)).leverage(g,n)
  }
- const channel:Channel={...identity,api,destroy(){key.fill(0);for(const p of cache.values())void p.then(x=>x.c.destroy(),()=>{});cache.clear()}}
+ const channel:Channel={...identity,api,credentialDays:()=>expiry?Math.max(0,Math.floor((expiry-Date.now())/86400000)):undefined,destroy(){key.fill(0);for(const p of cache.values())void p.then(x=>x.c.destroy(),()=>{});cache.clear()}}
  return demoTrial(channel,trials,db,'USDC',nonce)
 }

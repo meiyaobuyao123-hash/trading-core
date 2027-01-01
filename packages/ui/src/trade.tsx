@@ -47,7 +47,7 @@ export function DecisionDialog({choice,onClose}:{choice:Decision;onClose:()=>voi
    <h2 className="f18 b6">{choice.title}</h2>
    <div className="su" style={{marginTop:8,display:'grid',gap:14}}>
     <p>{choice.message}</p>
-    {choice.details?.map((s,i)=><p key={i}>{s}</p>)}
+    {choice.details?.map((s,i)=><p key={i} className={s.startsWith('实盘，使用真实资金')?'band15 live':undefined}>{s}</p>)}
     {choice.levels&&<PriceStrip levels={choice.levels}/>}
     {choice.initial!=null&&<label>{choice.initial===''?'反向仓位的新止损价':'新止损价，只能收紧'}<input autoFocus inputMode="decimal" aria-label="新止损价" value={value} onChange={e=>setValue(e.target.value)}/></label>}
     {choice.stop&&(['stop','close'] as const).map(op=><button type="button" key={op} className={'op'+(op===value?' on':'')} aria-pressed={op===value} onClick={()=>setValue(op)}>
@@ -97,10 +97,11 @@ export function TradeSettings({client}:{client:TradeClient}){
  const guard=useRef(false)
  const [budget,setBudget]=useState<Budget>()
  const sequence=useRef(0)
+ const [ages,setAges]=useState<{platform:Platform,environment:Environment,days:number}[]>([])
  const readBudget=()=>{
   const request=++sequence.current
-  client('history').then(result=>{if(request===sequence.current)setBudget(result.budget??undefined)})
-   .catch(()=>{if(request===sequence.current)setBudget(undefined)})
+  client('history').then(result=>{if(request===sequence.current){setAges(result.age??[]);setBudget(result.budget??undefined)}})
+   .catch(()=>{if(request===sequence.current){setAges([]);setBudget(undefined)}})
  }
  const refresh=()=>client('status').then(x=>{setRows(x as State[]);readBudget();setTradeMessage('')}).catch(()=>{sequence.current++;setBudget(undefined);setTradeMessage('交易状态未能核对，开通已暂停。')})
  useEffect(()=>{void refresh();const t=setTimeout(refresh,2200);return ()=>clearTimeout(t)},[client])
@@ -176,11 +177,12 @@ export function TradeSettings({client}:{client:TradeClient}){
     const enabled=!!row.environments.length
     return <main className="ro12 c13" data-trade-platform={row.platform} key={row.platform}>
      <Mark id={row.platform}/><div className="co"><b className="b6">{sources[row.platform].name}</b>
+     {ages.filter(a=>a.platform===row.platform).map(a=><span key={'age-'+a.environment} className="f12 su">{mode(a.environment)} · {a.platform==='hyperliquid'?'API 钱包剩余 '+a.days+' 天':'距上次使用 '+a.days+' 天'}</span>)}
      {(row.ready.includes('live')||row.environments.includes('live'))&&(['demo','live'] as const).map(e=><span className={'band15 '+e} key={e}>{mode(e)} · {row.environments.includes(e)?'已开通':(e==='live'?row.livePhase:row.phase)==='verified'?'待试单':'未开通'}</span>)}<span className="f13 su">{detail[row.platform]}</span></div>
      <span className="fx f13 nw" title={budget?.byVenue[row.platform]?'平台模拟占用 '+budget.byVenue[row.platform]:undefined}>
       <i className={'dot dot15 '+(enabled?'on':row.phase==='verified'?'warn':'off')} aria-hidden="true"/>
       {enabled?row.environments.map(mode).join('、'):row.phase==='verified'?'待试单':row.phase==='deleting'?'停用中':'未开通'}</span>
-     <button className={'b7'+(enabled?'':' o')} disabled={busy} onClick={()=>enter(row.platform)}>{row.phase==='verified'?'继续开通':row.phase==='deleting'?'继续停用':enabled?'管理':'开通'}</button>
+     <button className={'b7'+(enabled?'':' o')} disabled={busy} onClick={()=>enter(row.platform)}>{(row.phase??row.livePhase)==='verified'?'继续开通':(row.phase??row.livePhase)==='deleting'?'继续停用':enabled?'管理':'开通'}</button>
     </main>
   })}</article>
   <section className="c7 sb fund74"><div className="fx"><Mark id="ths"/><div className="co"><b className="b6">同花顺 A 股</b><span className="f13 su">没有面向个人的下单接口，仅提供行情与提醒</span></div></div><span className="t7">仅行情</span></section>
@@ -193,7 +195,7 @@ export function TradeSettings({client}:{client:TradeClient}){
      <ol>{steps.map((v,i)=><li key={v} className={step===i?'on':step>i?'ok':''}>
       <button disabled={busy||i>=step||!!review} aria-current={step===i?'step':undefined} onClick={()=>go(i)}><i>{i+1}</i>{v}</button>
      </li>)}</ol>
-     <p className="f13" style={{marginTop:'auto'}}>仅开通平台模拟。<br/>凭证保留在本机。</p>
+     <p className="f13" style={{marginTop:'auto'}}>{env==='live'?'实盘会动用真实资金。':'默认平台模拟。'}<br/>凭证保留在本机。</p>
     </div>
     <div className="mbd"><h2 className="mh">{step? sources[platform].name+' · '+steps[step]:'选择平台'}</h2>
      <div className="scroll74">
@@ -218,7 +220,7 @@ export function TradeSettings({client}:{client:TradeClient}){
       {step===0?<button className="b7 p" disabled={!selected.ready.includes('demo')||selected.phase==='deleting'||busy} onClick={()=>next()}>下一步</button>:
        step===1?<button className="b7 p" disabled={busy} onClick={()=>run('authorize')}>打开系统安全窗口</button>:
        step===2?<button className="b7 p" disabled={busy} onClick={()=>run('check')}>检查权限和账户模式</button>:
-       step===4&&!review&&platform!=='fund'&&<button className="b7 p" disabled={busy} onClick={()=>run('test')}>{env==='live'?'查看实盘试单':'试挂最小限价单并撤销'}</button>}
+       step===4&&!review&&platform!=='fund'&&<button className="b7 p" disabled={busy} onClick={()=>run('test')}>{error.startsWith('紧急：')?'再次处理':env==='live'?'查看实盘试单':'试挂最小限价单并撤销'}</button>}
      </div>
     </div>
    </div>
@@ -233,7 +235,7 @@ export function OrderReview({client,review,onDone}:{client:TradeClient;review:Re
   locked.current=true;set('正在提交')
   const timer=setTimeout(()=>set('正在核对结果'),10000)
   try{const r=await client('confirm',{hash:review.hash,platform:review.platform,environment:review.environment});if(r?.done)onDone?.();if(r?.state)update(r);else set('正在核对结果')}
-  catch{set('正在核对结果，请到平台核实，不要重复提交')}finally{clearTimeout(timer)}
+  catch(err){set(typeof err==='string'&&/^(紧急：|试单未通过)/.test(err)?err:'正在核对结果，请到平台核实，不要重复提交')}finally{clearTimeout(timer)}
  }
  const fund=review.platform==='fund',complete=!fund||(review.agreements?.length===3&&review.agreements.every(s=>/^https:\/\/trade\.5ifund\.com\//.test(s)))
  return status?<OrderStatus report={status}/>:<article className="trade15-card">

@@ -49,7 +49,7 @@ it('P6 P11 Hyperliquid GTC and terminal statuses',async()=>{
    tif=b.action.orders[0].t.limit.tif
    return reply({status:'ok',response:{data:{statuses:[{resting:{oid:3}}]}}})
   }
-  const data:Record<string,unknown>={userRole:{role:'agent',data:{user:owner}},extraAgents:[{address:address(key),validUntil:f.state.now+9e9}],clearinghouseState:{withdrawable:'5'},userFees:{userCrossRate:'0.0004'},userFills:[],orderStatus:{status:'order',order:{order:{oid:3},status}}}
+  const data:Record<string,unknown>={userRole:{role:'agent',data:{user:owner}},extraAgents:[{address:address(key),validUntil:f.state.now+9e9}],clearinghouseState:{withdrawable:'5'},userFees:{userCrossRate:'0.0004'},userFillsByTime:[],orderStatus:{status:'order',order:{order:{oid:3},status}}}
   return reply(data[b.type])
  })
  const r:Order={...row(f),intent:{...f.intent,price:'9',orderType:'limit',tif:'GTC'}}

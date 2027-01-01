@@ -220,7 +220,15 @@ for(const [id,[no,query,act]] of Object.entries(SCENES).sort(([a],[b])=>a.locale
  try{await p.goto(root+'/index.html?'+query);await p.waitForTimeout(600);if(act)await act(p);await p.waitForTimeout(500);await p.evaluate(()=>document.fonts.ready)}catch(e){bad.push('打不开：'+e.message.split('\n')[0].slice(0,120))}
  bad.push(...await p.evaluate(inspect,{...CHECKS[id],frame:/^(0[6-9]|1|2[0-4]|3[23])/.test(id)}))
  const eye=await p.evaluate('('+look.toString()+')(document,innerWidth,innerHeight)')
- const shot=await p.screenshot();await p.close()
+ const shot=await p.screenshot()
+ for(const width of [1019,1440,1920]){
+  await p.setViewportSize({width,height:800})
+  await p.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))))
+  const layout=await p.evaluate(()=>({viewport:innerWidth,total:document.documentElement.scrollWidth}))
+  if(layout.viewport!==width||layout.total>width)bad.push('横向滚动 '+width+'→'+layout.total)
+  console.log('WIDTH',id,width,layout.total)
+ }
+ await p.close()
  const file=drawing(no),pics=[fs.readFileSync(path.join(design,file)),shot].map(b=>b.toString('base64'))
  const pair=await board.evaluate(async ({pics,title})=>{
   const im=await Promise.all(pics.map(async s=>{const i=new Image();i.src='data:image/png;base64,'+s;await i.decode();return i}))

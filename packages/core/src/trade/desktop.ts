@@ -81,6 +81,8 @@ export class DesktopTrading {
   const link=this.link
   ensure(link&&this.state()?.account===link.channel.account,'请先开通所选环境')
   if(op==='disable'){
+   // Never destroy the only recovery handle while a previously confirmed trial is exposed.
+   if(this.flow)await this.flow.resumeCleanup()
    let remaining:unknown=[]
    if(this.state()?.phase==='ready')remaining=await this.app.control({op:'disable',value:link.channel})
    this.db.set(this.slot,{...this.state(),phase:'deleting'})
@@ -126,7 +128,7 @@ export class DesktopTrading {
   }
   ensure(this.flow&&this.app.valid(this.platform),'请确认开通步骤和授权状态')
   switch(op){
-   case 'check':await link.port.check();return {ok:true}
+   case 'check':await this.flow.resumeCleanup();await link.port.check();return {ok:true}
    case 'limits':ensure(x?.length===1&&x[0]?.group==='crypto','请选择数字货币限额');this.db.limits('crypto',x[0].limits);return {ok:true}
    case 'test':{
     ensure(this.db.get('limits/crypto'),'请先保存限额')

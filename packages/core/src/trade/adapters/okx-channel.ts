@@ -25,6 +25,7 @@ export function okxChannel(input:Record<string,string>,db:Ledger,transport:Wire,
  for(const v of [input.api,input.secret,input.passphrase])ensure(typeof v==='string'&&/^[!-~]{8,4096}$/.test(v),'请检查模拟账户凭证')
  const identity={platform:'okx',environment,account:createHash('sha256').update('okx/'+environment+'/'+input.api).digest('hex').slice(0,32)} as const
  transport=readingWindow(transport)
+ const last='last-auth/'+environment+'/'+identity.account
  const seed=Buffer.from(input.secret)
  let api=input.api,pass=input.passphrase,until=0
  const trials=new Map<string,Order>()
@@ -36,6 +37,10 @@ export function okxChannel(input:Record<string,string>,db:Ledger,transport:Wire,
    const delay=Number(r.headers.get('retry-after'))
    until=Date.now()+1000*(Number.isFinite(delay)&&delay>=1?delay:2)
    throw Error('平台限流中')
+  }
+  if(req.headers['OK-ACCESS-SIGN']&&r.status===200&&r.body?.code==='0'){
+   const t=Date.now()
+   if(t-(db.get<number>(last)??0)>60000)db.set(last,t)
   }
   return r
  }
@@ -134,6 +139,9 @@ export function okxChannel(input:Record<string,string>,db:Ledger,transport:Wire,
    return c.place(g,r,s)
   }
  }
- const channel:Channel={...identity,api:venue,destroy(){api=pass='';seed.fill(0);for(const p of cache.values())void p.then(x=>x.c.destroy(),()=>{});cache.clear()}}
+ const channel:Channel={...identity,api:venue,credentialDays(){
+  const t=db.get<number>(last)
+  return t&&Date.now()>=t?Math.floor((Date.now()-t)/86400000):undefined
+ },destroy(){api=pass='';seed.fill(0);for(const p of cache.values())void p.then(x=>x.c.destroy(),()=>{});cache.clear()}}
  return demoTrial(channel,trials,db)
 }

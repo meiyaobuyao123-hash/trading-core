@@ -65,7 +65,7 @@ const mockHL=(book:Book,owner:string,agent:string):Wire=>async r=>{
     const a=book.get(b.oid)
     return reply(a?{status:'order',order:{order:{oid:a.no,cloid:a.id},status:a.phase==='cancelled'?'canceled':a.phase==='partial'||a.phase==='pending'?'open':a.phase}}:{status:'unknownOid'})
    }
-   case 'userFills':return reply(book.all.filter(a=>book.get(a.id)?.fill).map(a=>({oid:a.no,sz:String(a.fill),px:String(a.price),fee:'0'})))
+   case 'userFillsByTime':return reply(book.all.filter(a=>book.get(a.id)?.fill).map(a=>({oid:a.no,sz:String(a.fill),px:String(a.price),fee:'0'})))
    default:return book.bad()
   }
  }

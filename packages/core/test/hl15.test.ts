@@ -30,7 +30,7 @@ it('API wallet ownership, signed order and reduce-only protection via isolated b
    body={status:'ok',response:{data:{statuses:[o.r?{resting:{oid:2}}:{filled:{totalSz:o.s,avgPx:o.p,oid:1}}]}}}
   }else{
    expect(b.user).toBe(owner)
-   body=b.type==='orderStatus'?{status:'order',order:{status:'filled',order:{oid:1}}}:b.type==='userFills'?[{oid:1,tid:4,sz:'2',px:'10',fee:'0.001',feeToken:'USDC'}]:b.type==='extraAgents'?[{address:wallet,validUntil:x.state.now+900000000}]:b.type==='userFees'?{userCrossRate:'0.001'}:{withdrawable:'500'}
+   body=b.type==='orderStatus'?{status:'order',order:{status:'filled',order:{oid:1}}}:b.type==='userFillsByTime'?[{oid:1,tid:4,sz:'2',px:'10',fee:'0.001',feeToken:'USDC'}]:b.type==='extraAgents'?[{address:wallet,validUntil:x.state.now+900000000}]:b.type==='userFees'?{userCrossRate:'0.001'}:{withdrawable:'500'}
   }
   return {body,headers:new Headers(),status:200}
  }

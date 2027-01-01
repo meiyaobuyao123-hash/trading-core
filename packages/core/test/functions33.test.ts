@@ -10,7 +10,7 @@ import {Okx} from '../src/trade/adapters/okx.js'
 
 it('报价变化重算保护、单价和数量，旧确认失效，现货定投和分批不附加止损',async()=>{
  const f=fixture('binance')
- const trading=new DesktopTrading({valid:()=>true,demoBudget:()=>null} as any,f.broker.db,async()=>{throw Error()})
+ const trading=new DesktopTrading({valid:()=>true,demoBudget:()=>null,preflight:(g:any)=>expect(g.environment).toBe('demo')} as any,f.broker.db,async()=>{throw Error()})
  Object.assign(trading,{link:{channel:{api:f.api,account:f.grant.account}}})
  f.broker.db.set('connection/binance/demo',{phase:'ready',account:f.grant.account})
  f.rules.step='0.001'

@@ -6,7 +6,7 @@ import D from 'decimal.js'
 
 function spot(){
  const f=fixture('binance',':memory:',true)
- Object.assign(f.grant,{market:'spot',kind:'dca'})
+ Object.assign(f.grant,{market:'spot',kind:'dca',local:true})
  f.broker.db.limits('crypto',[500,2000,200,3,10])
  f.broker.confirm(f.grant)
  f.rules.step='0.001'
