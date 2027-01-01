@@ -6,7 +6,7 @@ type R=Record<string,any>;
 const labels:R={single:'单笔名义金额',gross:'总投入',leverage:'最大杠杆',loss:'单日最大亏损',count:'运行策略数'};
 import {displayMoney as money,displayNumber,pnlText,netEquity} from './format.js';
 const date=(n:number)=>new Date(n).toLocaleString('zh-CN',{hour12:false});
-export function PaperPanel({call,view,inbox}:{call:StrategyControl,view:string,inbox?:React.ReactNode}){
+export function PaperPanel({call,view,inbox}:{call:StrategyControl,view:string,tab?:string,inbox?:React.ReactNode}){
  const [info,set]=useState<R>(),[prefs,edit]=useState<R>(),[what,confirm]=useState(''),[msg,report]=useState(''),[tab,pick]=useState('事件');
  useEffect(()=>{
   let closed=false;

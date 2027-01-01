@@ -201,6 +201,7 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
   useEffect(()=>{
     if(!options.shellAction)return
     const request=async()=>{
+      void options.shellAction?.('ready').catch(()=>{})
       const n=++reviewSerial.current
       reviewExit(['正在核对策略和保护单…'])
       try{
@@ -211,12 +212,12 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
         const details=active.map((s:{symbol:string;local?:boolean})=>s.symbol+' · '+(s.local?'本机止损将失效':'平台已挂止损继续有效，程序停止管理'))
         if(count)details.push(count+' 条模拟策略或提醒停止检查')
         if(!active.length&&!count&&Array.isArray(ledger?.strategies)&&!ledger.unverified&&Array.isArray(inbox?.items)){
-          await options.shellAction?.('exit')
+          await options.shellAction?.('ready');await options.shellAction?.('exit')
           return
         }
         if(!details.length)details.push('请在平台核实持仓和保护状态。')
         reviewExit(details)
-      }catch{if(n===reviewSerial.current)reviewExit(['当前无法核对持仓，请在平台检查止损。'])}
+      }catch{if(n===reviewSerial.current)reviewExit(['当前无法核对持仓，请在平台检查止损。'])}finally{void options.shellAction?.('ready').catch(()=>{})}
     }
     window.addEventListener('ma:quit-review',request)
     void options.shellAction('ready').catch(()=>{})
@@ -463,6 +464,9 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
   const showEnv=page==='exchanges'||page==='assets'&&!paperAssets;
   const hl=input.venue==='hyperliquid';
   const steps=hl?['选账户','填地址','读取校验','核对保存']:['选账户','创建 Key','安全输入','核对保存'];
+  const [strategyTab,tabStrategy]=useState('交易策略'),[heading,detailTitle]=useState('')
+  const [recordTab,records]=useState('事件')
+  useEffect(()=>{detailTitle('')},[page,platformView])
   const visitStrategy=(id='')=>{setFocusId(id);selectDemo(false);setPage('strategies')}
   const openTrade=()=>{setSection('交易');setPage('settings')}
   const pickDemo=()=>demoReady?selectDemo(true):openTrade()
@@ -476,7 +480,8 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
       })}
     </nav>
     <div className="tc-screen mn" inert={modal}>
-      {page!=='agent'&&<header className="tc-heading tb"><h1>{nav[page][0]}</h1>
+      {page!=='agent'&&<header className="tc-heading tb"><h1>{heading&&page==='strategies'&&!platformView?heading:nav[page][0]}</h1>
+        {page==='events'&&!platformView&&<nav className="tab7">{['事件','成交','我的判断'].map(t=><button key={t} className={recordTab===t?'on':''} onClick={()=>records(t)}>{t}</button>)}</nav>}
         {(page==='strategies'||page==='events')&&<div className="s7 tc-segments" aria-label="记录环境">
           <button className={!platformView?'on':''} aria-pressed={!platformView} onClick={()=>selectDemo(false)}>模拟盘</button>
           <button title={demoReady?'平台模拟':'前往设置开通交易'} className={platformView?'on':''} aria-pressed={platformView} onClick={pickDemo}>平台模拟</button>
@@ -485,7 +490,8 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
         {page==='assets'&&<div className="s7 tc-segments"><button className={paperAssets?'on':''} aria-pressed={paperAssets} onClick={()=>showPaper(true)}>模拟盘</button><button className={!paperAssets&&environment==='test'?'on':''} aria-pressed={!paperAssets&&environment==='test'} onClick={()=>{if(!view.connections.some(c=>c.environment==='test')&&!demoReady)return openTrade();showPaper(false);setEnvironment('test')}}>平台模拟</button><button title="仅查看资产" className={!paperAssets&&environment==='live'?'on':''} aria-pressed={!paperAssets&&environment==='live'} onClick={()=>{showPaper(false);setEnvironment('live')}}>实盘</button></div>}
         <span className="sp0"/>
         {options.portal?.strategy&&<Notify call={options.portal.strategy} open={notes} toggle={setNotes} go={visitStrategy} settings={page==='settings'}/>}
-        {page==='strategies'&&<button className="b7 p" onClick={()=>setPage('agent')}>新建策略</button>}
+        {page==='strategies'&&(!heading||platformView)&&<button className="b7 p" onClick={()=>setPage('agent')}>{!platformView&&strategyTab==='盯盘提醒'?'新建提醒':'新建策略'}</button>}
+        <div id="page-actions"/>
       </header>}
       {options.authorization&&<LicensePanel call={options.authorization} header/>}
       {!online && <div className="tc-offline" role="status">当前离线。保留的数据可能已经过期，网络恢复后会重新校验。</div>}
@@ -494,8 +500,8 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
         <div ref={pane} className="tc-agent" aria-hidden={page!=='agent' || modal}/>
         {page!=='agent' && <main className="tc-main" key={page}>
           {(page==='strategies'||page==='events')&&platformView&&options.trade&&<PlatformRecords go={()=>setPage('agent')} client={options.trade} events={page==='events'}/>}
-          {page==='events'&&!platformView&&options.portal?.strategy&&<PaperPanel view={page} call={options.portal.strategy} inbox={<WatchPanel page="events" call={options.portal.strategy} go={()=>setPage('agent')}/>}/>}
-          {page==='strategies'&&!platformView&&options.portal?.strategy&&<WatchPanel focusId={focusId} page={page} call={options.portal.strategy} summary={<PaperPanel view={page} call={options.portal.strategy}/>} go={()=>setPage('agent')}/>}
+          {page==='events'&&!platformView&&options.portal?.strategy&&<PaperPanel view="events" call={options.portal.strategy} tab={recordTab}/>}
+          {page==='strategies'&&!platformView&&options.portal?.strategy&&<WatchPanel focusId={focusId} call={options.portal.strategy} go={()=>setPage('agent')} tab={strategyTab} change={tabStrategy} heading={detailTitle} />}
           {error && !modal && <p role="alert" className="tc-error">{error}</p>}
           {showEnv && <div className="tc-toolbar">
             {page==='exchanges'?<span className="tc-muted">连接只用于查看，下单在设置的交易中开通。</span>:<div className="tc-segments" role="group" aria-label="查看环境">
@@ -582,7 +588,7 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
         </main>}
       </div>
     </div>
-    {quit&&<DecisionDialog choice={{title:'退出 MoneyAgent',message:'退出后，本机提醒和保护不再运行。平台已有委托不会自动撤销。',details:quit,alternate:'留在后台',other:()=>void options.shellAction?.('hide'),confirmText:'确认退出',danger:true,accept:()=>void options.shellAction?.('exit')}} onClose={()=>{++reviewSerial.current;reviewExit(undefined)}}/>}
+    {quit&&<DecisionDialog choice={{title:'退出 MoneyAgent',message:'退出后，本机提醒和保护不再运行。平台已有委托不会自动撤销。',details:quit,alternate:'留在后台',other:()=>void options.shellAction?.('hide'),confirmText:'确认退出',danger:true,accept:()=>void options.shellAction?.('exit')}} onClose={()=>{++reviewSerial.current;reviewExit(undefined);void options.shellAction?.("ready").catch(()=>{})}}/>}
     {extra&&more&&<SourceDialog which={more} env={environment} call={extra} close={()=>setMore('')} guide={options.openGuide}/>}
     {wizard>0 && <div className="tc-overlay"><section className="tc-dialog" role="dialog" aria-modal="true" aria-labelledby="tc-wizard-title">
       <div className="tc-dialog-heading"><h2 id="tc-wizard-title">连接{wizard===1?(extra?'账户':'交易所'):names[input.venue].replace(/^[A-Za-z]/,' $&')}</h2>

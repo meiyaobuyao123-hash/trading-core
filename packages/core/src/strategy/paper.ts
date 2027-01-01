@@ -104,7 +104,9 @@ export class Paper{
    cash=cash.plus(pnl(p));floating=floating.plus(unreal(p));
    if(open(d))locked=locked.plus(d.state==='已结束'?hold(p):D.max(p.cap,hold(p)))
   }
-  return {cash:cash.toFixed(6),floating:floating.toFixed(6),locked:locked.toFixed(6),available:cash.sub(locked).add(D.min(0,floating)).toFixed(6)}
+  const opening=this.setting(2)
+  const today=opening?.date===date(Date.now())?cash.add(floating).sub(opening.open).toFixed(6):undefined
+  return {today,cash:cash.toFixed(6),floating:floating.toFixed(6),locked:locked.toFixed(6),available:cash.sub(locked).add(D.min(0,floating)).toFixed(6)}
  }
  private budget(d:R){
   const live=this.rows().filter(open),daily=this.setting(2);
@@ -123,6 +125,7 @@ export class Paper{
   d.rev++;
   const s=d.paper;
   s.floating=unreal(s).toString();s.net=pnl(s).add(s.floating).toString();
+  if(s.openDate===date(Date.now()))s.today=num(s.net).sub(s.openNet).toString();
   this.book.save(d,'strategies')
  }
  private alert(d:R,msg:string){this.watch.notify(d,Date.now(),'模拟盘 · '+d.fields.symbol+' · '+msg)}
@@ -147,7 +150,7 @@ export class Paper{
    ensure(!same,'同币种同市场已有模拟策略或持仓');
    ensure(num(this.balance().available).gte(s.cap),'模拟资金不足，请降低本金')
   }
-  const item:R={...d,rev:0,paper:s,created:now,state:'运行中',next:'仅模拟盘，真实成交可能更差',environment:'paper',
+  const item:R={...d,rev:0,paper:{...s,openNet:"0",openDate:date(now)},created:now,state:'运行中',next:'仅模拟盘，真实成交可能更差',environment:'paper',
    until:f.expiresAt?Date.parse(f.expiresAt):null};
   this.save(item);
   this.book.log(item.id,'用户确认模拟',JSON.stringify({via,revision:d.rev,kind:d.kind,market:f.market,source:f.source}));
@@ -443,6 +446,12 @@ export class Paper{
    }
    for(const d of this.rows().filter(open)){
     const f=d.fields,s=d.paper;
+    // Snapshot before repricing. The financial revision must never count as a parameter edit.
+    if(s.openDate!==date(now)){
+     s.openDate=date(now)
+     s.openNet=date(d.created)===s.openDate?'0':pnl(s).add(unreal(s)).toString()
+     this.book.tx(()=>this.save(d))
+    }
     if(now<s.threshold&&num(s.qty).isZero())continue;
     let pricing=false;
     try{

@@ -1,7 +1,7 @@
-import {displayMoney,pnlText} from './format.js'
+import {displayMoney,pnlText,amount} from './format.js'
 import React,{useEffect,useState,useRef} from 'react'
 import {LIVE_REVIEWED,venues,defaults,ceilings,type Platform,type Environment,type Group} from '../../core/src/trade/limits.js'
-import {Ticket,Field,Risk,Code,PriceStrip} from './ticket.js'
+import {Ticket,Field,Risk,Code,PriceStrip,Pick,elapsed} from './ticket.js'
 import {Mark} from './connections.js'
 import {sources} from '../../core/src/registry.js'
 
@@ -321,6 +321,7 @@ export function PlatformOrder({client,draft,rev,spot,requested,source,onSending,
    </>}
    </dl>
    {card&&<>
+    <p className="nt">{spot&&platform==='hyperliquid'?'Hyperliquid 现货由本机监控止损，睡眠期间无法执行。':'Mac 睡眠期间不补新单，已挂在平台上的止损继续有效。'}</p>
     {spot&&!card.stopLevel&&<p className="nt r">没有止损，最多损失全部本金</p>}
     <p className="nt">{card.summary}。止损时估算 {card.loss}。{card.maximum} {card.warning} {card.note}</p>
     {card.reference&&<p className="nt">当前价 {card.reference} · {card.tolerance===10?'仅按指定限价或更优价格，限价偏离上限 10%':'市价按 0.5% 保护价取整，委托价偏离最新行情超过 1% 不提交'}</p>}
@@ -329,7 +330,7 @@ export function PlatformOrder({client,draft,rev,spot,requested,source,onSending,
    <p className={failure?'nt w':'nt'} role="status">{tradeNotice}</p>
  </Ticket>
 }
-function PnlTrend({series,days}:{series?:string[];days?:string[]}){
+export function PnlTrend({series,days}:{series?:string[];days?:string[]}){
  const id=React.useId()
  if(!series||series.length<2)return null
  const numbers=series.map(Number)
@@ -472,14 +473,14 @@ export function PlatformRecords({client,events,go}:{go?:()=>void;client:TradeCli
      <button className={closed?'on':''} onClick={()=>archive(true)}>已结束<i>{ledgerRows.filter(archived).length}</i></button>
     </nav>}
     <div className="fx">
-    <select aria-label="筛选平台" className="sl7" value={filter} onChange={e=>choose(e.target.value)}><option>全部市场</option>{venues.map(v=><option key={v}>{sources[v].name}</option>)}</select>
+    <Pick label="筛选平台" value={filter} items={['全部市场',...venues.map(v=>sources[v].name)].map(v=>[v,v])} choose={choose}/>
     {!events&&<button className="b7 d" disabled={busy} onClick={()=>void control(data.halt?'resume':'halt',{},data.halt?'允许新策略开仓？不会自动重启已停止的策略。':'暂停所有新开仓、撤开仓挂单并保留保护？')}>{data.halt?'允许新开仓':'全部暂停'}</button>}
     </div>
    </header>
    {!current&&<p className="tile">暂无平台模拟记录</p>}
    {rows.map(s=><button id={'order-'+s.id} data-strategy={s.id} key={s.id} aria-pressed={s===current} className={'s11'+(s===current?' on':'')} onClick={()=>pick(s.id)}>
-    <Code symbol={s.symbol}/><span className="co"><b>{title(s)}</b><span className="f13 su">{s.state}{s.program?' · 已处理 '+s.steps+' 次':''}</span></span>
-    <span className="co"><span className="su f13">{sources[s.platform as Platform].name} {s.market==='spot'?'现货':'永续'}</span>{s.mark}</span>
+    <Code symbol={s.symbol}/><span className="co"><b>{title(s)}</b><span className="f13 su"><i className={'dot15 '+(s.state==='运行中'?'on':'')}/>{s.state}{s.state==='运行中'&&s.orders?.[0]?.at?' · 运行 '+elapsed(s.orders[0].at):''}{s.program?' · 已处理 '+s.steps+' 次':''}</span></span>
+    <span className="co"><span className="fx su f13"><Mark small id={s.platform}/>{sources[s.platform as Platform].name} {s.market==='spot'?'现货':'永续'}</span>{amount(s.mark==null?null:String(s.mark))}</span>
     <span className="f13">{s.mismatch?'持仓不一致':s.exit?.reason??(s.stop||s.mark?<PriceStrip levels={[['止损',s.stop],['现价',s.mark],['止盈',s.takeProfit]]}/>:null)}</span>
     <span className={'rt '+(Number(s.floating)>0?'up':Number(s.floating)<0?'dn':'')}>{s.floating!=null?displayMoney(s.floating):labels[s.orders.at(-1)?.state]}</span>
    </button>)}

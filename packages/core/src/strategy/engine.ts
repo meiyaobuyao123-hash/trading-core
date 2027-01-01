@@ -215,6 +215,22 @@ export class Strategy{
       this.book.tx(()=>row.paper?this.paper.command(row,op):this.watch.command(row,op));
       return {state:row.state,next:row.next};
     }
+    if(op==='copyDraft'||op==='chart'){
+      const row=this.book.get(id,'strategies')
+      ensure(!row.archived&&!row.testData&&row.kind!=='fund','这条记录不可用')
+      ensure(!this.access||this.access.permitsSource(row.fields),'该行情模块未开通')
+      if(op==='chart'){
+        const f={...row.fields,window:'1h'}
+        const t=await this.feed(f)
+        ensure(t.source===row.preview.source,'行情来源不符')
+        const {bars}=await this.watch.history(f,t,false)
+        return {bars:bars.slice(-120).map(({start,end,close,high,low})=>({start,end,close,high,low}))}
+      }
+      ensure(row.state==='已结束'&&row.rev===rev,'请重新核对策略')
+      const raw:Fields={...(row.raw??row.fields),source:row.fields.source??row.preview?.source}
+      if(row.executionPlatform)raw.executionPlatform=row.executionPlatform
+      return this.make(row.kind,raw,row.session,[...Object.values(row.quotes??{}) as string[],row.fields.source==='binance'?'币安':''])
+    }
     if(op==='list'){
       const rows=this.book.list();
       for(const d of rows)if(liveDraft(d)&&Date.now()-d.changed>=86400000){
@@ -263,6 +279,7 @@ export class Strategy{
       const prior=this.book.db.prepare('SELECT result FROM confirmations WHERE id=?').get(confirm);
       if(prior)return {...JSON.parse(String(prior.result)),duplicate:true};
       ensure(this.book.get(id).rev===rev,'卡片已更新，请重新核对');
+      d.parameterVersion=d.replaces?(this.book.get(d.replaces,'strategies').parameterVersion??1)+1:1;
       if(watching(d))this.watch.activate(d,t,immediate);
       else this.paper.activate(d,t,input.via==='web'?'web':'desktop');
       d.rev++;

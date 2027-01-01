@@ -245,6 +245,43 @@ function inspect(rule){
  if(/NaN|undefined|Invalid Date/.test(document.body.innerText))bad.push('出现 NaN 或 undefined')
  return bad
 }
+function look(root,W,H){
+ const bad=[],all=[...root.querySelectorAll('*')].filter(e=>!['SCRIPT','STYLE','OPTION'].includes(e.tagName)&&e.checkVisibility?.({visibilityProperty:true,opacityProperty:true}))
+ const css=e=>getComputedStyle(e),rgb=s=>{const m=s.match(/rgba?\(([^)]+)\)/);if(!m)return null;const v=m[1].split(/[,\s/]+/).filter(Boolean).map(Number);return v.length<4?[...v,1]:v}
+ const inside=r=>r.width>1&&r.height>1&&r.left>=0&&r.top>=0&&r.right<=W+1&&r.bottom<=H+1
+ const top=(r,e)=>{const t=root.elementFromPoint(r.left+r.width/2,r.top+r.height/2);return !!t&&(e.contains(t)||t.contains(e))}
+ const name=t=>'“'+t.replace(/\s+/g,' ').trim().slice(0,14)+'”'
+ // 每一段文字的实际位置
+ const texts=[]
+ for(const e of all)for(const n of e.childNodes)if(n.nodeType===3&&n.data.trim()){const g=document.createRange();g.selectNodeContents(n);for(const r of g.getClientRects())if(inside(r)&&r.width>3&&top(r,e))texts.push({e,r,t:n.data})}
+ const parents=e=>{const a=[];for(let x=e;x&&x.nodeType===1;x=x.parentElement)a.push(x);return a}
+ const painted=e=>{const c=css(e),b=rgb(c.backgroundColor);if(c.backgroundImage.includes('gradient')){const g=(c.backgroundImage.match(/rgba?\([^)]+\)/g)??[]).map(rgb).filter(v=>v[3]>.6);if(g.length)return g.at(-1)}
+  return b&&b[3]>.6?b:null}
+ const say=(title,list)=>{const u=[...new Set(list)];if(u.length)bad.push(title+' '+u.length+' 处：'+u.slice(0,6).join('、'))}
+ // 1 按钮和标签没有样式，看上去就是一行字
+ say('按钮没有样式',all.filter(e=>e.tagName==='BUTTON'&&/[\u4e00-\u9fff]/.test(e.innerText??'')&&!e.querySelector('svg,img')&&e.children.length<2).filter(e=>{const r=e.getBoundingClientRect(),c=css(e),b=rgb(c.backgroundColor),k=rgb(c.color);if(!inside(r)||!top(r,e))return false
+  return(!b||b[3]<.05)&&c.backgroundImage==='none'&&c.boxShadow==='none'&&parseFloat(c.borderTopWidth)<.5&&parseFloat(c.borderBottomWidth)<.5&&parseFloat(c.paddingLeft)<7&&!(k&&k[2]>k[0]+60)}).map(e=>name(e.innerText)))
+ // 2 系统自带的下拉框和滑块
+ say('系统自带的下拉框',all.filter(e=>e.tagName==='SELECT'&&css(e).appearance!=='none'&&inside(e.getBoundingClientRect())).map(e=>name(e.selectedOptions[0]?.text??'')))
+ say('系统自带的滑块',all.filter(e=>e.tagName==='INPUT'&&e.type==='range'&&css(e).appearance!=='none'&&inside(e.getBoundingClientRect())).map(e=>name(e.getAttribute('aria-label')??'滑块')))
+ // 3 文字压在文字或图形上
+ const hit=(a,b,d)=>Math.min(a.right,b.right)-Math.max(a.left,b.left)>d&&Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top)>d
+ const over=[];for(let i=0;i<texts.length;i++)for(let j=i+1;j<texts.length;j++){const a=texts[i],b=texts[j];if(a.e!==b.e&&hit(a.r,b.r,Math.min(a.r.height,b.r.height)*.45))over.push(name(a.t)+'和'+name(b.t))}
+ const shapes=all.filter(e=>e.tagName==='svg'||e.tagName==='I'&&!e.innerText?.trim()).filter(e=>!e.closest('button,label,input')).map(e=>({e,r:e.getBoundingClientRect()})).filter(x=>inside(x.r)&&x.r.height>=4&&x.r.width>1)
+ for(const a of texts){if(a.e.closest('svg'))continue;const box=parents(a.e).find(painted),n=shapes.filter(s=>(!box||box.contains(s.e))&&!s.e.contains(a.e)&&!a.e.contains(s.e)&&hit(a.r,s.r,1)&&Math.min(a.r.bottom,s.r.bottom)-Math.max(a.r.top,s.r.top)>a.r.height*.35);if(n.length)over.push(name(a.t)+'和图形')}
+ say('文字重叠',over)
+ // 4 文字颜色和背景太接近
+ const lum=c=>{const f=c.slice(0,3).map(v=>(v/=255)<=.03928?v/12.92:((v+.055)/1.055)**2.4);return .2126*f[0]+.7152*f[1]+.0722*f[2]}
+ say('文字看不清',texts.filter(x=>{if(x.e.closest('svg,[disabled],[aria-disabled=true]'))return false;const k=rgb(css(x.e).color),b=parents(x.e).map(painted).find(Boolean)??[255,255,255,1];if(!k)return false
+  const m=k.slice(0,3).map((v,i)=>v*k[3]+b[i]*(1-k[3])),p=lum(m)+.05,q=lum(b)+.05;return Math.max(p,q)/Math.min(p,q)<2.6}).map(x=>name(x.t)))
+ // 5 文字贴着卡片的边
+ say('文字贴边',texts.filter(x=>{if(x.e.closest('svg'))return false;const c=parents(x.e).slice(0).find(e=>{const s=css(e);return painted(e)&&parseFloat(s.borderTopLeftRadius)>=12&&e.getBoundingClientRect().height>90});if(!c)return false;const r=c.getBoundingClientRect();return x.r.left-r.left<7||r.right-x.r.right<7||x.r.top-r.top<3}).map(x=>name(x.t)))
+ // 6 文字被裁掉
+ say('文字被裁掉',all.filter(e=>{const s=css(e);return e.innerText?.trim()&&[...e.childNodes].some(n=>n.nodeType===3&&n.data.trim())&&s.overflowX!=='visible'&&s.textOverflow!=='ellipsis'&&e.scrollWidth>e.clientWidth+2&&inside(e.getBoundingClientRect())}).map(e=>name(e.innerText)))
+ // 7 标签下面的横线是弯的
+ say('标签下划线是弯的',all.filter(e=>{const c=css(e);return e.innerText?.trim()&&parseFloat(c.borderBottomWidth)>=1.5&&parseFloat(c.borderTopWidth)<.5&&parseFloat(c.borderBottomLeftRadius)>2&&inside(e.getBoundingClientRect())}).map(e=>name(e.innerText)))
+ return bad
+}
 const launch={args:process.getuid?.()===0?['--no-sandbox']:[]};if(process.env.CHROME)launch.executablePath=process.env.CHROME
 const browser=await chromium.launch(launch).catch(()=>chromium.launch({channel:'chrome'}))
 const root='https://mock.invalid',report=[],files=fs.readdirSync(design)
@@ -263,6 +300,8 @@ for(const [id,[no,query,act]] of Object.entries(SCENES).sort(([a],[b])=>a.locale
   return r.abort()})
  try{await p.goto(root+'/index.html?'+query);await p.waitForTimeout(600);if(act)await act(p);await p.waitForTimeout(500);await p.evaluate(()=>document.fonts.ready)}catch(e){bad.push('打不开：'+e.message.split('\n')[0].slice(0,120))}
  bad.push(...await p.evaluate(inspect,{...CHECKS[id],frame:/^(0[6-9]|1|2[0-4]|3[23])/.test(id)}))
+ const eye=await p.evaluate('('+look.toString()+')(document,innerWidth,innerHeight)')
+ bad.push(...eye)
  const rects=await p.evaluate(()=>{
   const boxes={}
   for(const s of ['.rl','.rl .lg','.rl button','.tb','.tc-agent','.ma-cards','.agr>.cf','.ov11','.orders74>.g7>section.c7','.orders74>aside','.budget15','#pref-交易>div.c7','.ro12','.mo','.mst','dialog.decision33','.tc-main','.orders74 header','.s11','.cf .cb7','.cf .ik','.agr .cfb','.sm7','.sm7 p','.venue-list74','.fund74']){
@@ -296,7 +335,7 @@ for(const [id,[no,query,act]] of Object.entries(SCENES).sort(([a],[b])=>a.locale
   const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.font='600 20px sans-serif';x.fillStyle='#111';x.fillText('设计稿 '+title,8,29);x.fillStyle='#b42621';x.fillText('现在的界面',w[0]+38,29)
   im.forEach((i,n)=>x.drawImage(i,n?w[0]+30:0,44,w[n],i.height*w[n]/i.width));return c.toDataURL('image/png').split(',')[1]},{pics,title:file.replace(/^客户端_|\.png$/g,'')})
  fs.writeFileSync(path.join(out,'对照_'+id+'_'+file.replace(/^客户端_\d+_/,'')),Buffer.from(pair,'base64'))
- report.push({id,page:file.replace(/^客户端_|\.png$/g,''),bad});console.log(bad.length?'✗':'✓',id,file.replace(/^客户端_|\.png$/g,''),bad.length?'\n   '+bad.join('\n   '):'')
+ report.push({id,page:file.replace(/^客户端_|\.png$/g,''),bad,look:eye});console.log(bad.length?'✗':'✓',id,file.replace(/^客户端_|\.png$/g,''),bad.length?'\n   '+bad.join('\n   '):'')
 }
 fs.writeFileSync(path.join(out,'尺寸.json'),JSON.stringify(slots,null,1));await browser.close();fs.rmSync(tmp,{recursive:true,force:true})
 // 系统自带的弹窗在 Mac 客户端里不会出现：confirm 永远返回 false，prompt 永远返回 null

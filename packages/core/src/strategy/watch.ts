@@ -58,7 +58,7 @@ export class Watch{
  private busy=false;
  private running=new Set<string>();
  constructor(readonly book:Book,private feed:(f:Fields)=>Promise<Sample>,
-     private history:(f:Fields,t:Sample,minute:boolean)=>Promise<{bars:Bar[],indicators?:Fields}>=async()=>({bars:[]})){
+     readonly history:(f:Fields,t:Sample,minute:boolean)=>Promise<{bars:Bar[],indicators?:Fields}>=async()=>({bars:[]})){
    book.db.exec('CREATE TABLE IF NOT EXISTS alerts(id TEXT PRIMARY KEY,value TEXT); CREATE TABLE IF NOT EXISTS inbox(n INTEGER PRIMARY KEY,stamp INTEGER,id TEXT,msg TEXT,seen INTEGER DEFAULT 0,count INTEGER DEFAULT 1)');
  }
  rows(){return this.book.list('strategies').filter(d=>!d.testData&&watching(d))}

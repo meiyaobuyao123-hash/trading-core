@@ -1,12 +1,17 @@
 import {sources,type SourceId} from '../../core/src/registry.js';
 import {Mark} from './connections.js';
-import {displayMoney,displayNumber,pnlText,quoteUnit} from './format.js';
+import {netEquity,displayMoney,displayNumber,pnlText,quoteUnit} from './format.js';
 import {positions,Lines,Breakdown,Hours,Meter,percent} from './charts.js';
 import React,{useEffect,useRef,useState} from 'react';
 type Row=Record<string,any>;
 export type StrategyControl=(input:Row)=>Promise<Row>;
 const names:Record<string,string>={alert:'盯盘提醒',order:'单笔买卖',trailing:'移动止损',protect:'止盈止损',twap:'分批买卖',recurring:'定投',grid:'网格',dca:'补仓',rule:'自定义规则',
 source:'来源',regularHoursOnly:'仅开盘时提醒',binance:'币安',hyperliquid:'Hyperliquid',kind:'类型',symbol:'标的',market:'市场',lower:'区间下限',upper:'区间上限',lowerStop:'下方止损',upperStop:'上方止损',spacing:'间距',grids:'格数',direction:'方向',amount:'金额',amountType:'金额单位',firstAmount:'首单金额',addAmount:'每次金额',leverage:'杠杆',stopLossPrice:'止损价',stopLossPct:'止损 %',takeProfitPct:'止盈 %',takeProfitAmount:'目标收益',action:'动作',compare:'比较方向',metric:'条件',value:'阈值',window:'周期',expiresAt:'到期',repeat:'重复',reason:'依据',orderType:'委托',limitPrice:'限价',durationMinutes:'时长（分钟）',trailPct:'回撤 %',trailDiff:'回撤价差',maxAdds:'加仓上限',stepPct:'间距 %',times:'次数',every:'周期',time:'时间',until:'截止',rounds:'轮次',conditions:'条件',join:'组合',weekday:'星期',monthDay:'每月几号',hours:'间隔小时',maxPrice:'价格上限',closePct:'平仓 %',reducePct:'减仓 %',activationPrice:'开始跟踪价',neutral:'中性',long:'做多',short:'做空',open_long:'开多',open_short:'开空',buy:'买入',sell:'卖出',close:'平仓',price:'标记价',above:'高于',below:'低于',arithmetic:'等差',geometric:'等比',limit:'限价',single:'单笔',week:'每周',day:'每天',month:'每月',spot:'现货',perp:'永续'};
+Object.assign(names,{change_24h:'24 小时涨跌',change_window:'区间涨跌',funding_hourly:'每小时资金费率',open_interest_1h:'未平仓量变化',rsi14:'RSI14',ema20_cross:'穿越均线 EMA20',ema50_cross:'穿越均线 EMA50',volume_ratio:'成交量倍数',position_pnl:'持仓盈亏',liquidation_distance:'距强平',cn_stock:'A 股',hk_stock:'港股',us_stock:'美股',open:'开仓',reduce:'减仓',notify:'提醒',once:'一次',any:'任一',all:'全部','1h':'1 小时','4h':'4 小时','5m':'5 分钟','15m':'15 分钟','1d':'1 天'})
+function condition(c:Row,f:Row){
+ if(c.metric==='time')return '时间到 '+c.time
+ return [c.symbol??f.symbol,c.window&&show(c.window),show(c.metric),c.compare==='above'?'上穿':c.compare==='below'?'下穿':c.compare,show(c.value)+(/change|funding|distance|open_interest/.test(c.metric)?'%':'')].filter(Boolean).join(' ')
+}
 function show(value:any):string{
   if(value==null)return '—';
   if(typeof value==='number'||typeof value==='string'&&/^-?\d+(?:\.\d+)?$/.test(value))return displayNumber(value,'price')
@@ -47,9 +52,9 @@ export function PricePreferences({call}:{call:StrategyControl}){
  <option value="hyperliquid">Hyperliquid</option><option value="binance" disabled={!ready}>{ready?'币安':'币安 · 当前网络无法访问'}</option></select></label>
  <p>美股和港股 · 富途　　A 股 · 同花顺</p><small>只影响新建的提醒和模拟策略，已有策略沿用确认时的来源。</small>{issue&&<p role="alert">{issue}</p>}</section>
 }
-import {Code,Field,Ticket,Risk,PriceStrip} from './ticket.js'
+import {Code,Field,Ticket,Risk,PriceStrip,Pick,elapsed} from './ticket.js'
 import {Ladder,Schedule} from './ticket.js'
-import {PlatformOrder,DecisionDialog,type Decision,type TradeClient} from './trade.js'
+import {PnlTrend,PlatformOrder,DecisionDialog,type Decision,type TradeClient} from './trade.js'
 export function Drafts({call,go,trade,visit,edit}:{visit?:(id?:string)=>void;edit?:()=>void;call:StrategyControl,trade?:TradeClient,go?:(source:string)=>void}){
  const available=useBinance(call).perp
  const [cards,showCards]=useState<Row[]>([])
@@ -133,15 +138,17 @@ export function Drafts({call,go,trade,visit,edit}:{visit?:(id?:string)=>void;edi
   const key:SourceId=card.source==='futu'||card.source==='ht'||card.source==='ths'?card.source:'hyperliquid'
   const item=sources[key]
   const needs=key==='ths'?['A 股与指数报价、日线','选股、涨停与龙虎榜','财务数据与新闻']:item.ability.split('、')
-  return <aside className="ma-cards" aria-label="待确认">
+  return <aside className="agr ma-cards" aria-label="待确认">
    <div className="s7 ma-tabs"><button aria-pressed="true">待确认 · {cards.length}</button><button aria-pressed="false" onClick={()=>switchTab('运行中')}>运行中 · {running.length}</button></div>
-   <section className="v74-request"><header><Mark id={key}/><div><h3>{card.connected?card.name+'已连接':'连接'+card.name}</h3><small>{item.ability}</small></div></header>
-   {card.connected?<><p>请在原对话发送以下内容。</p><p>{card.name}已连接，请继续</p><button onClick={()=>void navigator.clipboard.writeText(card.name+'已连接，请继续').then(()=>hint('已复制，请在原会话发送'),()=>hint('请手动复制'))}>复制继续提问的内容</button></>:<>
-   <div className="k7"><small>连接后，Agent 可以查询</small>{needs.map(v=><p key={v}>✓　{v}</p>)}</div>
-   <dl><div><dt>需要</dt><dd>{card.name} {item.fields.join('、')||'OpenD 已登录'}</dd></div><div><dt>权限</dt><dd>只做查询，不能交易</dd></div><div><dt>保存位置</dt><dd>{key==='futu'?'本机连接设置':'本机钥匙串'}</dd></div></dl>
-   <small>只在 Mac 的系统安全窗口填写，连接后在原对话继续。</small></>}
-   <footer><button className="v74-text" onClick={()=>void call({op:'dismissCard',id:card.id}).then(()=>showCards(cards.slice(1)),()=>hint('请重试'))}>{card.connected?'关闭':'暂不连接'}</button>
-   {!card.connected&&<button className="tc-primary" onClick={()=>go?.(card.source)}>{item.mode}</button>}</footer>{note}</section></aside>
+   <section className="c7 tile request34">
+   <header className="fx"><Mark id={key}/><h3 className="f16">{card.connected?card.name+'已连接':'连接'+card.name}</h3><span className="t7 u">{key==='futu'?'OpenD':'行情 Key'}</span></header>
+   {card.connected?<><p>回到原对话继续提问，新的数据工具已可用。</p>
+   <button className="b7 g" onClick={()=>void navigator.clipboard.writeText(card.name+'已连接，请继续').then(()=>hint('已复制，请在原会话发送'),()=>hint('请手动复制'))}>复制继续提问的内容</button></>:<>
+   <div className="k7 tile"><b>连接后，Agent 可以查询</b>{needs.map(v=><p key={v}>✓　{v}</p>)}</div>
+   <dl><Field label="需要">{card.name} {item.fields.join('、')||'OpenD 已登录'}</Field><Field label="权限">只做查询，不能交易</Field><Field label="保存位置">{key==='futu'?'本机连接设置':'本机钥匙串'}</Field></dl>
+   {item.guide&&<details><summary>还没有 Key 时，可先查看申请说明</summary><p>在 {card.name} 的开发者后台开通只读行情权限。只在 Mac 安全窗口输入。</p><a href={item.guide} target="_blank" rel="noreferrer">前往申请</a></details>}</>}
+   <footer className="fx"><button className="b7 g" onClick={()=>void call({op:'dismissCard',id:card.id}).then(()=>showCards(cards.slice(1)),()=>hint('请重试'))}>{card.connected?'关闭':'暂不连接'}</button>
+   <button className="b7 p" onClick={()=>card.connected?edit?.():go?.(card.source)}>{card.connected?'继续提问':item.mode}</button></footer>{note}</section></aside>
  }
  if(!row&&!error&&rows.length)return <aside className="ma-cards">{tabs}<section>暂无{group}的卡片</section></aside>
  if(!row&&!error)return null;
@@ -187,7 +194,7 @@ export function Drafts({call,go,trade,visit,edit}:{visit?:(id?:string)=>void;edi
    ?displayMoney((Number(f.limitPrice)-Number(stop))*Number(qty)):null
   return <aside className="ma-cards agr" aria-label={fund?'基金确认卡':'富途确认卡'}>
     {tabs}
-    {pending.length>1&&<select aria-label="选择待确认草稿" disabled={busy} value={row.id} onChange={e=>{choose(e.target.value);hint('')}}>{pending.map(r=><option key={r.id} value={r.id}>{r.fields.action} {r.fields.symbol}</option>)}</select>}
+    {pending.length>1&&<Pick label="选择待确认草稿" disabled={busy} value={row.id} choose={v=>{choose(v);hint('')}} items={pending.map(r=>[r.id,r.fields.action+' '+r.fields.symbol])}/>}
     <div className="s7 channel"><button disabled>模拟盘</button><button className={fund?'':'on'} disabled>平台模拟</button><button disabled>实盘</button></div>
     <section className="cf c7">
      <div className="cfh"><Mark id={fund?'fund':'futu'}/><div className="co"><h3 className="f18 b6">{fund?f.action+' '+f.symbol:f.symbol+' '+show(f.action??row.kind)}</h3>
@@ -266,7 +273,7 @@ export function Drafts({call,go,trade,visit,edit}:{visit?:(id?:string)=>void;edi
  const diff=why===row.id&&previous?.mark&&mark?Math.abs(Number(mark)/Number(previous.mark)-1)*100:0
  return <aside className="ma-cards agr" aria-label="策略卡片">
   {tabs}
-  {pending.length>1&&<select disabled={busy||sending} aria-label="选择待确认草稿" value={row.id} onChange={e=>{choose(e.target.value);panel(false);hint('')}}>{pending.map(v=><option key={v.id} value={v.id}>{v.fields.symbol} · {show(v.kind)}</option>)}</select>}
+{pending.length>1&&<Pick label="选择待确认草稿" disabled={busy||sending} value={row.id} choose={v=>{choose(v);panel(false);hint('')}} items={pending.map(v=>[v.id,v.fields.symbol+' · '+show(v.kind)])}/>}
   {allowPlatform&&!missing&&<div className="s7 channel"><button aria-pressed={!demo} className={!demo?'on':''} disabled={busy||sending} onClick={()=>setTicket({id:row.id,demo:false})}>模拟盘</button>
    <button aria-pressed={demo} className={demo?'on':''} disabled={busy||sending} onClick={()=>setTicket({id:row.id,demo:true})}>平台模拟</button>
    <button disabled title="完成代码复查后开放">实盘</button></div>}
@@ -304,7 +311,7 @@ export function Drafts({call,go,trade,visit,edit}:{visit?:(id?:string)=>void;edi
      <Risk left={left} right={changing&&riskBefore!=null?'原为':right} loss={loss} a={a==null?null:loss?'−'+displayMoney(a):show(a)} b={changing&&riskBefore!=null?'−'+displayMoney(riskBefore):b==null?null:show(b)} levels={schedule?[]:alert?[['现价',mark],['触发',f.metric==='price'?f.value:null]]:[['止损',stop],['现价',mark],[f.upper?'上限':'止盈',f.upper??p?.takeProfit]]}>
        {schedule?<Schedule times={periods} start={kind==='twap'?'立即开始':f.time} end={kind==='twap'?f.durationMinutes+' 分钟后':show(f.every)}/>:
         kind==='grid'&&p?.buyCount!=null&&p?.sellCount!=null?<Ladder low={f.lowerStop??f.lower} high={f.upperStop??f.upper} buys={p.buyCount} sells={p.sellCount}/>:
-        kind==='rule'&&f.conditions?.length?<div className="logic74">{f.conditions.map((c:unknown,i:number)=><p key={i}>{i===0?'当':f.join==='or'?'或':'且'}　{show(c)}</p>)}</div>:null}
+        kind==='rule'&&f.conditions?.length?<div className="logic74">{f.conditions.map((c:unknown,i:number)=><p key={i}>{i===0?'当':['any','or'].includes(f.join)?'或':'且'}　{condition(c as Row,f)}</p>)}<p>执行　{show(f.action)} {f.direction&&show(f.direction)} {f.amount&&show(f.amount)+' '+quoteUnit(f)}</p></div>:null}
      </Risk>}
 
     {(note||error)&&!changes&&!blocked&&<p role="status" className="nt w">{error||note}</p>}
@@ -327,6 +334,7 @@ export function Drafts({call,go,trade,visit,edit}:{visit?:(id?:string)=>void;edi
    </div>}
    {f.source==='binance'&&<MarketNotice key={JSON.stringify([row.id,f.symbol,f.market])} row={row} busy={busy} error={error}/>}
 
+     {!alert&&<p className="nt">模拟盘由本机计算，Mac 睡眠期间不成交，唤醒后按当时价格处理。</p>}
      {f.market==='spot'&&!alert&&<p className="nt r">{stop!=null?'现货止损依赖本机运行。关闭软件、断网或 Mac 睡眠期间无法执行。':'没有止损，最多损失全部本金。'}</p>}
     <dl>{visibleKeys.filter(k=>!['conditions','join'].includes(k)||kind!=='rule').map(k=><Field key={k} label={badge(k)} origin={row.sources?.[k]}>{prior?.fields?.[k]!=null&&prior.fields[k]!==f[k]&&<del>{valueText(k,prior.fields[k])}</del>}{f[k]==='market'?'市价':valueText(k,f[k])}</Field>)}
      {p?.netPct&&<Field label="每格净收益">{p.netPct.join(' – ')}%</Field>}
@@ -344,7 +352,7 @@ export function Drafts({call,go,trade,visit,edit}:{visit?:(id?:string)=>void;edi
  </aside>;
 }
 
-function useInbox(call:StrategyControl){
+export function useInbox(call:StrategyControl){
  const [info,set]=useState<Row>({items:[],events:[]});
  useEffect(()=>{
   let busy=false,closed=false;
@@ -352,7 +360,7 @@ function useInbox(call:StrategyControl){
    if(closed||busy)return;
    busy=true;
    try{const data=await call({op:'events'});if(!closed)set(data)}
-   catch{if(!closed)set({...info,offline:true})}finally{busy=false}
+   catch{if(!closed)set(data=>({...data,offline:true}))}finally{busy=false}
   };
   void update();
   const t=setInterval(update,2200);return()=>{closed=true;clearInterval(t)};
@@ -388,105 +396,125 @@ export function Notify({call,go,open,toggle,settings}:{settings?:boolean;call:St
  </aside></>}
  </div>
 }
-function StopReview({title,cancel,children}:{title:string,cancel:()=>void,children:React.ReactNode}){
- const dialog=useRef<HTMLDialogElement>(null);
- useEffect(()=>{const node=dialog.current!;node.showModal();return ()=>node.close()},[]);
- return <dialog ref={dialog} aria-label={title} className="ma-stop" onCancel={e=>{e.preventDefault();cancel()}}>
-  <h2>{title}</h2>{children}
- </dialog>
+import {createPortal} from 'react-dom'
+export function TopActions({children}:{children:React.ReactNode}){
+ const host=document.getElementById('page-actions')
+ return host?createPortal(<div className="fx">{children}</div>,host):null
+}
+export const strategyName=(r:Row)=>r.fields.symbol+' '+show(r.kind)
+const day=(stamp:number)=>new Date(stamp).toLocaleString('zh-CN',{hour12:false})
+function PriceChart({call,d,rows}:{call:StrategyControl,d:Row,rows:Row[]}){
+ const [bars,load]=useState<Row[]>([])
+ useEffect(()=>{
+   let alive=true
+   const update=()=>void call({op:'chart',id:d.id,rev:d.rev}).then(v=>{if(alive)load(v.bars??[])},()=>{if(alive)load([])})
+   update();const timer=setInterval(update,60000)
+   return ()=>{alive=false;clearInterval(timer)}
+ },[call,d.id])
+ const fills=rows.filter(v=>v.strategy===d.id&&v.detail?.price)
+ const levels=[...d.paper.levels??[],...d.paper.stop?[{price:d.paper.stop,stop:true}]:[]]
+ const points=[...fills.map(v=>+v.detail.price),...bars.flatMap(v=>[+v.low,+v.high]),...levels.map(v=>+v.price)].filter(Number.isFinite)
+ const low=Math.min(...points),high=Math.max(...points)
+ const times=[...fills.map(v=>v.stamp),...bars.map(b=>b.end)],first=Math.min(...times),last=Math.max(...times)
+ const x=(t:number)=>16+622*((t-first)/(last-first||1)),y=(n:number)=>310-284*(n-low)/(high-low||1)
+ return <section className="c7 tile"><header className="sb"><h2 className="f16">价格与成交</h2><span className="su">{show(d.fields.source??d.preview?.source)} · {bars.length?'1 小时':'未取得 K 线，仅列本机记录'}</span></header>
+ {points.length>0&&<svg viewBox="0 0 660 335" width="100%" role="img" aria-label="价格和实际成交">
+ {levels.map((p,i)=><line key={i} x1={10} x2={650} y1={y(p.price)} y2={y(p.price)} stroke={p.stop?'#C8342B':p.side===1?'#709BFD':'#B3BCCD'} strokeDasharray="5 4"/>)}
+ <polyline fill="none" stroke="#1c2533" strokeWidth={1.8} points={bars.map(b=>[x(b.end),y(b.close)].join(',')).join(' ')}/>
+ {fills.map(f=><circle key={f.id} cx={x(f.stamp)} cy={y(f.detail.price)} r={5} fill={f.detail.side==='买入'?'#1956EF':'#149665'}><title>{day(f.stamp)+' '+f.detail.side+' '+f.detail.price}</title></circle>)}
+ </svg>}
+ <div className="sb su f13"><span>蓝色买入　绿色卖出　虚线为挂单价位</span>{times.length>0&&<span>{day(first)} 至 {day(last)}</span>}</div></section>
 }
 export function Scale15({row:r}:{row:Row}){
- const f=r.fields,p=r.paper,price=p?p.lost?null:p.mark:r.observation?.price
- if(!p&&r.state==='已结束')return <span className="v7-row-price">
-  {r.lastTrigger?<><small>触发于 {new Date(r.lastTrigger).toLocaleString('zh-CN')}</small>
-   {r.lastTriggerPrice&&<strong>触发时价格 {r.lastTriggerPrice}</strong>}</>:<small>已结束 · 无触发记录</small>}</span>
- const target=(!p&&f.metric==='price')?f.value:null
- const levels:[string,unknown][]=[['当前',price],['触发',target],['止损',p?.stop??f.lowerStop],['止盈',p?.takeProfit],['下限',f.lower],['上限',f.upper]]
- for(const v of p?.levels??[])levels.push(['委托',v.price])
- const marks=positions(levels)
- const gap=Number(price)>0&&target!=null&&Number.isFinite(+target)?Math.abs(100*(target/price-1)):null
- return <><span className="v7-row-price"><small>{show(f.source??r.preview?.source)} · {show(f.market)}</small><strong>{price!=null?displayNumber(price,'price',r.preview?.tick??r.preview?.tickSize):'暂无报价'}</strong></span>
- <span className="scale15" role="img" aria-label={marks.map(m=>m.label+show(m.n)).join('，')||'暂无价格刻度'}>{marks.map((m,i)=><i key={i} data-role={m.label} style={{left:m.left+'%'}}/>)}</span>
- <span className="v7-row-price">{p?<><small>盈亏 · {quoteUnit(f)}</small><strong className={Number(p.net)>=0?'v74-gain':'v74-loss'}>{pnlText(p.net)}</strong></>:gap!=null?'还差 '+Number(gap.toPrecision(3))+'%':f.metric==='price'?'待报价':show(f.metric)}</span></>
+ const p=r.paper,f=r.fields,price=p?p.lost?null:p.mark:r.observation?.price
+ const target=!p&&f.metric==='price'?f.value:null
+ const levels:[string,unknown][]=[['现价',price],['触发',target],['止损',p?.stop??f.lowerStop],['止盈',p?.takeProfit],['下限',f.lower],['上限',f.upper]]
+ for(const v of p?.levels??[])levels.push([v.side===1?'买单':'卖单',v.price])
+ const src=f.source??r.preview?.source
+ const id=src==='同花顺'?'ths':src==='富途'?'futu':src
+ return <><span className="co"><span className="fx f13 su">{id&&Object.hasOwn(sources,id)&&<Mark small id={id}/>}{show(src)}</span>
+ <b>{price!=null?show(price):'暂无报价'}</b></span>
+ <span>{r.kind==='recurring'&&f.times?<Schedule times={f.times} start={String(p?.index??0)} end={f.times+' 次'}/>:<PriceStrip levels={levels}/>}</span>
+ <span className="rt co">{p?<><b className={+p.net>=0?'up':'dn'}>{pnlText(p.net)}</b>{p.today!=null&&<span className="f12 su">今日 {pnlText(p.today)}</span>}</>:target&&price>0?'还差 '+Math.abs((target/price-1)*100).toFixed(1)+'%':r.lastTrigger?'已触发':'监控中'}</span></>
 }
-export function WatchPanel({page,call,go,summary,focusId}:{focusId?:string,page:string,call:StrategyControl,go:()=>void,summary?:React.ReactNode}){
- const {items,events,offline}=useInbox(call);
- const [action,decide]=useState<Decision>()
- const [eventId,selectEvent]=useState<number>();
- const event=events.find((e:Row)=>e.n===eventId)??events[0]
- const [details,expand]=useState('');
- const [market,marketPick]=useState('全部');
- const [filter,set]=useState('交易策略'),[error,report]=useState(''),[id,pick]=useState(''),[ask,setReview]=useState('');
- const act=async(op:string,d?:Row)=>{
-  try{await call(d?{op,id:d.id,rev:d.rev}:{op});report('');setReview('')}catch{report('无法完成，请检查当前状态后重试')}
- };
- const target=items.find((v:Row)=>v.id===focusId)
- useEffect(()=>{if(target){set(target.state==='已结束'?'已结束':target.paper?'交易策略':'盯盘提醒');marketPick('全部');pick(target.id)}},[target?.id,focusId])
- const rows=items.filter((v:Row)=>{
-   const sec=v.fields.market.endsWith('_stock')||v.fields.source==='binance'&&v.preview?.kind!=='crypto';
-   return (market==='全部'||market===(sec?'证券':'加密')) && (filter==='已结束'?v.state==='已结束':v.state!=='已结束'&&(filter==='交易策略')===!!v.paper)
- }).sort((a:Row,b:Row)=>Number(b.state==='运行中')-Number(a.state==='运行中')),d=rows.find((v:Row)=>v.id===id)??rows[0];
- const closed=rows.filter((r:Row)=>r.paper&&!r.testData)
- const days=new Intl.DateTimeFormat('zh-CN',{year:'numeric',month:'long',day:'numeric'})
- const current=items.find((r:Row)=>r.id===event?.id)
- const date=(at:number)=>new Date(at).toLocaleString('zh-CN',{hour12:false});
- if(offline)return <p role="alert">服务暂时不可用，正在尝试重新连接。</p>;
- return <section className="ma-watch">
-  {page==='strategies'&&filter==='交易策略'&&details!==d?.id&&summary}
-  {error&&<p role="alert">{error}</p>}
-  {page==='events'?<>
-   <header><h2>事件</h2><button onClick={()=>act('seen')}>全部标为已读</button></header>
-   {!events.length&&<div className="tc-empty"><strong>还没有事件</strong><p>盯盘触发和数据中断时，记录会出现在这里。</p><button onClick={go}>去聊天设置提醒</button></div>}
-   {event&&<div className="ma-list events15"><div><Hours data={events}/>
-   {events.map((e:Row,i:number)=><React.Fragment key={e.n}>
-   {(!i||days.format(events[i-1].stamp)!==days.format(e.stamp))&&<h4>{days.format(e.stamp)}</h4>}
-   <button className="entry15" aria-pressed={event===e} onClick={()=>selectEvent(e.n)}><time>{new Date(e.stamp).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false})}</time><span>{!e.seen&&'● '}{e.msg}{e.count>1&&' · '+e.count+' 次'}</span></button>
-   </React.Fragment>)}</div>
-   <section><h3>{current?.fields.symbol??'本机记录'} · 事件说明</h3><time>{date(event.stamp)}</time>
-    <h4>发生了什么</h4><p>{event.msg}</p>
-    <h4>系统怎么处理</h4><p>已记入通知{event.count>1?'，合并 '+event.count+' 次':''}。{current&&'当前状态为'+current.state+'。'}</p>
-    <h4>是否需要处理</h4><p>{current?.autoPause||current?.paper?.lost||/失败|异常|中断|暂停|过期/.test(event.msg)?'请核对行情和策略状态，再决定是否恢复。':'请查看本条记录。单纯的盯盘通知不会下单。'}</p>
-   </section></div>}
-  </>:<>
-   <header><div className="tc-segments">{['交易策略','盯盘提醒','已结束'].map(x=><button key={x} aria-label={x} aria-pressed={x===filter} onClick={()=>{set(x);setReview('');expand('');pick('')}}>{x} <small>{items.filter((r:Row)=>x==='已结束'?r.state==='已结束':r.state!=='已结束'&&(x==='交易策略')===!!r.paper).length}</small></button>)}</div>
-   <select aria-label="按市场筛选" value={market} onChange={e=>marketPick(e.target.value)}><option value="全部">全部市场</option><option>加密</option><option>证券</option></select>
-   <button className="tc-primary" onClick={go}>{filter==='交易策略'?'新建策略':'新建提醒'}</button></header>
-   {!d?<div className="tc-empty"><strong>没有符合条件的策略</strong><p>在聊天里说出想盯的标的和触发条件，再到卡片上确认。</p><button onClick={go}>前往 Agent</button></div>:
-   <div className={details===d.id?'ma-list ma-expanded':'ma-list'}><div>{rows.map((r:Row)=><button key={r.id} className="entry15" aria-pressed={r.id===d.id} onClick={()=>{pick(r.id);setReview('')}}><span className="cb7" aria-hidden="true">{r.fields.symbol}</span>
-    <span className="v7-name"><strong>{r.fields.symbol} · {show(r.kind)}</strong><small>{r.testData?'测试数据':r.state}{!r.paper&&' · '+show(r.fields.compare)+' '+show(r.fields.value)}</small></span>
-    <Scale15 row={r}/></button>)}</div>
-    <section className="v7-detail">{filter==='已结束'&&<div className="k7 closed15">已结束策略合计 · USDC<strong>{pnlText(closed.reduce((n:number,r:Row)=>n+Number(r.paper.net??0),0))}</strong><small>盈利 {closed.filter((r:Row)=>Number(r.paper.net)>0).length} · 亏损 {closed.filter((r:Row)=>Number(r.paper.net)<0).length} · 不含测试数据</small></div>}<header><h2>{d.fields.symbol} · {show(d.kind)}</h2>
-     <button onClick={()=>expand(details===d.id?'':d.id)}>{details===d.id?'返回策略':'查看详情'}</button></header>
-     <div className="v74-price"><Mark small id={d.fields.source==='binance'?'binance':d.fields.source==='futu'?'futu':d.fields.source==='ths'?'ths':'hyperliquid'}/><div><b>{show(d.fields.source??d.preview?.source)}</b><small>{d.testData?'测试数据':d.state}</small></div>{d.paper&&<strong>{displayNumber(d.paper.mark,'price',d.preview?.tick??d.preview?.tickSize)} {quoteUnit(d.fields)}</strong>}</div><p>{d.fields.metric==='price'&&!d.paper?show(d.fields.metric)+show(d.fields.compare)+Number(d.fields.value).toLocaleString('zh-CN',{maximumFractionDigits:16})+' 时通知，'+(d.fields.repeat?'再次满足时提醒':'仅提醒一次')+'，不下单':d.next}</p>
-     {d.paper&&<><Sketch row={d}/><Breakdown paper={d.paper} unit={quoteUnit(d.fields)}/></>}
-     {d.kind==='recurring'&&d.fields.times&&<><p>计划进度（含跳过） {d.paper?.index??0} / {d.fields.times}</p><Meter value={percent(d.paper?.index??0,d.fields.times)} label="定投计划进度"/></>}
-     {!d.paper&&d.fields.metric==='price'&&(d.observation?<Lines tick={d.preview?.tick??d.preview?.tickSize} data={[['现价',d.observation.price],['触发价',d.fields.value]]}/>:<p>当前无新鲜行情，暂不计算距离。</p>)}
-     {details===d.id&&(d.paper||d.fields.metric!=='price')&&<dl>{Object.entries(d.fields).map(([k,v])=><div key={k}><dt>{names[k]??k}</dt><dd>{show(v)}</dd></div>)}</dl>}
-     {d.fields.market==='cn_stock'&&<p>非实时 · 快照为查询时间，未核实成交延迟</p>}
-     {details===d.id&&<p>启动时间 {date(d.created)} · 有效至 {d.until?date(d.until):'长期'}</p>}
-     {details===d.id&&d.paper&&<><strong>模拟盘 · {d.id.slice(0,8)}</strong>
-     <dl>{[['持仓',d.paper.qty],['均价',d.paper.avg],['最近标记价',d.paper.mark],['模拟挂单',d.paper.orderCount],['已实现',d.paper.realized],['浮动盈亏',d.paper.floating],['手续费',d.paper.fees],['资金费',d.paper.funding],['合计',d.paper.net],['保护止损',d.paper.stop??'无']].map(([k,v])=>{
-       const signed=['已实现','浮动盈亏','资金费','合计'].includes(k)
-       const price=['均价','最近标记价','保护止损'].includes(k)
-       return <div key={k}><dt>{k}</dt><dd className={signed&&v!=null?(Number(v)>=0?'v74-gain':'v74-loss'):undefined}>
-        {signed?pnlText(v):price&&v!=='无'?displayNumber(v,'price',d.preview?.tick??d.preview?.tickSize):show(v)}
-       </dd></div>
-     })}</dl>
-     {!d.testData&&Number(d.paper.qty)!==0&&<button onClick={()=>setReview('flatten-'+d.id)}>停止并模拟平仓</button>}
-     </>}
-     {d.lastTrigger&&<p>上次触发 {date(d.lastTrigger)}</p>}
-     {action&&<DecisionDialog choice={action} onClose={()=>decide(undefined)}/>}
-     {(ask==='flatten-'+d.id||d.pending||ask===d.id)&&<DecisionDialog choice={{
+export function WatchPanel({call,go,focusId,tab:filter,change:set,heading}:{call:StrategyControl,focusId?:string,go:()=>void,tab:string,change:(s:string)=>void,heading:(s:string)=>void}){
+ const {items,offline}=useInbox(call)
+ const [id,pick]=useState(''),[market,marketPick]=useState('全部'),[details,expand]=useState(''),[action,decide]=useState<Decision>(),[ask,setReview]=useState(''),[error,report]=useState('')
+ const [paper,record]=useState<Row>({}),[full,all]=useState(false)
+ useEffect(()=>{let alive=true;const poll=()=>void call({op:'paper'}).then(p=>{if(alive)record(p)},()=>{if(alive)report('模拟盘暂时不可用，正在重试')})
+ poll();const timer=setInterval(poll,4500);return()=>{alive=false;clearInterval(timer)}},[call])
+ const group=(r:Row)=>r.state==='已结束'?'已结束':r.paper?'交易策略':'盯盘提醒'
+ const target=items.find((r:Row)=>r.id===focusId)
+ useEffect(()=>{if(target){set(group(target));marketPick('全部');pick(target.id)}},[target?.id,focusId])
+ const rows:Row[]=items.filter((v:Row)=>group(v)===filter&&(market==='全部'||market===(v.fields.market.endsWith('_stock')||v.fields.source==='binance'&&v.preview?.kind&&v.preview?.kind!=='crypto'?'证券':'加密')))
+ const d=rows.find(v=>v.id===id)??rows[0],p=d?.paper,f=d?.fields
+ const detail=!!d&&details===d.id&&!!p,ended=filter==='已结束',watch=filter==='盯盘提醒'
+ const title=(r:Row)=>!r.paper&&r.fields.metric==='price'?r.fields.symbol+(r.fields.compare==='above'?' 涨至 ':' 跌至 ')+show(r.fields.value):r.paper?strategyName(r):condition(r.fields,r.fields)
+ useEffect(()=>{heading(detail?title(d)+' · '+d.state+' '+elapsed(d.created):'');return()=>heading('')},[detail,d?.id,d?.state])
+ const act=async(op:string,r?:Row)=>{try{
+   await call(r?{op,id:r.id,rev:r.rev}:{op,approved:true})
+   if(op==='copyDraft')go()
+   report('');setReview('')
+ }catch{report('未执行，请检查行情、可用持仓和最新状态后重试')}}
+ const pending=d?.pending,paused=['已暂停','需要你处理'].includes(d?.state)
+ const controls=d&&!ended&&!pending&&!d.testData&&<div className="fx">
+ <button className="b7 g" onClick={()=>decide({title:(paused?'恢复 ':'暂停 ')+title(d),message:paused?'按最新行情重新核对，恢复后可能立即触发策略。':'暂停新增操作，已有持仓保留。',confirmText:paused?'恢复':'暂停',accept:()=>void act(paused?'resume':'pause',d)})}>{paused?'恢复':'暂停'}</button>
+ <button className="b7 d" onClick={()=>setReview(d.id)}>{watch?'停用':'停止'}</button></div>
+ const fills=paper.fills??[],equity=paper.balance
+ const retained=items.filter((r:Row)=>r.paper&&r.state==='已结束'&&Number(r.paper.qty)!==0&&!r.testData)
+ const logs=(paper.events??[]).filter((e:Row)=>e.id===d?.id)
+ const endTotal=rows.filter(r=>r.paper&&!r.testData).reduce((n,r)=>n+Number(r.paper.net),0)
+ const hint=()=>{go();window.dispatchEvent(new CustomEvent('ma:guide',{detail:'请在原对话说明要修改的标的和参数，核对新草稿后再确认。'}))}
+ if(offline)return <section className="c7 blank34"><h2>本机服务已停止</h2><p>本机监控可能已中断，平台持仓请直接到平台核对。</p><button className="b7 p" onClick={()=>void call({op:'events'}).catch(()=>report('正在重试'))}>重新连接</button></section>
+ return <section className={'orders74 g7 two watch34'+(detail?' detail34':'')}>
+ <div className="g7">
+ {error&&<p role="alert">{error}</p>}
+ {action&&<DecisionDialog choice={action} onClose={()=>decide(undefined)}/>}
+ {d&&<>     {(ask==='flatten-'+d.id||d.pending||ask===d.id)&&<DecisionDialog choice={{
         title:(d.pending==='pause'?'暂停 ':'停止 ')+d.fields.symbol+' '+show(d.kind),
         message:d.paper?'当前持有 '+d.paper.qty+' '+d.fields.symbol+'，预计盈亏 '+pnlText(d.paper.floating)+' '+quoteUnit(d.fields)+'。':'确认后不再检查提醒条件。',
         stop:d.paper&&Number(d.paper.qty)!==0&&d.pending!=='pause'?(ask.startsWith('flatten-')||d.pending==='flatten'?'close':'stop'):undefined,
         spotPaper:d.fields.market==='spot',danger:true,confirmText:d.pending==='pause'?'暂停':'停止策略',
         accept:value=>void act(value==='close'?'flatten':d.pending==='pause'?'pause':'stop',d)
       }} onClose={()=>d.pending?void act('cancelPending',d):setReview('')}/>}
-     {d.state!=='已结束'&&!d.pending&&<div className="fx">
-      <button className="b7" onClick={()=>{const resume=['已暂停','需要你处理'].includes(d.state);decide({title:(resume?'恢复 ':'暂停 ')+d.fields.symbol+' '+show(d.kind),message:resume?'按最新行情重新核对，恢复后可能立即触发策略。':'暂停新开仓，已有持仓保留。',confirmText:resume?'恢复':'暂停',accept:()=>void act(resume?'resume':'pause',d)})}}>{['已暂停','需要你处理'].includes(d.state)?'恢复':'暂停'}</button>
-      <button className="b7 d" onClick={()=>setReview(d.id)}>停止</button></div>}
-    </section></div>}
-  </>}
- </section>;
+</>}
+ {detail?<><TopActions><button className="b7 g" onClick={()=>expand('')}>列表</button><button className="b7 g" onClick={hint}>修改</button>{controls}</TopActions>
+ <section className="c7 stats34">{[['总盈亏',pnlText(p.net)],['持仓',show(p.qty)],['均价',show(p.avg)],['现价',show(p.mark)],['模拟挂单',p.orderCount]].map(([l,v])=><div key={l} className="co"><span className="su">{l}</span><b>{v}</b></div>)}</section>
+ <PriceChart key={d.id} d={d} call={call} rows={fills}/>
+ {+p.qty!==0&&!d.testData&&<button className="b7 d" onClick={()=>setReview('flatten-'+d.id)}>停止并模拟平仓</button>}</>:<>
+ {filter==='交易策略'&&equity&&<section className="k7 ov11">
+ <div className="co"><span>总盈亏</span><b className="big">{pnlText(netEquity(equity))}<em>USDC</em></b>{equity.today!=null&&<span>今日 {pnlText(equity.today)}</span>}</div>
+ <div><PnlTrend series={paper.curve?.map((v:Row)=>v.total)} days={paper.curve?.map((v:Row)=>day(v.stamp))}/></div>
+ <div className="co capital74"><span>已用本金</span><b>{displayMoney(equity.locked)}</b><Meter value={percent(equity.locked,Number(equity.cash)+Number(equity.floating))} label="已用本金"/></div>
+ </section>}
+ <section className="c7">
+ <header className="sb"><nav className="tab7">{['交易策略','盯盘提醒','已结束'].map(t=><button key={t} className={filter===t?'on':''} onClick={()=>{set(t);expand('');pick('')}}>{t}<i>{items.filter((r:Row)=>group(r)===t).length}</i></button>)}</nav>
+ <div className="fx"><Pick label="按市场筛选" value={market} choose={marketPick} items={[['全部','全部市场'],['加密','加密'],['证券','证券']]}/>
+ {filter==='交易策略'&&<button className="b7 d" onClick={()=>decide({title:'全部暂停',message:'暂停全部模拟交易策略，保留持仓。',confirmText:'确认暂停',accept:()=>void act('pauseAll')})}>全部暂停</button>}</div></header>
+ {rows.map(r=><button key={r.id} className={'s11'+(r===d?' on':'')} onClick={()=>pick(r.id)}>
+ <Code symbol={r.fields.symbol}/><span className="co"><b>{title(r)}</b><span className="su f12">
+ {ended?<>{r.next} {r.ended&&day(r.ended)}</>:watch?<>{r.fields.repeat?'重复':'一次'} {r.until&&day(r.until)}</>:<><i className={'dot15 '+(r.state==='运行中'?'on':'')}/>{r.state==='运行中'?'运行 '+elapsed(r.created):r.state}</>}</span></span>
+ {ended?<><span>{show(r.fields.source)}</span><span>{r.paper&&show(r.paper.qty)+' 持仓'}</span><b className="rt">{r.paper?pnlText(r.paper.net):r.lastTrigger?'已触发':'已停止'}</b></>:<Scale15 row={r}/>}</button>)}
+ {!rows.length&&<div className="blank34"><h2>{watch?'暂无提醒':ended?'暂无已结束记录':'暂无策略'}</h2><p>在对话中描述你的想法。确认草稿之前不会执行。</p><button className="b7 p" onClick={go}>开始对话</button></div>}
+ </section>
+ {!!retained.length&&<section className="c7 tile"><h2>未托管的持仓</h2>{retained.map((r:Row)=><div key={r.id} className="sb">{r.fields.symbol} {r.paper.qty}<span className={'t7 '+(!r.paper.stop?'r':'')}>{r.paper.stop?'本机监控 '+r.paper.stop:'无止损'}</span><button className="b7 g" onClick={hint}>设置止损</button></div>)}</section>}
+ </>}
+ </div>
+ {d&&<aside className="g7">
+ {ended&&!detail&&<section className="k7 tile"><span>已结束策略合计</span><b className="big">{pnlText(endTotal)}</b></section>}
+ <section className="c7 tile">
+ {!detail&&<div className="sb"><h2 className="f16">{title(d)}</h2>{p&&<button className="b7 g" onClick={()=>expand(d.id)}>详情</button>}</div>}
+ {p?<><Breakdown paper={p} unit={quoteUnit(f)}/>{!ended&&<dl><Field label="止损单">{p.stop?'本机监控 · '+show(p.stop):'未设置'}</Field><Field label="模拟挂单">{p.orderCount}</Field><Field label="持仓">{show(p.qty)}</Field></dl>}</>:<dl>
+ <Field label={f.metric==='price'?'触发价':show(f.metric)}>{show(f.value)}</Field>
+ <Field label="现价">{show(d.observation?.price)}</Field>
+ {f.metric==='price'&&d.observation?.price>0&&<Field label="还差">{Math.abs(f.value/d.observation.price*100-100).toFixed(2)}%</Field>}
+ <Field label="到期">{d.until?day(d.until):'未设置'}</Field><Field label="已触发">{d.lastTrigger?day(d.lastTrigger):'尚未触发'}</Field></dl>}
+ <p className="su f13">{d.next}</p>{!detail&&controls}
+ {ended&&!d.testData&&<button className="b7 a" onClick={()=>void act('copyDraft',d)}>以相同参数新建</button>}
+ </section>
+ {detail&&<><section className="c7 tile"><header className="sb"><h2>参数</h2><span>第 {d.parameterVersion??1} 版</span></header>
+ <dl>{Object.keys(f).map(k=><Field key={k} label={show(k)}>{show(f[k])}</Field>)}</dl></section>
+ <section className="c7 tile"><h2>经过</h2>{logs.slice(0,full?logs.length:4).map((e:Row)=><p key={e.seq}>{day(e.stamp)} {e.kind}</p>)}<button className="b7 g" onClick={()=>all(!full)}>{full?'收起':'全部记录'}</button></section></>}
+ </aside>}
+ </section>
 }

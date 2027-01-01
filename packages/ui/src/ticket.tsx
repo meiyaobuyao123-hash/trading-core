@@ -4,7 +4,7 @@ import {displayNumber} from './format.js'
 
 export function Code({symbol}:{symbol:string}){
  const name=String(symbol??'')
- return <span className="cb7" style={{fontSize:name.length>5?11:12}} aria-hidden="true">{name}</span>
+ return <span className="cb7" style={{fontSize:Math.max(11,Math.min(12,64/name.length)),overflowWrap:"anywhere"}} aria-hidden="true">{name}</span>
 }
 export function Field({label,origin,children}:{label:string;origin?:string;children:React.ReactNode}){
  if(children==null||children==='')return null
@@ -16,9 +16,14 @@ export function PriceStrip({levels}:{levels:[string,unknown][]}){
  const marks=positions(levels).sort((a,b)=>a.left-b.left)
  if(!marks.length)return null
  return <><svg viewBox="0 0 270 34" role="img" aria-label={marks.map(m=>m.label+' '+m.n).join('，')}>
-  {Array.from({length:45},(_,i)=><line key={i} x1={3+6*i} x2={3+6*i} y1={i%4?12:8} y2={i%4?22:26} stroke="#52617A" strokeWidth={2}/>)}
-  {marks.map(({label,left},i)=><rect key={i} x={2.64*left+1} width="4" rx="2" height="30" y={2} fill={/止损|强平/.test(label)?'#FF877E':/上限|止盈/.test(label)?'#46D8AA':'#75A4FF'}/>)}
- </svg><div className="sb f12">{marks.map(({label,n},i)=><span key={i}>{label} {displayNumber(n,'price')}</span>)}</div></>
+  <path d="M5 22H265" stroke="currentColor" opacity=".28" strokeWidth="1.5"/>
+  {marks.map(({label,left},i)=>{
+    const x=5+2.6*left
+    const color=/止损|强平/.test(label)?'#E55044':/止盈/.test(label)?'#19AB76':/卖单/.test(label)?'#9AA5B4':'#477FFF'
+    return /现价|标记/.test(label)?<g key={i} fill="currentColor"><path stroke="currentColor" strokeWidth="2.5" d={`M${x} 9v19`}/><circle cx={x} cy="6" r="4"/></g>:
+     <rect key={i} x={x-2} width="4" rx="1" height="15" y={8} fill={color}/>
+  })}
+ </svg><div className="sb f12 scale-caption">{marks.filter(m=>!/买单|卖单/.test(m.label)).map(({label,n},i)=><span key={i}>{label} {displayNumber(n,'price')}</span>)}</div></>
 }
 export function Ticket({cancelStart,symbol,title,detail,badge,children,action,disabled,busy,discard,edit,accept,cancelText,demo=false}:{
  cancelStart?:()=>void;cancelText?:string;symbol:string;title:string;detail:string;badge:string;children:React.ReactNode;action:string;disabled?:boolean;busy?:boolean;discard?:()=>void;edit?:()=>void;accept:()=>void;demo?:boolean
@@ -58,4 +63,24 @@ export function Schedule({times,start,end}:{times:number;start:string;end:string
  return <><svg viewBox="0 0 304 48" role="img" aria-label={times+' 次'}>
  {Array.from({length:count},(_,i)=><rect key={i} x={4+i*292/Math.max(1,count-1)} width={Math.min(7,180/count)} y="10" height="28" rx="1" fill={i?'#52617A':'#75A4FF'}/>)}
  </svg><div className="sb f12"><span>{start}</span><span>{times} 次</span><span>{end}</span></div></>
+}
+
+export function Pick({label,value,items,choose,disabled=false}:{label:string;value:string;items:[string,string][];choose:(id:string)=>void;disabled?:boolean}){
+ const [open,toggle]=React.useState(false)
+ const root=React.useRef<HTMLDivElement>(null)
+ React.useEffect(()=>{
+  if(!open)return
+  const close=(e:Event)=>{if(!root.current?.contains(e.target as Node))toggle(false)}
+  document.addEventListener('pointerdown',close)
+  return ()=>document.removeEventListener('pointerdown',close)
+ },[open])
+ return <div className="pick74" ref={root} onKeyDown={e=>{if(e.key==='Escape')toggle(false)}} onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))toggle(false)}}>
+  <button type="button" className="b7 g" disabled={disabled} aria-label={label} aria-expanded={open} onClick={()=>toggle(!open)}>{items.find(([id])=>id===value)?.[1]??value} ﹀</button>
+  {open&&<div className="c7" role="group" aria-label={label}>{items.map(([id,name])=><button type="button" className="b7" aria-pressed={id===value} key={id} onClick={()=>{choose(id);toggle(false)}}>{name}</button>)}</div>}
+ </div>
+}
+export function elapsed(since?:number){
+ const min=Math.floor((Date.now()-Number(since))/60000)
+ if(!Number.isFinite(min)||min<0)return ''
+ return min>=1440?Math.floor(min/1440)+' 天':min>=60?Math.floor(min/60)+' 小时':min>0?min+' 分钟':'不足 1 分钟'
 }

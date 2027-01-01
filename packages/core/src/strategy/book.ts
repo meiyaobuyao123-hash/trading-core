@@ -101,6 +101,7 @@ export class Book{
     ensure(value,'没有找到，请先查看状态');return JSON.parse(String(value));
   }
   save(row:Fields,table:'drafts'|'strategies'='drafts'){
+    if(table==='strategies'&&row.state==='已结束'&&row.ended==null)row.ended=Date.now();
     const json=JSON.stringify(row);
     const result=this.db.prepare('INSERT INTO '+table+'(id,rev,value) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET rev=excluded.rev,value=excluded.value WHERE rev=excluded.rev-1').run(row.id,row.rev,json);
     ensure(result.changes===1,'版本已更新，请重新查看');

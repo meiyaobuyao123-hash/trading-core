@@ -422,3 +422,15 @@ it('现货-10 止损后不可卖零头保留并明确提示，不能再次触发
  expect(row().paper.qty).toEqual(r.paper.qty)
 })
 
+
+it('V34 daily mark and parameter revision stay independent, history strictly follows source',async()=>{
+ const get=await open('order',{kind:'single',action:'open_long',amount:'30',amountType:'position',orderType:'market',stopLossPrice:'80'})
+ await tick(100);await tick(102)
+ expect(+get().paper.today).toBeCloseTo(+get().paper.net,6)
+ const history=vi.fn(async()=>({bars:[{start:0,end:1,high:'3',low:'1',close:'2',volume:'5'}]}))
+ const x=new Strategy(b,feed,history,depth)
+ expect((await x.control({op:'chart',id:get().id,rev:get().rev}) as any).bars[0].close).toBe('2')
+ expect(history).toHaveBeenCalledOnce()
+ expect(get().parameterVersion??1).toEqual(1)
+})
+
