@@ -68,7 +68,7 @@ export function futuresChannel(input:Record<string,string>,db:Ledger,wire:Wire=d
     const x=await c.request('GET','/fapi/v3/positionRisk',{symbol:pair},undefined,true)
     ensure(Array.isArray(x)&&x.every(r=>r.symbol===pair&&r.positionSide==='BOTH')&&x.length<=1,'持仓模式不匹配')
     const n=new D(x[0]?.positionAmt??'0')
-    ensure(n.isFinite());if(grant.side==='buy'?n.lt(0):n.gt(0))throw new ReversedPosition(n.abs().toFixed())
+    ensure(n.isFinite());if(grant.side==='buy'?n.lt(0):n.gt(0))throw new ReversedPosition(n.abs().toFixed(),x[0]?.entryPrice)
     return n.abs().toFixed()
    },
    snapshot:async grant=>{

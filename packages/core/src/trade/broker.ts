@@ -360,7 +360,7 @@ export class TradeBroker{
   if(g.platform==='hyperliquid'&&g.market==='spot'||g.platform==='futu'&&g.environment==='demo'){
    this.db.set('local/'+g.strategy,true);return
   }
-  const matching=open.find(r=>left(r).eq(qty)&&r.intent.price===g.stop)
+  const matching=open.find(r=>left(r).eq(qty)&&r.intent.price===g.stop&&r.intent.side!==g.side)
   if(matching){
    for(const old of open)if(old!==matching)await this.drop(g,old,deadline)
    return
@@ -433,7 +433,43 @@ export class TradeBroker{
     this.db.transaction(()=>{this.db.set(reason,0);this.db.set(k,null)})
     return true
    }
-   if(op==='adopt')return this.adopt(g,value)
+   if(op==='adopt'){
+    // A blocked recovery is not permission to resend an unconfirmed close.
+    // Check the specific missing order and the current balance again first.
+    const block=this.db.get<string>('blocked/'+id)
+    if(block&&!this.db.get('mismatch/'+id)){
+     const api=this.host.venue(g)
+     const pending=this.db.rows(id).filter(uncertain)
+     ensure(pending.length===1&&pending[0].intent.purpose!=='open','还有未确认的委托，请核对')
+     const row=pending[0],q=this.position(g).qty
+     const reply=await api.lookup(g,row)
+     if(reply)this.receive(g,row,reply)
+     else{
+      const held=number(await api.position(g),true)
+      if(g.market==='spot'?held.lt(q):!held.eq(q)){
+       this.db.set('mismatch/'+id,{own:q.toFixed(),held:held.toFixed()})
+       throw Error('平台数量有变，请再次核对')
+      }
+      if(row.intent.purpose==='cancel'){
+       const target=this.db.find(row.intent.target!)
+       ensure(target&&target.intent.strategy===id,'撤单目标不可核对')
+       const found=await api.lookup(g,target)
+       if(found)this.receive(g,target,found)
+       else if(!uncertain(target))this.receive(g,target,{...target.response,state:'cancelled'})
+      }
+      this.receive(g,row,initial('expired'))
+     }
+     ensure(this.db.rows(id).every(r=>!uncertain(r)),'状态仍待确认')
+     this.db.transaction(()=>{
+      this.db.set('blocked/'+id,null);this.db.set(block,0);this.db.set('resend/'+id,null)
+      this.db.set('paused/'+id,true);this.db.event(this.host.time(),id,'accept-platform')
+     })
+     await this.protect(g)
+     this.finish(g)
+     return true
+    }
+    return this.adopt(g,value)
+   }
    if(op==='changeStop'){
     const snap=await this.host.venue(g).snapshot(g)
     const next=number(value)
@@ -497,13 +533,50 @@ export class TradeBroker{
   const max=this.db.get<number[]>('limits/'+bucket)?.[2]
   if(max&&loss.gte(max)&&g.environment==='live')this.db.set('loss/'+today+'/'+bucket,true)
  }
- private resetPosition(g:Grant,qty:D){
+ private resetPosition(g:Grant,qty:D,entry?:D){
   const old=this.position(g),rows=this.db.rows(g.strategy)
-  this.db.set('adjust/'+g.strategy,{count:rows.length,qty:qty.toFixed(),cost:old.qty.eq(0)?'0':old.cost.mul(qty).div(old.qty).toFixed(),
+  this.db.set('adjust/'+g.strategy,{count:rows.length,qty:qty.toFixed(),cost:entry?entry.mul(qty).toFixed():old.qty.eq(0)?'0':old.cost.mul(qty).div(old.qty).toFixed(),
    filled:Object.fromEntries(rows.map(r=>[r.id,r.response.filled]))})
  }
  private async adopt(g:Grant,value?:string){
   const id=g.strategy,api=this.host.venue(g),diff=this.db.get<{held:string;own:string}>('mismatch/'+id)
+  // Never carry a long stop over to a short or vice versa. The user must
+  // confirm the exact opposite size and a new stop. No permission to reopen.
+  if(diff?.held.startsWith('-')){
+   ensure(g.market==='perp'&&g.environment==='demo'&&typeof value==='string','请确认平台模拟反向仓位的新止损')
+   const tokens=value.split('|')
+   ensure(tokens.length===2&&tokens[0]===diff.held,'请先核对反向仓位数量')
+   const qty=number(diff.held.slice(1)),stop=number(tokens[1])
+   const verify=async()=>{
+    const flip=await api.position(g).then(()=>null,e=>e instanceof ReversedPosition?e:null)
+    ensure(flip&&number(flip.opposite).eq(qty)&&flip.entry!=null,'反向仓位或开仓价未能核对')
+    return number(flip.entry)
+   }
+   const entry=await verify(),own=this.position(g).qty
+   ensure(own.eq(diff.own)&&qty.lte(own)&&qty.mul(entry).lte(number(g.capital).mul(g.leverage)),'反向仓位超过已确认的范围')
+   const snap=await api.snapshot(g)
+   ensure(snap.platform===g.platform&&snap.symbol===g.symbol&&snap.market===g.market&&snap.environment===g.environment&&snap.account===g.account&&snap.tradable&&snap.authorized&&
+    this.host.time()-snap.at>=0&&this.host.time()-snap.at<=10000&&stop.mod(number(snap.tick)).eq(0)&&qty.mod(number(snap.step)).eq(0)&&
+    (g.side==='buy'?stop.gt(snap.price):stop.lt(snap.price)),'新止损价精度或方向不对')
+   await this.cancelOpening(g)
+   for(const r of this.db.rows(id))if(r.intent.purpose==='reduce'&&!closed(r.response.state)&&!uncertain(r))await this.drop(g,r,this.host.time()+5000)
+   ensure(this.db.rows(id).every(r=>closed(r.response.state)||r.intent.purpose==='protect'&&r.response.state==='pending'),'仍有未确认订单')
+   ensure(entry.eq(await verify())&&this.position(g).qty.eq(own),'持仓变化，请重新核对')
+   const next:Grant={...g,side:g.side==='buy'?'sell':'buy',stop:stop.toFixed(),takeProfit:undefined,purpose:['protect','reduce','cancel']}
+   this.db.transaction(()=>{
+    this.db.stop(id)
+    this.db.set('paused/'+id,true)
+    this.db.set('beforeFlip/'+id,g)
+    const changed=this.db.db.prepare('UPDATE grants SET body=? WHERE id=? AND body=?').run(JSON.stringify(next),id,JSON.stringify(g))
+    ensure(changed.changes===1,'委托已变化')
+    this.resetPosition(next,qty,entry)
+    this.db.event(this.host.time(),id,'adopt-reversed-reduce-only')
+    this.db.set('mismatch/'+id,null)
+   })
+   await this.protect(next)
+   ensure(this.position(next).qty.isZero()||this.db.rows(id).some(r=>r.intent.purpose==='protect'&&r.intent.side===g.side&&r.intent.price===next.stop&&r.response.state==='pending'&&qty.eq(r.intent.qty)),'保护仍待核对')
+   return true
+  }
   ensure(diff&&value===diff.held,'请先核对最新持仓')
   const current=number(await api.position(g),true),own=this.position(g)
   ensure(current.eq(value)&&current.lte(own.qty)&&own.qty.eq(diff.own),'平台数量或方向已变化，不能扩大授权')

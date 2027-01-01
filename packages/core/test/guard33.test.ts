@@ -1,6 +1,6 @@
 import {it,expect} from 'vitest'
 import {fixture} from './sim15.js'
-import {exitSummary} from '../src/trade/adapters/exit.js'
+import {exitSummary,ReversedPosition} from '../src/trade/adapters/exit.js'
 
 it('失联的现货止损不得提前重发，跌穿后记住本机触发',async()=>{
  const f=fixture('okx',':memory:',true)
@@ -69,4 +69,34 @@ it('丢单判定和重发任务原子落盘，写入中断后依然能恢复',as
  await f.broker.reconcile('s1')
  expect(f.state.qty).toBe('0')
  db.close()
+})
+it('反向仓位必须重新确认数量和止损，接管后不允许开仓',async()=>{
+ const f=fixture('okx',':memory:',true)
+ f.grant.environment=f.rules.environment='demo'
+ f.broker.db.limits('crypto',[500,2000,200,3,10]);f.broker.confirm(f.grant)
+ await f.broker.submit(f.intent)
+ f.api.position=async g=>{if(g.side==='buy')throw new ReversedPosition('1','10');return '1'}
+ expect(await f.broker.reconcile('s1')).toBe(false)
+ for(const value of ['-1','-2|12','-1|9'])await expect(f.broker.manage('s1','adopt',value)).rejects.toThrow()
+ await f.broker.manage('s1','adopt','-1|12')
+ const {g,stopped}=f.broker.db.getGrant('s1')
+ expect(stopped).toBeTruthy()
+ expect(g.purpose).not.toContain('open')
+ expect(f.broker.position(g).qty.toFixed()).toBe('1')
+ expect(f.calls.filter(x=>x.intent.purpose==='protect').at(-1)?.intent).toMatchObject({qty:'1',price:'12',side:'buy'})
+ expect(await f.broker.reconcile('s1')).toBe(true)
+ f.broker.db.close()
+})
+it('保护丢失三次，选择以平台为准只恢复保护，不重放平仓或开仓',async()=>{
+ const f=fixture('okx')
+ const place=f.api.place.bind(f.api)
+ f.api.place=async(g,r,s)=>{if(r.intent.purpose==='protect')throw Error();return place(g,r,s)}
+ await f.broker.submit(f.intent)
+ for(let n=0;n<20;n++){f.state.now+=5000;await f.broker.reconcile('s1')}
+ expect(f.broker.db.get('blocked/s1')).toBeTruthy()
+ f.api.place=place
+ await f.broker.manage('s1','adopt')
+ expect(f.calls.map(x=>x.intent.purpose)).toEqual(['open','protect'])
+ expect(f.broker.db.get('blocked/s1')).toBeNull()
+ f.broker.db.close()
 })

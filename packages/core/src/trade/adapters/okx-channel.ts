@@ -57,7 +57,7 @@ export function okxChannel(input:Record<string,string>,db:Ledger,transport:Wire)
     const rows=await c.request('GET','/api/v5/account/positions',{instId},undefined,undefined,true)
     ensure(rows.length<=1&&rows.every((r:any)=>r.instId===instId&&r.posSide==='net'&&r.mgnMode==='isolated'),'持仓模式不匹配')
     const q=new D(rows[0]?.pos??0)
-    ensure(q.isFinite());if(g.side==='buy'?q.lt(0):q.gt(0))throw new ReversedPosition(q.abs().mul(ct).toFixed())
+    ensure(q.isFinite());if(g.side==='buy'?q.lt(0):q.gt(0))throw new ReversedPosition(q.abs().mul(ct).toFixed(),rows[0]?.avgPx)
     return q.abs().mul(ct).toFixed()
    },
    snapshot:async()=>{

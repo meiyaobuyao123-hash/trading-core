@@ -35,7 +35,7 @@ function DecisionDialog({choice,onClose}:{choice:Decision;onClose:()=>void}){
    <div className="su" style={{marginTop:8,display:'grid',gap:14}}>
     <p>{choice.message}</p>
     {choice.details?.map((s,i)=><p key={i}>{s}</p>)}
-    {choice.initial!=null&&<label>新止损价，只能收紧<input autoFocus inputMode="decimal" aria-label="新止损价" value={value} onChange={e=>setValue(e.target.value)}/></label>}
+    {choice.initial!=null&&<label>{choice.initial===''?'反向仓位的新止损价':'新止损价，只能收紧'}<input autoFocus inputMode="decimal" aria-label="新止损价" value={value} onChange={e=>setValue(e.target.value)}/></label>}
     {choice.stop&&(['stop','close'] as const).map(op=><button type="button" key={op} className={'op'+(op===value?' on':'')} aria-pressed={op===value} onClick={()=>setValue(op)}>
      <i/><span className="co"><b className="b6">{op==='stop'?'停止并保留持仓':'停止并平仓'}</b>
      <span className="f13">{op==='stop'?'撤销开仓挂单，保留已有止损':'撤销开仓挂单，按市价平掉本策略的持仓'}</span></span></button>)}
@@ -230,12 +230,13 @@ export function PlatformRecords({client,events}:{client:TradeClient;events:boole
   const title=stop?'停止 '+s.symbol:body.op==='changeStop'?'修改止损':label.split(/[，？]/)[0]
   const details=s?['持仓 '+s.quantity+' '+s.symbol+(s.floating!=null?'，浮动盈亏 '+s.floating:''),
     '当前止损 '+(s.stop||'未设置')+(s.mark?'，上次核对价 '+s.mark:'')]:[]
-  ask({title,stop,details,message:stop?'请选择持仓的处理方式。':label,danger:!!stop||op==='halt'||body.op==='cancel',
-   initial:body.op==='changeStop'?s.stop:undefined,confirmText:stop?'停止策略':'确认',accept:async value=>{
+  const reversal=body.op==='adopt'&&s.mismatch?.held?.startsWith('-')
+  ask({title,stop,details,message:reversal?'原方向的策略将停止，只为反向持仓设置止损。请确认方向和数量。保护无法挂出时可能紧急平仓。':stop?'请选择持仓的处理方式。':label,danger:!!stop||op==='halt'||body.op==='cancel',
+   initial:reversal?'':body.op==='changeStop'?s.stop:undefined,confirmText:stop?'停止策略':'确认',accept:async value=>{
     if(guard.current)return
     guard.current=true;working(true);warn('')
     try{
-     const payload=stop?{...body,op:value}:body.op==='changeStop'?{...body,value}:body
+     const payload=reversal?{...body,value:body.value+'|'+value}:stop?{...body,op:value}:body.op==='changeStop'?{...body,value}:body
      await client(op,payload)
      await update()
     }catch(e){warn(typeof e==='string'?e:'请核对平台状态')}

@@ -73,12 +73,12 @@ export function hyperliquidChannel(input:Record<string,string>,db:Ledger,transpo
    const p=data.assetPositions.find((v:any)=>v.position.coin===m.token)?.position
    const qty=new D(p?.szi??0)
    ensure(qty.isFinite()&&(!p||qty.isZero()||p.leverage?.type==='isolated'),'请先处理非逐仓持仓')
-   return {qty:qty.toFixed(),available:number(data.withdrawable,true).toFixed()}
+   return {qty:qty.toFixed(),entry:p?.entryPx,available:number(data.withdrawable,true).toFixed()}
   }
   const c=new Hyperliquid({time:Date.now,target:id=>{const r=trials.get(id)??db.find(id);ensure(r);return r},
    position:async h=>{
-    const p=new D((await balance()).qty)
-    ensure(p.isFinite());if(!spot&&(h.side==='buy'?p.lt(0):p.gt(0)))throw new ReversedPosition(p.abs().toFixed())
+    const a=await balance(),p=new D(a.qty)
+    ensure(p.isFinite());if(!spot&&(h.side==='buy'?p.lt(0):p.gt(0)))throw new ReversedPosition(p.abs().toFixed(),'entry' in a?a.entry:undefined)
     return p.abs().toFixed()
    },snapshot:async h=>{
     const [fresh,book,w]=await Promise.all([resolve(h),info('l2Book',m.coin),balance()])

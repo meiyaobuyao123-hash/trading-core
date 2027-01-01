@@ -14,5 +14,5 @@ export function exitSummary(fills:ExitFill[],expected:string,since:number){
  }
 }
 export class ReversedPosition extends Error{
- constructor(readonly opposite:string){super('持仓方向与确认时相反，请核对')}
+ constructor(readonly opposite:string,readonly entry?:string){super('持仓方向与确认时相反，请核对')}
 }
