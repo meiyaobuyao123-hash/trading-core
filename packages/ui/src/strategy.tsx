@@ -70,6 +70,8 @@ export function Drafts({call,go,trade,visit,edit}:{visit?:(id?:string)=>void;edi
  const [ticket,setTicket]=useState<{id:string;demo:boolean}>()
  const [sending,submitting]=useState(false)
  const [previous,compare]=useState<Row>()
+ const [starting,begin]=useState('')
+ const [cannot,denyStart]=useState('')
  const [sourcePanel,panel]=useState(false)
  const [review,ask]=useState<Decision>()
  const [why,explainRequote]=useState('')
@@ -125,7 +127,7 @@ export function Drafts({call,go,trade,visit,edit}:{visit?:(id?:string)=>void;edi
  const {fields:f,preview:p}=row;
  const doAction=async(op:string,next?:string)=>{
    if(active.current)return;
-   active.current=true;lock(true);hint('');delay(false);
+   active.current=true;lock(true);hint('');delay(false);denyStart('');begin(op==='confirm'?row.id:'');
    const timer=setTimeout(()=>delay(true),10000);
    try{
      let r=await call({op,id:row.id,rev:row.rev});
@@ -136,18 +138,47 @@ export function Drafts({call,go,trade,visit,edit}:{visit?:(id?:string)=>void;edi
      else explainRequote('')
      hint(r.recheck?'价格或时间发生变化，请核对新版本再确认。':r.duplicate?'已在另一个窗口确认':r.next);
      set((await call({op:'list'})).items);
-   }catch(e){hint(e instanceof Error?e.message:'操作未完成，请重新查看状态')}
-   finally{clearTimeout(timer);active.current=false;lock(false)}
+   }catch(e){
+      if(op==='confirm')denyStart(row.id)
+      hint(e instanceof Error?e.message:typeof e==='string'?e:'操作未完成，请重新查看状态')
+   }
+   finally{clearTimeout(timer);active.current=false;lock(false);begin('')}
  };
  const waiting=['待确认','行情中断','缺少信息'].includes(row.state);
- if(row.kind==='fund')return <aside className="ma-cards" aria-label="基金确认卡">
-  {tabs}<div className="ma-switch">{list.map(r=><button key={r.id} aria-pressed={r.id===row.id} onClick={()=>{choose(r.id);hint('')}}>{r.fields.symbol} · {r.state}</button>)}</div>
-  <section><small>同花顺基金 · 场外基金 · 未提交</small><h3>{f.action} {f.symbol}</h3>
-   <dl><dt>{f.action==='申购'?'申购金额':'赎回份额'}</dt><dd>{f.amount} {f.unit}</dd></dl>
-   <p>基金没有模拟账户。{f.action==='申购'?'起购金额、风险等级和协议尚未核对。':'可赎回份额与持有期尚未核对。'}费率与确认日期以平台为准。</p>
-   <button disabled title="完成代码复查后开放">{f.action==='申购'?'同意协议并申购':'确认赎回'}</button>
-   <p role="status">完成代码复查后开放</p><button disabled={busy} onClick={()=>doAction('discard')}>放弃草稿</button>
-   {note&&<p>{note}</p>}</section></aside>
+ if(row.kind==='fund'||row.executionPlatform==='futu'&&waiting&&row.state!=='缺少信息'){
+  const fund=row.kind==='fund',buy=f.action==='申购'
+  const qty=p?.quantity,stop=f.stopLossPrice
+  const curr=fund?'CNY':p?.currency
+  const estimate=!fund&&f.limitPrice&&qty&&stop&&Number(f.limitPrice)>Number(stop)&&Number(qty)>0
+   ?displayMoney((Number(f.limitPrice)-Number(stop))*Number(qty)):null
+  return <aside className="ma-cards agr" aria-label={fund?'基金确认卡':'富途确认卡'}>
+    {tabs}
+    {pending.length>1&&<select aria-label="选择待确认草稿" disabled={busy} value={row.id} onChange={e=>{choose(e.target.value);hint('')}}>{pending.map(r=><option key={r.id} value={r.id}>{r.fields.action} {r.fields.symbol}</option>)}</select>}
+    <div className="s7 channel"><button disabled>模拟盘</button><button className={fund?'':'on'} disabled>平台模拟</button><button disabled>实盘</button></div>
+    <section className="cf c7">
+     <div className="cfh"><Mark id={fund?'fund':'futu'}/><div className="co"><h3 className="f18 b6">{fund?f.action+' '+f.symbol:f.symbol+' '+show(f.action??row.kind)}</h3>
+      <span className="f13 su">{fund?'同花顺基金，场外基金':f.market==='us_stock'?'富途，美股':'富途，港股'} · 未提交</span></div></div>
+     <div className="cfb">
+      {fund?<Risk left={buy?'申购金额':'赎回份额'} right={buy?'币种':'单位'} a={buy?displayMoney(f.amount):show(f.amount)} b={buy?'CNY':f.unit} levels={[]}/>:
+       <Risk left="止损时估算" right={'本金 · '+(curr??'待核对')} a={estimate?'−'+estimate:null} b={p?.amount!=null?displayMoney(p.amount):null} loss levels={[['止损',stop],['限价',f.limitPrice],['现价',p?.mark]]}/>}
+      {fund?<><dl><Field label="基金" origin="你设定">{f.symbol}</Field></dl>
+       <p className="nt w">基金没有模拟账户。{buy?'起购金额、风险等级和协议尚未核对。':'可赎回份额与持有期尚未核对。'}费率与确认日期以平台为准。</p></>:
+       <><dl><Field label="下单平台">富途</Field>{qty!=null&&<Field label="数量">{qty} 股</Field>}
+        {f.limitPrice!=null&&<Field label="限价" origin={row.sources?.limitPrice}>{displayMoney(f.limitPrice)} {curr}</Field>}
+        <Field label="止损" origin={row.sources?.stopLossPrice}>{stop}</Field>
+        {f.stopLossPct!=null&&<Field label="止损比例" origin={row.sources?.stopLossPct}>{f.stopLossPct}%</Field>}</dl>
+        <p className="nt w">富途模拟交易未开通。隔夜跳空可能使亏损超过估算，估算未计费用。</p></>}
+      <p className="nt" role="status">实盘 · 完成代码复查后开放</p>
+      {note&&<p role="status">{note}</p>}
+     </div>
+     <footer className="cff">
+      <button className="b7 g" aria-label="放弃草稿" disabled={busy} onClick={()=>doAction('discard')}>放弃</button>
+      <button className="b7" disabled={busy} onClick={()=>{edit?.();hint(fund?'请放弃原草稿后重新说明基金和金额。':'请在对话中说明要修改的数量或限价。')}}>修改</button>
+      <button className="b7 p" disabled>{fund?buy?'同意协议并申购':'确认赎回':'确认下单'}</button>
+     </footer>
+    </section>
+   </aside>
+ }
  const kind=f.kind&&f.kind!=='single'?f.kind:row.kind
  const alert=kind==='alert'||f.action==='alert'
  const crypto=['spot','perp'].includes(f.market)
@@ -155,6 +186,10 @@ export function Drafts({call,go,trade,visit,edit}:{visit?:(id?:string)=>void;edi
  const demo=allowPlatform&&(ticket&&ticket.id===row.id?ticket.demo:!!row.executionPlatform)
  const modify=()=>{edit?.();hint('在原对话说“把'+(alert?'提醒条件':'金额或止损')+'改成…”再核对。')}
  const discard=()=>void doAction('discard')
+ const inProgress=starting===row.id
+ const changes=why===row.id
+ const changing=!!row.replaces
+ const blocked=cannot===row.id
  const missing=row.state==='缺少信息'
  const priceAlert=alert&&f.metric==='price'
  const title=row.replaces?'修改 '+f.symbol+' '+show(kind):priceAlert?[f.symbol,f.compare==='below'?'跌至':'涨至',show(f.value)].join(' '):[f.symbol,show(kind)].join(' ')
@@ -209,21 +244,31 @@ export function Drafts({call,go,trade,visit,edit}:{visit?:(id?:string)=>void;edi
     stopHint={f.market==='perp'&&f.kind!=='trailing'&&!f.lowerStop&&!f.upperStop&&!f.stopLossPrice&&!f.stopLossPct?'required':f.market==='perp'&&(row.sources?.stopLossPrice==='AI 建议'||row.sources?.stopLossPct==='AI 建议')?'suggested':undefined}
     requested={row.executionPlatform} source={f.source} spot={f.market==='spot'} client={trade} draft={row.id} rev={row.rev} key={row.id+row.rev}/>
     {(note||error)&&<p role="status">{error||note}</p>}</>:
-   <Ticket symbol={f.symbol} title={title} detail={detail} badge="模拟盘" discard={discard} edit={modify} busy={busy}
+   <Ticket symbol={f.symbol} title={title} detail={detail} badge="模拟盘" discard={inProgress?undefined:discard} edit={inProgress||changing?undefined:modify} busy={busy} cancelText={changing?'取消':'放弃'}
     action={busy?delayed?'正在核对结果':'启动中…':row.state==='行情中断'?'刷新预估':kind==='alert'?'确认盯盘':row.replaces?'确认修改':p?.capital!=null?'确认启动':'确认记录'}
     accept={()=>void doAction(row.state==='行情中断'?'reprice':'confirm')}>
-    {busy&&<ol className="pg7"><li className="go"><i/>正在重新核对行情和参数</li></ol>}
-    {why===row.id&&<><p className="nt w">价格变动{diff>0&&Number.isFinite(diff)?' '+diff.toFixed(2)+'%':''}，请重新核对。</p><dl><Field label="现价"><del>{previous?.mark}</del><mark>{mark}</mark></Field></dl></>}
+    {inProgress?<><ol className="pg7">
+      <li className="ok"><i/>已收到确认</li>
+      <li className="go"><i/>正在重新核对行情和参数</li>
+      <li><i/>检查限额和余额</li>
+      <li><i/>核对启动结果</li>
+     </ol><p className="nt">{delayed?'正在核对结果，勿重复提交。':'超过 10 秒后进入结果核对，无需重复点击。'}</p></>:<>
+    {changes&&<><p className="nt w">价格变动{diff>0&&Number.isFinite(diff)?' '+diff.toFixed(2)+'%':''}，请重新核对。</p><dl>
+     {mark!=null&&<div className="kv7 ch"><dt>现价</dt><dd><del>{previous?.mark}</del>　{mark}</dd></div>}
+     {p?.buyCount!=null&&previous?.buyCount!=null&&<div className="kv7 ch"><dt>初始挂单</dt><dd><del>{previous.buyCount} 买 {previous.sellCount} 卖</del>　{p.buyCount} 买 {p.sellCount} 卖</dd></div>}
+     {p?.worst!=null&&previous?.worst!=null&&<div className="kv7 ch"><dt>预计亏损</dt><dd><del>{displayMoney(previous.worst)}</del>　{displayMoney(p.worst)}</dd></div>}
+    </dl></>}
+    {blocked&&<p role="alert" className="nt r">不能启动 · {note||'请核对当前策略和行情。'}</p>}
     {row.replaces&&<p className="nt w">修改运行中的策略 · 请核对变更后的参数{prior?.preview?.worst!=null?'，原预计最坏亏损 '+displayMoney(prior.preview.worst):''}</p>}
-    {row.state==='行情中断'?<p className="nt r">不能启动 · {row.next}</p>:
+    {row.state==='行情中断'?<p className="nt r">不能启动 · {row.next}</p>:changes||blocked?null:
      <Risk left={left} right={right} loss={loss} a={a==null?null:loss?'−'+displayMoney(a):show(a)} b={b==null?null:show(b)} levels={schedule?[]:alert?[['现价',mark],['触发',f.metric==='price'?f.value:null]]:[['止损',stop],['现价',mark],[f.upper?'上限':'止盈',f.upper??p?.takeProfit]]}>
        {schedule?<Schedule times={periods} start={kind==='twap'?'立即开始':f.time} end={kind==='twap'?f.durationMinutes+' 分钟后':show(f.every)}/>:
         kind==='grid'&&p?.buyCount!=null&&p?.sellCount!=null?<Ladder low={f.lowerStop??f.lower} high={f.upperStop??f.upper} buys={p.buyCount} sells={p.sellCount}/>:
         kind==='rule'&&f.conditions?.length?<div className="logic74">{f.conditions.map((c:unknown,i:number)=><p key={i}>{i===0?'当':f.join==='or'?'或':'且'}　{show(c)}</p>)}</div>:null}
      </Risk>}
-    {alert&&<p className="nt">仅提醒，不下单。Mac 睡眠期间不检查。</p>}
-    {(note||error)&&<p role="status" className="nt w">{error||note}</p>}
-    {crypto&&!row.replaces?<div className="so7"><button className="sq7" aria-expanded={sourcePanel} disabled={busy} onClick={()=>panel(!sourcePanel)}>
+
+    {(note||error)&&!changes&&!blocked&&<p role="status" className="nt w">{error||note}</p>}
+    {crypto&&!row.replaces&&!changes?<div className="so7"><button className="sq7" aria-expanded={sourcePanel} disabled={busy} onClick={()=>panel(!sourcePanel)}>
       <Mark id={src==='binance'?'binance':'hyperliquid'}/><span className="co"><span className="su f12">行情来源</span><b>{label(src,f.market)}</b></span><span className="t7" style={{marginLeft:'auto'}}>{row.sources?.source==='用户原话'?'你设定':'默认'}</span>⌄</button>
      {sourcePanel&&<div className="sm7 c7"><div className="sourceScroll74">{['perp','spot'].map(m=><React.Fragment key={m}><b className="f12 su">{show(m)}</b>
        {['hyperliquid','binance'].map(e=><button key={e} className={m===f.market&&e===src?'on':''} disabled={busy||e==='binance'&&!available} onClick={()=>switchMarket(e,m)}>
@@ -242,7 +287,7 @@ export function Drafts({call,go,trade,visit,edit}:{visit?:(id?:string)=>void;edi
    </div>}
    {f.source==='binance'&&<MarketNotice key={JSON.stringify([row.id,f.symbol,f.market])} row={row} busy={busy} error={error}/>}
 
-    {f.market==='spot'&&!alert&&<p className="nt r">现货止损依赖本机运行。关闭软件、断网或 Mac 睡眠期间无法执行。</p>}
+     {f.market==='spot'&&!alert&&<p className="nt r">{stop!=null?'现货止损依赖本机运行。关闭软件、断网或 Mac 睡眠期间无法执行。':'没有止损，最多损失全部本金。'}</p>}
     <dl>{provided.filter(k=>!['conditions','join'].includes(k)||kind!=='rule').map(k=><Field key={k} label={badge(k)} origin={row.sources?.[k]}>{prior?.fields?.[k]!=null&&prior.fields[k]!==f[k]&&<del>{show(prior.fields[k])}</del>}{f[k]==='market'?'市价':show(f[k])}</Field>)}
      {p?.netPct&&<Field label="每格净收益">{p.netPct.join(' – ')}%</Field>}
      {([['最大仓位',p?.notional],['在线时止损',p?.onlineLoss],['预估强平价',p?.liquidation],['止损参考价',p?.stopPrice],['止损基准',p?.stopBasis],['预计单数',p?.slices],['每单 '+quoteUnit(f),p?.sliceAmount],['间隔（秒）',p?.intervalSeconds],['月资金费 '+quoteUnit(f),p?.monthlyFunding],['每小时资金费',p?.ratePct!=null?p.ratePct+'%':null]]).map(([k,v])=>v!=null&&<Field key={k} label={k}>{show(v)}</Field>)}
@@ -250,6 +295,7 @@ export function Drafts({call,go,trade,visit,edit}:{visit?:(id?:string)=>void;edi
     {notes.map((w:string)=><p className="nt w" key={w}>{w}</p>)}
     {notes.some((w:string)=>w.includes('条件已经满足'))&&<button className="b7 o" disabled={busy} onClick={()=>doAction('notifyNow')}>现在就提醒</button>}
     <p className="nt">{alert?'只提醒，不下单。需保持 MoneyAgent 运行。':'仅模拟 · '+quoteUnit(f)+' 计价。含手续费，滑点按 0.5% 估算，实际损失可能更高。'}</p>
+   </>}
    </Ticket>}
  </aside>;
 }

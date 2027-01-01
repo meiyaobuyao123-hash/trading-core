@@ -71,6 +71,7 @@ function mock(mountTradingShell){
  }
  if(q.has('spot'))draft.fields.market='spot'
  if(!k&&!q.has('single'))Object.assign(draft.preview,{time:new Date(stamp).toISOString(),buyCount:8,sellCount:7})
+ if(q.has('futu'))Object.assign(draft,{executionPlatform:'futu',kind:'order',fields:{symbol:'HK.01810',kind:'single',market:'hk_stock',action:'buy',source:'富途',amount:'8000',limitPrice:'40',stopLossPrice:'38'},preview:{mark:'40',currency:'HKD',amount:'8000',quantity:'200'}})
  if(q.has('edit'))draft.replaces=strategy.id
  if(q.has('stale'))Object.assign(draft,{state:'行情中断',next:'价格已过期，请更新行情。'})
  const events=q.has('empty')?[]:[['alert-001','BTC 条件已满足，没有下单',.5,0],['grid-001','模拟成交 · ETH 买入 0.024',1.2,0],['tr-003','币安行情中断',3,0],['tr-003','币安行情已恢复',2.8,1],['rec-002','模拟成交 · SOL 买入 0.26',26,1],['grid-001','模拟成交 · ETH 卖出 0.024',28,1]].map(([id,msg,h,seen],n)=>({n:n+1,id,msg,stamp:stamp-h*3600000,seen:!!seen,count:n===0?3:1}))
@@ -210,6 +211,7 @@ for(const plat of ['hyperliquid','binance','okx','futu','fund']){
  add('33-'+plat,'33','trade',plat==='futu'||plat==='fund'?open:seq(open,hit('下一步')),['开通交易','取消',plat==='futu'?'尚未接通':plat==='fund'?'没有平台模拟':'打开系统安全窗口'])
 }
 add('34-spot','34','trade&draft&single&spot',null,['平台模拟','现货','确认下单','数量'])
+add('34-futu','34','trade&draft&futu',null,['富途','数量','限价','止损','确认下单','未开通'])
 add('34-fund','34','trade&draft&kind=fund',null,['没有模拟账户','同意协议并申购'])
 for(const [k,msg,action] of [['recorded','已记录','正在核对结果'],['pending','等待成交','改价'],['partial','部分成交','撤销剩余'],['filled','已成交','改止损'],['rejected','被拒绝','修改数量'],['unknown','正在核对结果','查看过程'],['failed','止损没有挂出','停止'],['mismatch','持仓不一致','以平台为准']])
  add('35-'+k,'35','trade&state='+k,start,[msg,action])

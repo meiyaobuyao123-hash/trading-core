@@ -373,9 +373,9 @@ export function PlatformRecords({client,events,go}:{go?:()=>void;client:TradeCli
    {!events&&s.state!=='已结束'&&<>
     {s.program&&['运行中','已暂停'].includes(s.state)&&<button className="b7" disabled={busy} onClick={()=>void control('manage',{strategy:s.id,op:s.state==='运行中'?'pause':'continue'},s.state==='运行中'?'暂停策略并保留止损？':'核对持仓后继续？')}>{s.state==='运行中'?'暂停策略':'继续策略'}</button>}
     {s.blocked&&<><b>需要你处理</b><button className="b7" disabled={busy} onClick={()=>control('manage',{strategy:s.id,op:'retry'},'重试上次未确认的操作？')}>重试</button></>}
-    {(s.mismatch||s.blocked)&&<><p>持仓不一致 · 本机 {s.quantity} · 平台 {s.mismatch?.held??'待核对'}</p>
+    {(s.mismatch||s.blocked)&&<><p className="nt w">持仓不一致 · 本机 {s.quantity} · 平台 {s.mismatch?.held??'待核对'}</p>
      <button className="b7" disabled={busy} onClick={()=>control('manage',{strategy:s.id,op:'adopt',value:s.mismatch?.held},'以平台为准，核对数量并按剩余持仓更新止损？')}>以平台为准</button></>}
-    {s.stop&&Number(s.quantity)>0&&<button className="b7" disabled={busy} onClick={()=>control('manage',{strategy:s.id,op:'changeStop'},'新止损价须在现价和旧止损价之间。')}>改止损</button>}
+    {s.stop&&Number(s.quantity)>0&&!(s.market==='spot'&&s.orders.some((order:any)=>order.purpose==='open'&&order.state==='filled'))&&<button className="b7" disabled={busy} onClick={()=>control('manage',{strategy:s.id,op:'changeStop'},'新止损价须在现价和旧止损价之间。')}>改止损</button>}
     <button className="b7" disabled={busy} onClick={()=>void control('manage',{strategy:s.id,op:'stop'},'停止开仓，保留现有止损？')}>停止</button>
     <button className="b7" disabled={busy} onClick={()=>void control('manage',{strategy:s.id,op:'close'},'撤销开仓挂单，平掉本策略的模拟持仓？')}>停止并平仓</button>
    </>}
@@ -389,22 +389,27 @@ export function PlatformRecords({client,events,go}:{go?:()=>void;client:TradeCli
   const failed=['expired','rejected'].includes(r.state)
   const category=({open:'开仓',cancel:'撤单',protect:'止损',reduce:'减仓'} as Record<string,string>)[r.purpose]
   return <article className="c7 cf order74" key={r.id}>
-   <div className="cfh"><Mark id={s.platform}/><div className="co"><b className="b6">{s.symbol} {category}</b><span className="f12 su">{sources[s.platform as Platform].name} · {r.side==='sell'?'卖出':r.side==='buy'?'买入':category}</span></div>
+   <div className="cfh"><Mark id={s.platform}/><div className="co"><b className="b6">{s.symbol} {r.purpose==='open'&&r.side?(r.side==='sell'?'卖出':'买入'):category}</b><span className="f12 su">{sources[s.platform as Platform].name} · {r.side==='sell'?'卖出':r.side==='buy'?'买入':category}</span></div>
     <span className={'t7 '+(failed?'r':unknown?'a':r.state==='filled'?'g':'u')}>{labels[r.state]??'待核对'}</span></div>
    <div className="cfb">
     {unknown?<ol className="pg7"><li className="ok"><i/>已记录委托</li><li className="go"><i/>正在核对结果</li></ol>:
      <dl><Field label="委托价">{r.price}</Field>
-      {canCancel&&<Field label="现价">{s.mark}</Field>}
-      {r.state==='partial'&&<Field label="止损">{s.stop??'待核对'}</Field>}<Field label="已成交">{r.filled}{r.qty?' / '+r.qty:''}</Field>
+       {canCancel&&<Field label="现价">{s.mark}</Field>}
+      {canCancel&&r.state==='pending'&&Number(s.mark)>0&&Number(r.price)>0&&<Field label="价差">{(100*Math.abs(Number(r.price)/Number(s.mark)-1)).toFixed(2)}%</Field>}
+      {r.state==='partial'&&<><Field label="止损">{s.protections?s.stop:'待核对'}</Field>
+       {Number(r.qty)>Number(r.filled)&&<Field label="剩余">{String(Number((Number(r.qty)-Number(r.filled)).toPrecision(12)))}</Field>}</>}<Field label="已成交">{r.filled}{r.qty?' / '+r.qty:''}</Field>
       {Number(r.filled)>0&&<Field label="成交均价">{r.average}</Field>}
       <Field label="手续费">{r.fee} {s.platform==='hyperliquid'?'USDC':'USDT'}{r.baseFee&&'（已折算，实际扣 '+r.baseFee+' '+s.symbol+'）'}</Field></dl>}
-    {failed&&<p className="nt r">{r.purpose==='protect'?'止损没有挂出，请立即核对持仓和保护状态。':receiptHelp[r.state]}</p>}
+     {failed&&<p className="nt r">{r.purpose==='protect'?'止损没有挂出。'+(archived(s)&&Number(s.quantity)===0?'本策略已结束，请核对成交记录。':'请立即核对持仓和保护状态。'):receiptHelp[r.state]}</p>}
     {r.state==='filled'&&r.purpose==='open'&&!!s.protections&&<p className="nt">已成交，止损已挂出</p>}
     {unknown&&<p className="nt w">先向平台核实结果，不能重复提交。</p>}
+    {(canCancel||live&&r.state==='filled'&&r.purpose==='open'&&s.market==='spot'||failed&&go&&r.purpose==='open')&&<footer className="fx actions74">
     {canCancel&&r.state==='pending'&&r.price&&go&&<button className="b7" disabled={busy} onClick={()=>control('manage',{strategy:s.id,op:'cancel',value:r.id},'改价须先撤单。请等待平台确认撤销，核对成交后，在对话中按新价格重新起草。')}>改价</button>}
+    {live&&r.state==='filled'&&r.purpose==='open'&&s.market==='spot'&&Number(s.quantity)>0&&s.stop&&<button className="b7" disabled={busy} onClick={()=>control('manage',{strategy:s.id,op:'changeStop'},'新止损价须在现价和旧止损价之间。')}>改止损</button>}
     {live&&r.state==='filled'&&r.purpose==='open'&&s.market==='spot'&&Number(s.quantity)>0&&<button className="b7 d" disabled={busy} onClick={()=>control('manage',{strategy:s.id,op:'close'},'卖出本策略剩余现货持仓并停止策略？')}>卖出</button>}
     {canCancel&&<button className="b7 d" disabled={busy} onClick={cancelled}>{r.state==='partial'?'撤销剩余':'撤单'}</button>}
     {failed&&go&&r.purpose==='open'&&<button className="b7 o" onClick={go}>修改数量，重新起草</button>}
+    </footer>}
     <details><summary>查看过程</summary><span className="f12 su">{new Date(r.at).toLocaleString('zh-CN')} · {labels[r.state]}</span></details>
    </div>
   </article>

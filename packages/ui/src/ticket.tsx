@@ -8,7 +8,7 @@ export function Code({symbol}:{symbol:string}){
 }
 export function Field({label,origin,children}:{label:string;origin?:string;children:React.ReactNode}){
  if(children==null||children==='')return null
- const type=origin==='用户原话'||origin==='你设定'?'你设定':origin
+ const type=origin==='用户原话'||origin==='你设定'?'你设定':origin==='默认值'?'默认':origin
  return <div className="kv7"><dt>{label}</dt><dd className="fx">{children}
  {type&&<span className={'t7 '+(type==='你设定'?'u':type==='AI 建议'?'a':'')}>{type}</span>}</dd></div>
 }
@@ -20,15 +20,15 @@ export function PriceStrip({levels}:{levels:[string,unknown][]}){
   {marks.map(({label,left},i)=><rect key={i} x={2.64*left+1} width="4" rx="2" height="30" y={2} fill={/止损|强平/.test(label)?'#FF877E':/上限|止盈/.test(label)?'#46D8AA':'#75A4FF'}/>)}
  </svg><div className="sb f12">{marks.map(({label,n},i)=><span key={i}>{label} {displayNumber(n,'price')}</span>)}</div></>
 }
-export function Ticket({symbol,title,detail,badge,children,action,disabled,busy,discard,edit,accept,demo=false}:{
- symbol:string;title:string;detail:string;badge:string;children:React.ReactNode;action:string;disabled?:boolean;busy?:boolean;discard?:()=>void;edit?:()=>void;accept:()=>void;demo?:boolean
+export function Ticket({symbol,title,detail,badge,children,action,disabled,busy,discard,edit,accept,cancelText,demo=false}:{
+ cancelText?:string;symbol:string;title:string;detail:string;badge:string;children:React.ReactNode;action:string;disabled?:boolean;busy?:boolean;discard?:()=>void;edit?:()=>void;accept:()=>void;demo?:boolean
 }){
  return <section className={'c7 cf'+(demo?' trade15-card':'')}>
   <div className="cfh"><Code symbol={symbol}/><div className="co"><h2 className="f18 b6">{title}</h2><span className="f13 su">{detail}</span></div>
   <span className={'t7 '+(demo?'u':'g')}>{badge}</span></div>
   <div className="cfb">{children}</div>
   <footer className="cff">
-   {discard&&<button disabled={busy} className="b7 g" onClick={discard}>放弃</button>}
+   {discard&&<button disabled={busy} className="b7 g" onClick={discard}>{cancelText??'放弃'}</button>}
    {edit&&<button disabled={busy} className="b7" onClick={edit}>修改</button>}
    <button className="b7 p" disabled={busy||disabled} onClick={accept}>{action}</button>
   </footer>
