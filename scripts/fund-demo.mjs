@@ -2,7 +2,7 @@
 import {createServer} from 'node:http'
 import assert from 'node:assert/strict'
 const orders=new Map(),agreements=new Map(),calls=[]
-let cash=500,shares=20
+let cash=500,shares=20,nextFault
 const server=createServer(async(req,res)=>{
  const answer=(data,code=0)=>{res.setHeader('Content-Type','application/json');res.end(JSON.stringify({code,data}))}
  try{
@@ -12,6 +12,13 @@ const server=createServer(async(req,res)=>{
   const body=JSON.parse(Buffer.concat(chunks).toString()||'{}')
   const path=req.url
   calls.push(path)
+  const fail=nextFault?.path===path?nextFault.mode:null
+  if(fail)nextFault=undefined
+  if(fail==='before')return req.socket.destroy()
+  if(fail==='throttle'||fail==='expired'){
+   res.statusCode=fail==='throttle'?429:401
+   return answer({},res.statusCode)
+  }
   if(path==='/openapi/record/trade'){
    assert.ok(body.agreements.length&&['BUY','REDEEM'].includes(body.sourceType))
    const agreementRecordId=String(calls.length)
@@ -41,6 +48,7 @@ const server=createServer(async(req,res)=>{
    if(buy)cash-=n;else shares-=n
    const appSheetSerialNo=String(6001+orders.size)
    orders.set(appSheetSerialNo,{appSheetSerialNo,transactionAccountId:'123',fundCode:body.fundCode,cancelFlag:'0',feeSource:source,businessCode:buy?'022':'023',n})
+   if(fail==='after')return req.socket.destroy()
    return answer({appSheetSerialNo})
   }
   if(path==='/openapi/order/v2/ai/detail')return answer(orders.get(body.appSheetSerialNo))
@@ -51,11 +59,15 @@ const server=createServer(async(req,res)=>{
    assert.equal(body.refundSource,row.businessCode==='022'&&row.feeSource==='0'?'1':'0')
    row.cancelFlag='1'
    if(row.businessCode==='022')cash+=row.n;else shares+=row.n
+   if(fail==='after')return req.socket.destroy()
    return answer({confirmFlag:'1'})
   }
   answer({},404)
  }catch{answer({},422)}
 })
 server.listen(0,'127.0.0.1',()=>process.send({port:server.address().port}))
-process.on('message',()=>process.send({calls,cash,shares}))
+process.on('message',message=>{
+ if(message?.mode)nextFault=message
+ process.send({calls,cash,shares})
+})
 process.on('disconnect',()=>{server.close();process.exit()})

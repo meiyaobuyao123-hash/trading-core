@@ -7,7 +7,7 @@ const names={2201:'Trd_GetOrderList',2202:'Trd_PlaceOrder',2205:'Trd_ModifyOrder
 const {privateKey,publicKey}=generateKeyPairSync('rsa',{modulusLength:1024})
 const key=Buffer.from(randomBytes(8).toString('hex')),iv=Buffer.from(randomBytes(8).toString('hex'))
 const list=[]
-let inventory=8,cash=5000,seq=0
+let inventory=8,cash=5000,seq=0,nextDrop
 const server=createServer(socket=>{
  let input=Buffer.alloc(0),active=false
  socket.on('error',()=>{})
@@ -44,6 +44,7 @@ const server=createServer(socket=>{
      assert.equal(req.packetID.serialNo,seq)
      assert.equal(req.packetID.connID,'71')
      assert.equal(req.orderType,1)
+     if(nextDrop==='before'){nextDrop=undefined;return socket.destroy()}
      const orderID=String(5000+list.length)
      const {trdSide,orderType,qty,code,price,remark}=req
      const buy=trdSide===1
@@ -54,6 +55,7 @@ const server=createServer(socket=>{
       cash+=(buy?-1:1)*fillQty*100
       inventory+=(buy?1:-1)*fillQty
       list.push({orderID,orderIDEx:orderID,code,name:'Example',trdSide,orderType,qty,price,remark,orderStatus,fillQty,fillAvgPrice:fillQty?100:0,createTime:'2026-12-18 10:10:01',updateTime:'2026-12-18 10:10:01'})
+      if(nextDrop==='after'){nextDrop=undefined;return socket.destroy()}
       Object.assign(state,{orderID,orderIDEx:orderID})
      }
     }else if(op===2205){
@@ -73,5 +75,8 @@ const server=createServer(socket=>{
  })
 })
 server.listen(0,'127.0.0.1',()=>process.send({port:server.address().port,fixture:[...privateKey.export({type:'pkcs1',format:'der'})]}))
-process.on('message',()=>process.send({cash,inventory,count:list.length}))
+process.on('message',message=>{
+ if(message?.drop)nextDrop=message.drop
+ process.send({cash,inventory,count:list.length})
+})
 process.on('disconnect',()=>{server.close();process.exit()})

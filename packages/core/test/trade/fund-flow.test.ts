@@ -34,7 +34,7 @@ it('fund HTTP accepts verified agreement, account case, single cancellation and 
  const s=fork(new URL('../../../../scripts/fund-demo.mjs',import.meta.url),[],{env:{},silent:true,execArgv:[]})
  try{
   const [{port}]=await once(s,'message')
-  const receipt=async()=>{const done=once(s,'message');s.send('view');return (await done)[0]}
+  const receipt=async(command:'view'|{path:string;mode:string}='view')=>{const done=once(s,'message');s.send(command);return (await done)[0]}
   const exec=async(kind:'subscribe'|'redeem'|'revoke',amount:string,mode:'0'|'1',serial?:string)=>{
    const hash='a'.repeat(64)
    const f=new Fund({time:Date.now} as any,Buffer.from('demo-fund'),{kind,amount,hash,mode,serial,
@@ -49,8 +49,7 @@ it('fund HTTP accepts verified agreement, account case, single cancellation and 
    const send=()=>f.place(grant,row,AbortSignal.timeout(3000))
    try{
     await f.preflight()
-    const r=await send()
-    await expect(send()).rejects.toThrow()
+    const r=await send().finally(async()=>{await expect(send()).rejects.toThrow('必须逐笔确认')})
     return r.external
    }finally{f.destroy()}
   }
@@ -66,5 +65,19 @@ it('fund HTTP accepts verified agreement, account case, single cancellation and 
   const r=await receipt()
   expect(r.shares).toBe(20)
   expect(r.calls.filter((x:string)=>x.endsWith('/revoke'))).toHaveLength(2)
+  await expect(exec('subscribe','501','0')).rejects.toThrow(/不能自动重试/)
+  expect((await receipt()).cash).toBe(500)
+  for(const [kind,path] of [['subscribe','/openapi/ai/buy'],['redeem','/openapi/ai/redemption/v2/redeem'],['revoke','/openapi/ai/revoke']] as const){
+   for(const mode of ['before','after','throttle','expired']){
+    const serial=kind==='revoke'?await exec('subscribe','10','0'):undefined
+    const before=await receipt({path,mode})
+    await expect(exec(kind,'10','0',serial)).rejects.toThrow()
+    const after=await receipt()
+    expect(after.calls.slice(before.calls.length).filter((x:string)=>x===path)).toHaveLength(1)
+    const change=mode==='after'?10:0
+    expect(after.cash).toEqual(before.cash+(kind==='revoke'?change:kind==='subscribe'?-change:0))
+    expect(after.shares).toEqual(before.shares-(kind==='redeem'?change:0))
+   }
+  }
  }finally{s.kill()}
 })

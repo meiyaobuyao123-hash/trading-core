@@ -8,7 +8,7 @@ export type Program={kind:'grid'|'recurring'|'dca'|'twap'|'trailing'|'rule';size
  low?:string;high?:string;geo?:boolean;take?:number;step?:number;firstSize?:string;
  trail?:number;distance?:number;activation?:number;terms?:{above?:boolean;price?:number;time?:number}[];any?:boolean}
 export type Cursor={index:number;next:number;lastPrice?:string;best?:string;latched?:boolean;level?:number;finished?:boolean}
-export type Tick={id:string;rev:number;symbol:string;program:Program;cursor:Cursor;at:number;side:'buy'|'sell';
+export type Tick={id:string;rev:number;limitOnly?:true;symbol:string;program:Program;cursor:Cursor;at:number;side:'buy'|'sell';
  price:string;step:string;tick:string;minimum:string;qty:string;stop:string;first?:string;mean?:string;leverage:number;used:string}
 export type Move={state:Cursor;order?:Intent;tighten?:string;exit?:boolean}
 const positive=(n:number)=>{ensure(Number.isFinite(n)&&n>0,'需要明确的正数');return new D(n)}
@@ -121,7 +121,7 @@ export function advance(t:Tick):Move{
  const units=(action==='open'?D.min(cap,size).div(price):D.min(qty,size.div(price))).div(t.step).floor().mul(t.step)
  if(units.lte(0)||units.mul(price).lt(t.minimum))return state
  const order:Intent={strategy:t.id,version:t.rev,symbol:t.symbol,side:buy?'buy':'sell',purpose:action,round:c.index,attempt:0,level,
-  orderType:'market',tif:'IOC',qty:units.toFixed(),price:price.toFixed()}
+  orderType:t.limitOnly?'limit':'market',tif:t.limitOnly?'GTC':'IOC',qty:units.toFixed(),price:price.toFixed()}
  c.index++
  if((p.kind==='recurring'||p.kind==='twap'||p.kind==='rule')&&c.index>=p.count)c.finished=true
  return {state:c,order}
