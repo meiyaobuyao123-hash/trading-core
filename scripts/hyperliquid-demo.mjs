@@ -111,7 +111,11 @@ createInterface({input:process.stdin}).on('line',l=>{
  if(p.op==='pressure')pressure=p.enabled
  if(p.op==='dropStop')for(const x of stops())x.status='canceled'
  if(p.op==='manualCancel')for(const x of live())if(!x.order.isTrigger)x.status='canceled'
- if(p.op==='trigger')for(const x of stops())fill(x,new D(x.order.triggerPx).sub('0.1').toFixed())
+ if(p.op==='trigger')for(const x of stops()){
+  const buy=x.order.side==='B'
+  const price=new D(p.px??new D(x.order.triggerPx).add(buy?'0.1':'-0.1'))
+  if(buy?price.gte(x.order.triggerPx)&&price.lte(x.order.limitPx):price.lte(x.order.triggerPx)&&price.gte(x.order.limitPx))fill(x,price.toFixed())
+ }
  if(p.op==='price')spotPrice=p.px
  const count=coin=>fills.filter(x=>x.coin===coin).length
  answer({events,positions:{ETHUSDT:+pos},open:live().filter(x=>!x.order.isTrigger&&x.order.coin===perp).length,protected:stops().map(x=>x.order.origSz),trades:count(perp),

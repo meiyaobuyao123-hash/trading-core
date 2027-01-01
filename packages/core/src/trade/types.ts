@@ -31,7 +31,8 @@ export interface Venue {
  position(g:Grant):Promise<string>
  isolate?(g:Grant):Promise<void>
  leverage?(g:Grant,nonce:number):Promise<void>
- inventory?(g:Grant):Promise<string[]>
+ recentExit?(g:Grant,qty:string,since:number):Promise<{avg:string;fee:string;liquidated:boolean}|undefined>
+ inventory?(g:Grant):Promise<(string|{ref:string})[]>
  cancelOrphan?(g:Grant,id:string):Promise<void>
 }
 export const group=(g:Grant):Group=>g.market==='spot'||g.market==='perp'?'crypto':g.market
@@ -63,7 +64,7 @@ export function validateGrant(g:Grant,now:number){
  else if(g.platform==='fund')ensure(g.market==='fund'&&g.environment==='live'&&['subscribe','redeem','revoke'].includes(g.kind),'基金需要逐笔确认')
  else ensure(['single','grid','recurring','trailing','add','twap','order','dca','rule'].includes(g.kind)&&['spot','perp'].includes(g.market),'不支持的市场')
  ensure(g.market==='perp'||g.side==='buy'||!g.purpose.includes('open'),'不允许做空')
- if(g.market!=='fund'&&g.purpose.includes('open')){number(g.stop);ensure(g.purpose.includes('protect')&&g.purpose.includes('reduce'),'必须包含止损和减仓授权')}
+ if(g.market!=='fund'&&g.purpose.includes('open')){if(g.market!=='spot'||g.stop!==undefined)number(g.stop);ensure(g.purpose.includes('protect')&&g.purpose.includes('reduce'),'必须包含止损和减仓授权')}
 }
 export function identifiers(g:Grant,i:Intent){
  const digest=createHash('sha256').update(JSON.stringify([g.environment,g.platform,g.account,g.strategy,i.purpose,i.level,i.round,i.attempt])).digest('hex')

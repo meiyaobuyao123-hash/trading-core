@@ -630,3 +630,16 @@ body,h1,h2,h3,p,ol{margin:0}
 .tc-shell .trade15 .dot15.on{background:#058453}
 .tc-shell .trade15-card .levels15{display:flex;justify-content:space-between;gap:12px;padding:10px 14px;background:#f3f6fb;border-radius:12px}
 .tc-shell .trade15-card dd{margin:0;overflow-wrap:anywhere}
+.tc-shell .trade15 dialog.decision33[open],dialog.decision33[open]{display:flex;flex-direction:column;width:min(440px,92vw);padding:0;background:#fff;border-radius:20px;border:0;color:#1c1d21;max-height:86vh;overflow:auto;box-shadow:0 1px 2px #0109230d}
+dialog.decision33::backdrop{background:#10182859}
+.tc-shell .trade15 .decision33 h2{font-size:18px;margin:0;font-weight:600}
+.tc-shell .trade15 .decision33 p{margin:0;font-size:14px;color:#5a5f6a}
+dialog.decision33 .cff{display:flex;gap:8px;padding:18px 22px}
+.tc-shell .trade15 .decision33 .op{display:flex;gap:10px;align-items:center;width:100%;text-align:left;border:1px solid #edeff3;border-radius:12px;padding:14px;background:white;margin:0;height:auto}
+.tc-shell .trade15 .decision33 .op.on{border-color:#1a56f0;background:#f5f8ff}
+.decision33 .op i{width:14px;height:14px;box-sizing:border-box;border-radius:50%;border:1px solid #afb6c4}
+.decision33 .op.on i{border:4px solid #1a56f0}
+.decision33 .co{display:grid;gap:4px}
+.tc-shell .trade15 .decision33 .b7,dialog.decision33 .b7{border-radius:99px;border:0;padding:0 18px;min-height:36px;background:#e9ebef;color:#1c1d21;font-size:14px;font-weight:500;margin:0}
+.tc-shell .trade15 .decision33 .b7.p{background:#1a56f0;color:#fff}
+.tc-shell .trade15 .decision33 .b7.d,dialog.decision33 .b7.d{background:#fcedec;color:#c22f2a}

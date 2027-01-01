@@ -1,3 +1,4 @@
+import {exitSummary,ReversedPosition} from './exit.js'
 import {createHash} from 'node:crypto'
 import D from 'decimal.js'
 import {ensure} from '../../market/metrics.js'
@@ -30,8 +31,8 @@ export function hyperliquidChannel(input:Record<string,string>,db:Ledger,transpo
   if(ans.status===401||ans.status===403)throw new AccountUnavailable()
   return ans
  }
- async function info(type:'spotMetaAndAssetCtxs'|'metaAndAssetCtxs'|'clearinghouseState'|'spotClearinghouseState'|'l2Book',coin?:string){
-  const req=type==='l2Book'?{type,coin}:type.endsWith('State')?{type,user:owner}:{type}
+ async function info(type:'spotMetaAndAssetCtxs'|'metaAndAssetCtxs'|'clearinghouseState'|'spotClearinghouseState'|'l2Book'|'userFills',coin?:string){
+  const req=type==='l2Book'?{type,coin}:type.endsWith('State')||type==='userFills'?{type,user:owner}:{type}
   const r=await wire({url:route('https://api.hyperliquid-testnet.xyz','/info','POST',['POST /info']),method:'POST',
    headers:{'Content-Type':'application/json'},body:JSON.stringify(req)},AbortSignal.timeout(5000))
   ensure(r.status===200,'平台请求失败')
@@ -77,7 +78,7 @@ export function hyperliquidChannel(input:Record<string,string>,db:Ledger,transpo
   const c=new Hyperliquid({time:Date.now,target:id=>{const r=trials.get(id)??db.find(id);ensure(r);return r},
    position:async h=>{
     const p=new D((await balance()).qty)
-    ensure(spot||(h.side==='buy'?p.gte(0):p.lte(0)),'持仓方向不符')
+    ensure(p.isFinite());if(!spot&&(h.side==='buy'?p.lt(0):p.gt(0)))throw new ReversedPosition(p.abs().toFixed())
     return p.abs().toFixed()
    },snapshot:async h=>{
     const [fresh,book,w]=await Promise.all([resolve(h),info('l2Book',m.coin),balance()])
@@ -104,6 +105,12 @@ export function hyperliquidChannel(input:Record<string,string>,db:Ledger,transpo
  const api:Venue={
   snapshot:async g=>(await resolveVenue(g)).snapshot(g),position:async g=>(await resolveVenue(g)).position(g),
   place:async(g,r,s)=>(await resolveVenue(g)).place(g,r,s),lookup:async(g,r)=>(await resolveVenue(g)).lookup(g,r),
+  recentExit:async(g,qty,since)=>{
+   const rows=await info('userFills')
+   const fills=rows.filter((f:any)=>f.coin===g.symbol&&f.side===(g.side==='buy'?'A':'B')&&/Close|Liquidat/i.test(f.dir))
+   return exitSummary(fills.map((f:any)=>({at:f.time,qty:f.sz,price:f.px,fee:f.fee,
+    liquidated:!!f.liquidation||/Liquidat/i.test(f.dir)})),qty,since)
+  },
   leverage:async(g,n)=>(await resolveVenue(g)).leverage(g,n)
  }
  const channel:Channel={...identity,api,destroy(){key.fill(0);for(const p of cache.values())void p.then(x=>x.c.destroy(),()=>{});cache.clear()}}

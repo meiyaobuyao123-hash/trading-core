@@ -88,7 +88,14 @@ export class Hyperliquid extends BoundVenue{
   const sl=i.purpose==='protect'
   ensure(!sl||!spot,'现货止损由本机监控')
   ensure(validPrice(i.price,this.pair.szDecimals,spot)&&number(i.qty).dp()<=this.pair.szDecimals,'精度错误')
-  const order={a:this.asset,b:i.side==='buy',p:number(i.price).toFixed(),s:number(i.qty).toFixed(),r:!spot&&i.purpose!=='open',
+  // Trigger and execution bound are distinct. Round inward to respect the maximum slippage.
+  const trigger=number(i.price)
+  const rounding=i.side==='buy'?D.ROUND_FLOOR:D.ROUND_CEIL
+  const bound=trigger.mul(i.side==='buy'?'1.10':'0.90')
+  const worst=bound.toDP(Math.max(0,Math.min(6-this.pair.szDecimals,4-bound.e)),rounding)
+  const price=sl?worst.toFixed():trigger.toFixed()
+  ensure(validPrice(price,this.pair.szDecimals,spot),'止损价格精度错误')
+  const order={a:this.asset,b:i.side==='buy',p:price,s:number(i.qty).toFixed(),r:!spot&&i.purpose!=='open',
    t:sl?{trigger:{isMarket:true,triggerPx:number(i.price).toFixed(),tpsl:'sl'}}:{limit:{tif:resting(g,i)?'Gtc':'Ioc'}},c:row.cloid}
   const r=await this.exchange({type:'order',orders:[order],grouping:'na'},row.nonce,signal)
   const state=r.response?.data?.statuses?.[0]

@@ -1,3 +1,4 @@
+import {exitSummary,ReversedPosition} from './exit.js'
 import {createHash} from 'node:crypto'
 import D from 'decimal.js'
 import {ensure} from '../../market/metrics.js'
@@ -67,7 +68,7 @@ export function futuresChannel(input:Record<string,string>,db:Ledger,wire:Wire=d
     const x=await c.request('GET','/fapi/v3/positionRisk',{symbol:pair},undefined,true)
     ensure(Array.isArray(x)&&x.every(r=>r.symbol===pair&&r.positionSide==='BOTH')&&x.length<=1,'持仓模式不匹配')
     const n=new D(x[0]?.positionAmt??'0')
-    ensure(n.isFinite()&&(grant.side==='buy'?n.gte(0):n.lte(0)),'持仓方向不匹配')
+    ensure(n.isFinite());if(grant.side==='buy'?n.lt(0):n.gt(0))throw new ReversedPosition(n.abs().toFixed())
     return n.abs().toFixed()
    },
    snapshot:async grant=>{
@@ -103,12 +104,33 @@ export function futuresChannel(input:Record<string,string>,db:Ledger,wire:Wire=d
    return c.client.place(g,row,s)
   },
   lookup:async(g,row)=>g.market==='spot'?spot.api.lookup(g,row):(await client(g)).client.lookup(g,row),
+  recentExit:async(g,qty,since)=>{
+   const {client:c,info}=await client(g),symbol=info.symbol
+   const fills=await c.request('GET','/fapi/v1/userTrades',{symbol},undefined,true)
+   const matches=fills.filter((f:any)=>f.symbol===symbol&&f.side===(g.side==='buy'?'SELL':'BUY')&&f.time>=since)
+   const ids=new Set<string>()
+   for(const f of matches){
+    const oid=String(f.orderId)
+    if(ids.has(oid))continue
+    if(ids.size>=10||!/^\d+$/.test(oid))return
+    const order=await c.request('GET','/fapi/v1/order',{symbol,orderId:oid},undefined,true)
+    ids.add(oid)
+    for(const item of matches)if(String(item.orderId)===oid)item.exitRef=order?.clientOrderId
+   }
+   return exitSummary(matches.map((f:any)=>({at:f.time,qty:f.qty,price:f.price,fee:f.commission,
+    liquidated:/^(autoclose-|adl_autoclose)/.test(f.exitRef)})),qty,since)
+  },
   inventory:async g=>{
    if(g.market==='spot')return []
    const {client:c,info}=await client(g)
    const data=await Promise.all(['openOrders','openAlgoOrders'].map(name=>c.request('GET','/fapi/v1/'+name,{symbol:info.symbol},undefined,true)))
    ensure(data.every(Array.isArray))
-   return [...data[0].map((v:any)=>v.clientOrderId),...data[1].map((v:any)=>v.clientAlgoId)].filter(x=>typeof x==='string'&&!trialOrders.has(x))
+   return [...data[0],...data[1]].flatMap((v:any)=>{
+    const id=v.clientAlgoId??v.clientOrderId
+    if(typeof id!=='string'||trialOrders.has(id))return []
+    const opening=!v.clientAlgoId&&v.type==='LIMIT'&&v.reduceOnly===false&&!v.closePosition&&v.side===g.side.toUpperCase()
+    return [opening?id:{ref:id}]
+   })
   },
   cancelOrphan:async(g,id)=>{
    const {client:c,info}=await client(g)

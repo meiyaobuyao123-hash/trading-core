@@ -1,3 +1,4 @@
+import {exitSummary,ReversedPosition} from './exit.js'
 import {createHash} from 'node:crypto'
 import D from 'decimal.js'
 import {ensure} from '../../market/metrics.js'
@@ -56,7 +57,7 @@ export function okxChannel(input:Record<string,string>,db:Ledger,transport:Wire)
     const rows=await c.request('GET','/api/v5/account/positions',{instId},undefined,undefined,true)
     ensure(rows.length<=1&&rows.every((r:any)=>r.instId===instId&&r.posSide==='net'&&r.mgnMode==='isolated'),'持仓模式不匹配')
     const q=new D(rows[0]?.pos??0)
-    ensure(q.isFinite()&&(g.side==='buy'?q.gte(0):q.lte(0)),'持仓方向不匹配')
+    ensure(q.isFinite());if(g.side==='buy'?q.lt(0):q.gt(0))throw new ReversedPosition(q.abs().mul(ct).toFixed())
     return q.abs().mul(ct).toFixed()
    },
    snapshot:async()=>{
@@ -69,7 +70,7 @@ export function okxChannel(input:Record<string,string>,db:Ledger,transport:Wire)
      volume:number(t.volCcy24h).mul(perp?px:1).toFixed()}
    }
   },{symbol:instId,live:false,api,secret:Buffer.from(seed),pass,ctVal:ct.toFixed(),min:meta.minSz,lot:meta.lotSz,ipBound:false,lastUse:0},wire)
-  try{await c.verify();return {c,at,min}}catch(e){c.destroy();throw e}
+  try{await c.verify();return {c,at,min,ct,instId}}catch(e){c.destroy();throw e}
  }
  async function client(g:Grant){
   ensure(g.platform==='okx'&&g.environment==='demo'&&g.account===identity.account&&['spot','perp'].includes(g.market)&&/^[A-Z0-9]{1,22}$/.test(g.symbol))
@@ -87,6 +88,19 @@ export function okxChannel(input:Record<string,string>,db:Ledger,transport:Wire)
  const venue:Venue={
   snapshot:async g=>(await client(g)).c.snapshot(g),
   position:async g=>(await client(g)).c.position(g),
+  recentExit:async(g,qty,since)=>{
+   const {c,ct,instId}=await client(g)
+   const rows=await c.request('GET','/api/v5/trade/fills',{instType:'SWAP',instId},undefined,undefined,true)
+   const out=[]
+   for(const f of rows){
+    if(f.instId!==instId||f.side===g.side||Number(f.ts)<since)continue
+    if(out.length>=10)return
+    const order=await c.request('GET','/api/v5/trade/order',{instId,ordId:String(f.ordId)},undefined,undefined,true)
+    out.push({at:Number(f.fillTime||f.ts),qty:number(f.fillSz).mul(ct).toFixed(),price:f.fillPx,fee:f.fee,
+     liquidated:['full_liquidation','partial_liquidation','adl','liquidation'].includes(order?.category)})
+   }
+   return exitSummary(out,qty,since)
+  },
   isolate:async g=>(await client(g)).c.isolate(g),
   lookup:async(g,r)=>(await client(g)).c.lookup(g,r),
   place:async(g,r,s)=>{

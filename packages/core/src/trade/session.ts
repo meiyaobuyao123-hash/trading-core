@@ -26,17 +26,24 @@ export class Session{
  readonly scheduler:Scheduler
  private polling=false
  private checked=0
- private stale=true
+ private stale=true // clock / restore only, never the result of another venue's reconciliation
+ private failed=new Set<string>()
+ private scope(g:Grant){return [binding(g),g.market,g.symbol].join('/')}
+ private ready(g:Grant){
+  const k=this.scope(g)
+  if(this.failed.has(k))throw Error(({binance:'币安',okx:'欧易',hyperliquid:'链上平台',futu:'富途',fund:'基金'})[g.platform]+'该标的尚未核对，请检查连接或持仓')
+  return this.channels.has(binding(g))
+ }
  private next=0
  private unavailable=new Set<string>()
  constructor(private db:Ledger,private live:boolean,private notify:(ref:string,message:string)=>void,private demo=false){
   this.broker=new TradeBroker(db,{
    time:Date.now,active:()=>this.licence.state()==='ACTIVE'&&!this.stale,
-   enabled:g=>this.channels.has(binding(g)),
+   enabled:g=>this.ready(g),
    venue:g=>{const c=this.channels.get(binding(g));ensure(c,'尚未开通');return c.api},
    notify,wait:ms=>new Promise(r=>setTimeout(r,ms))
   },live)
-  this.scheduler=new Scheduler(db,this.broker,g=>this.channels.get(binding(g))?.api,g=>this.valid(g.platform)&&!this.stale&&!db.get('stop/'+binding(g)),notify)
+  this.scheduler=new Scheduler(db,this.broker,g=>this.channels.get(binding(g))?.api,g=>this.valid(g.platform)&&!this.stale&&!this.failed.has(this.scope(g))&&!db.get('stop/'+binding(g)),notify)
  }
  // Only a verified adapter on the separate credential pipe can install a binding.
  begin(channel:Channel,port:TrialPort){
@@ -57,24 +64,29 @@ export class Session{
   ensure(!this.channels.has(k),'重复绑定')
   this.trials.delete(k);this.channels.set(k,channel);this.stale=true
  }
+ async verifyFor(g:Grant){
+  if(this.polling)throw Error('正在核对订单，请稍后确认')
+  await this.poll(true)
+  ensure(this.ready(g)&&!this.stale&&!this.db.get('review/'+this.scope(g)),'请先核对该标的的持仓')
+ }
  async poll(force=false){
   const now=Date.now()
   if(this.polling)return false
   if(now-this.checked>45000||now<this.checked)this.stale=true
-  if(!force&&!this.stale&&now<this.next)return true
+  if(!force&&!this.stale&&now<this.next)return this.failed.size===0
   this.polling=true
   let pending=false,ok=true
   try{
-   const jobs:Promise<void>[]=[]
+   const jobs:Promise<void>[]=[],failed=new Set<string>()
    for(const g of this.db.active()){
     if(!this.channels.has(binding(g)))continue
     if(this.db.get('local/'+g.strategy)||this.db.rows(g.strategy).some(x=>!closed(x.response.state)))pending=true
     const id=g.strategy
     jobs.push(this.broker.reconcile(id).then(result=>{
-     if(!result)ok=false
+     if(!result){ok=false;failed.add(this.scope(g))}
      else this.unavailable.delete(id)
     },error=>{
-     ok=false
+     ok=false;failed.add(this.scope(g))
      if(error instanceof AccountUnavailable){
       if(!this.unavailable.has(id))this.notify(id,'需要你处理：平台拒绝验证。已暂停开仓，请查看记录并核对平台持仓、挂单和保护单')
       this.unavailable.add(id)
@@ -82,14 +94,14 @@ export class Session{
     }))
    }
    await Promise.all(jobs)
-   this.checked=Date.now();this.next=this.checked+(pending?2000:30000);this.stale=!ok;return ok
+   this.checked=Date.now();this.next=this.checked+(this.db.active().some(h=>this.db.rows(h.strategy).some(o=>o.response.state==='unknown'))?1000:pending?2000:30000);this.failed=failed;this.stale=false;return ok
   }finally{this.polling=false}
  }
  // Called exclusively by the intent dispatcher. There is no command selector here.
  async intent(x:Intent){
   if(this.stale||Date.now()-this.checked>45000)await this.poll(true)
   const result=await this.broker.submit(x)
-  if(result.state==='unknown')void this.broker.recover(x.strategy).catch(()=>{this.stale=true})
+  if(result.state==='unknown')void this.broker.recover(x.strategy).catch(()=>{this.failed.add(this.scope(this.db.getGrant(x.strategy).g))})
   this.next=0
   return result
  }
@@ -154,7 +166,7 @@ export class Session{
      shape(m,'op strategy')
      return this.scheduler.manage(m.strategy,m.op)
     }
-    const p=x.value as {op:'stop'|'close'|'cancel'|'changeStop';strategy:string;value?:string}
+    const p=x.value as {op:'stop'|'close'|'cancel'|'changeStop'|'adopt'|'retry';strategy:string;value?:string}
     shape(p,'op strategy value')
     return this.broker.manage(p.strategy,p.op,p.value)
    }
@@ -162,6 +174,9 @@ export class Session{
    case 'resume':ensure(this.valid()&&await this.poll(true),'请先核对');this.db.set('halt',false);return true
    case 'history':return {budget:this.demoBudget(),unverified:this.unavailable.size>0,halt:this.db.get('halt')===true,strategies:this.db.grants().reverse().slice(0,40).map(g=>({
     id:g.strategy,platform:g.platform,market:g.market,local:!!this.db.get('local/'+g.strategy),remainder:this.db.get('dust/'+g.strategy),environment:g.environment,symbol:g.symbol,stop:g.stop,takeProfit:g.takeProfit,
+    quantity:this.owned(g).qty.toFixed(),mark:this.db.get('mark/'+g.strategy),floating:this.db.get('floating/'+g.strategy),
+    protections:this.db.rows(g.strategy).filter(r=>r.intent.purpose==='protect'&&['pending','partial'].includes(r.response.state)).length,
+    mismatch:this.db.get('mismatch/'+g.strategy),exit:this.db.get('exit/'+g.strategy),blocked:!!this.db.get('blocked/'+g.strategy),
     program:this.scheduler.read(g.strategy)?.note,steps:this.scheduler.read(g.strategy)?.c.index,
     state:this.db.ended(g.strategy)?'已结束':this.db.getGrant(g.strategy).stopped?'已停止':this.db.get('paused/'+g.strategy)?'已暂停':this.scheduler.read(g.strategy)?.c.finished?'守护持仓':'运行中',orders:this.orders(g.strategy)
    }))}

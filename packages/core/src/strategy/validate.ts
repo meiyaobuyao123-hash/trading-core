@@ -6,7 +6,7 @@ import {ensure} from '../market/metrics.js';
 const groups:Record<string,string>={
   alert:'source regularHoursOnly metric compare value window repeat expiresAt',
   grid:'lower upper amount grids direction leverage spacing lowerStop upperStop takeProfitAmount expiresAt reason',
-  recurring:'amount every hours weekday monthDay time times until maxPrice',
+  recurring:'amount every hours weekday monthDay time times until maxPrice stopLossPrice stopLossPct',
   dca:'direction firstAmount stepPct maxAdds addAmount takeProfitPct stopLossPrice stopLossPct leverage rounds reason',
   order:'kind action amount amountType closePct leverage orderType limitPrice stopLossPrice takeProfitPrice takeProfitPct stopLossPct trailPct trailDiff activationPrice durationMinutes expiresAt reason',
   rule:'conditions join action direction amount amountType leverage reducePct strategyId stopLossPrice takeProfitPrice takeProfitPct stopLossPct times expiresAt reason'

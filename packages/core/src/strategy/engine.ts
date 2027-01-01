@@ -147,11 +147,13 @@ export class Strategy{
       ['spot','perp'].includes(f.market)&&(!d.executionPlatform||['binance','okx','hyperliquid'].includes(d.executionPlatform))&&
       (f.market==='spot'?action==='buy':['open_long','open_short'].includes(action))&&!d.replaces,'请核对市场和方向')
     const stop=f.stopLossPrice??(action==='open_short'?f.upperStop:f.lowerStop)
-    ensure((trail||stop||schedule)&&(!f.stopLossPct||schedule)&&(!f.takeProfitPct||kind==='dca')&&(!f.amountType||f.amountType==='margin'||f.leverage===1),'请明确本金和保护价')
+    ensure(trail||stop||f.stopLossPct||f.market==='spot','合约下单前请确认止损价或止损比例')
+    ensure(!(stop&&f.stopLossPct)&&!(f.takeProfitPct&&f.takeProfitPrice)&&(!f.amountType||f.amountType==='margin'||f.leverage===1),'请明确本金和保护价')
     ensure(!trail||(!f.amount&&!f.stopLossPrice&&!f.action&&!f.takeProfitPrice),'移动止损只用于已保护的持仓')
     return {draft:id,rev,...(d.executionPlatform?{executionPlatform:d.executionPlatform}:{}),market:f.market,symbol:f.symbol,action,
      amount:String(f.firstAmount??schedule?.size??f.amount),leverage:f.leverage??1,stop:stop?String(stop):'',
-     ...(schedule?{schedule,...(f.stopLossPct?{stopPct:f.stopLossPct}:{})}:{}),
+     ...(schedule?{schedule}:{}),...(f.stopLossPct?{stopPct:f.stopLossPct}:{}),
+     ...(f.takeProfitPct&&kind!=='dca'?{takePct:f.takeProfitPct}:{}),
      orderType:schedule?'market':f.orderType,...(f.takeProfitPrice?{takeProfit:String(f.takeProfitPrice)}:{}),
      ...(f.orderType==='limit'?{price:String(f.limitPrice)}:{})}
   }

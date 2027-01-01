@@ -22,6 +22,34 @@ function Limits({groups,save,busy}:{groups:Group[],save:(v:unknown)=>void,busy:b
  {tradeLimitLabels.map((label,j)=>ceilings[k][j]&&(j!==3||k==='crypto')?<label key={j}>{label}<input inputMode="decimal" value={vals[i][j]} onChange={ev=>set(vals.map((row,n)=>n===i?row.map((v,m)=>j===m?ev.target.value:v):row))}/><small>这一版最高 {ceilings[k][j]}</small></label>:null)}</fieldset>)}
  <button className="tc-primary" disabled={busy||!valid} onClick={()=>save(groups.map((group,i)=>({group,limits:vals[i].map(Number)})))}>保存限额</button></>
 }
+type Decision={title:string;message:string;confirmText:string;details?:string[];danger?:boolean;initial?:string;stop?:'stop'|'close';accept:(value:string)=>void}
+function DecisionDialog({choice,onClose}:{choice:Decision;onClose:()=>void}){
+ const ref=useRef<HTMLDialogElement>(null)
+ const [value,setValue]=useState(choice.stop??choice.initial??'')
+ const sent=useRef(false)
+ useEffect(()=>{const d=ref.current!;d.showModal();return ()=>d.close()},[])
+ const valid=choice.initial==null||(/^\d+(?:\.\d+)?$/.test(value)&&Number(value)>0&&value!==choice.initial)
+ return <dialog ref={ref} className="c7 cf dg decision33" aria-label={choice.title} onCancel={onClose}>
+  <div style={{padding:'22px 22px 0',flex:1}}>
+   <h2 className="f18 b6">{choice.title}</h2>
+   <div className="su" style={{marginTop:8,display:'grid',gap:14}}>
+    <p>{choice.message}</p>
+    {choice.details?.map((s,i)=><p key={i}>{s}</p>)}
+    {choice.initial!=null&&<label>新止损价，只能收紧<input autoFocus inputMode="decimal" aria-label="新止损价" value={value} onChange={e=>setValue(e.target.value)}/></label>}
+    {choice.stop&&(['stop','close'] as const).map(op=><button type="button" key={op} className={'op'+(op===value?' on':'')} aria-pressed={op===value} onClick={()=>setValue(op)}>
+     <i/><span className="co"><b className="b6">{op==='stop'?'停止并保留持仓':'停止并平仓'}</b>
+     <span className="f13">{op==='stop'?'撤销开仓挂单，保留已有止损':'撤销开仓挂单，按市价平掉本策略的持仓'}</span></span></button>)}
+   </div>
+  </div>
+  <div className="cff" style={{justifyContent:'flex-end',border:0,marginTop:4}}>
+   <button type="button" className="b7 g" onClick={onClose}>取消</button>
+   <button type="button" className={'b7 '+(choice.danger?'d':'p')} disabled={!valid} data-decision="accept" onClick={()=>{
+    if(sent.current||!valid)return
+    sent.current=true;onClose();choice.accept(value)
+   }}>{choice.confirmText}</button>
+  </div>
+ </dialog>
+}
 export function TradeSettings({client}:{client:TradeClient}){
  const [rows,setRows]=useState<State[]>(blank),[platform,select]=useState<Platform>(),[env,environment]=useState<Environment>('demo')
  const [step,go]=useState(0),[busy,working]=useState(false),[error,setTradeMessage]=useState(''),[review,preview]=useState<Review>()
@@ -48,9 +76,37 @@ export function TradeSettings({client}:{client:TradeClient}){
   }catch{setTradeMessage('操作未确认，请先核对，避免重复操作。')}
   finally{working(false);guard.current=false}
  }
+ const [choice,ask]=useState<Decision>()
+ const [results,report]=useState<string[]>([])
+ async function disable(targets:State[],title:string){
+  if(guard.current||!targets.length)return
+  working(true);guard.current=true;report([])
+  try{
+   const h=await client('history')
+   const details=targets.map(row=>{
+    const positions=h.strategies.filter((s:any)=>s.platform===row.platform&&s.state!=='已结束')
+    return sources[row.platform].name+' · '+(positions.map((s:any)=>s.quantity+' '+s.symbol+'，止损 '+s.protections+' 张'+(s.local?'（本机保护将失效）':'')).join('、')||'未记录持仓，止损 0 张')
+   })
+   ask({title,details,confirmText:'确认停用',danger:true,message:'以下为本机记录。请先到平台核对持仓和试单。停用将撤销开仓挂单，保留平台止损，删除本机交易凭证后无法再撤单。',accept:async()=>{
+    if(guard.current)return
+    guard.current=true;working(true);select(undefined)
+    const messages:string[]=[]
+    try{
+     for(const row of targets){
+      let ok=false
+      try{ok=(await client('disable',{platform:row.platform,environment:'demo',body:'demo'}))?.ok===true}catch{}
+      messages.push(sources[row.platform].name+(ok?' · 已停用':' · 未确认，请到平台核对'))
+      report([...messages])
+     }
+     await refresh()
+    }finally{working(false);guard.current=false}
+   }})
+  }catch{setTradeMessage('无法核对持仓，未停用，请重试。')}
+  finally{working(false);guard.current=false}
+ }
  const count=rows.filter(x=>x.environments.length).length
  return <section id="pref-交易" tabIndex={-1} className="trade15">
- <header><h2>交易</h2><span>已开通 {count} / 5 个平台</span>{!!count&&<button disabled={busy} onClick={()=>{if(confirm('停止全部新订单，撤销开仓挂单并保留止损。删除凭证后本机不能再撤单。'))void run('disable','all')}}>停用全部交易</button>}
+ <header><h2>交易</h2><span>已开通 {count} / 5 个平台</span>{!!count&&<button disabled={busy} onClick={()=>void disable(rows.filter(r=>r.environments.length),'停用全部交易')}>停用全部交易</button>}
  <div className="budget15">
   <span>总投入占用<strong>{budget?.used??'待核对'}</strong></span>
   <span>今日账本盈亏<strong>{budget?.pnl??'待核对'}</strong></span>
@@ -62,18 +118,22 @@ export function TradeSettings({client}:{client:TradeClient}){
  {row.ready.length||row.environments.length?<button onClick={()=>{select(row.platform);go(0);environment(row.ready[0]??row.environments[0]);setTradeMessage('')}}> {row.phase==='verified'?'继续开通':row.phase==='deleting'?'继续停用':row.environments.length?'管理':'开通'} </button>:<small>后续版本提供</small>}</main>)}
  <main><Mark id="ths"/><span><b>同花顺 A 股</b><small>没有面向个人的下单接口，仅提供行情与提醒</small></span><span>仅行情</span></main></article>
  <p>停用后停止新订单，撤销会增加持仓的挂单，保留已挂的止损。删除凭证后本机不能再撤单。</p>
+ {choice&&<DecisionDialog choice={choice} onClose={()=>ask(undefined)}/>}
+ {results.map(s=><p role="status" key={s}>{s}</p>)}
  {error&&<p role="alert">{error}</p>}
  {platform&&selected&&<dialog open aria-label="开通交易">
  <div className="steps15"><b>开通交易</b>{['选择环境','授权','自动检查','设置限额','试一单'].map((v,i)=><span aria-current={step===i?'step':undefined} key={v}>{i+1}　{v}</span>)}<small>仅开通平台模拟。<br/>凭证保留在本机。</small></div><div className="onboard15">
  <h2>{sources[platform].name} · {['选择环境','授权','自动检查','设置限额','试一单'][step]}</h2>
  <p>{tips[platform]}</p>
- {step===0?<>{!LIVE_REVIEWED&&<button disabled>实盘 · 完成代码复查后开放</button>}{selected.phase&&<button disabled={busy} onClick={()=>{if(confirm('删除本机平台模拟凭证？未确认的试单请先到平台核对。'))void run('disable','demo')}}>删除平台模拟凭证</button>}
- {selected.ready.filter(()=>selected.phase!=='deleting').filter(v=>v!=='live'||LIVE_REVIEWED).map(v=><button key={v} onClick={()=>{if(v==='demo'||confirm('确认切换至实盘？实盘交易会使用真实资金。')){environment(v);go(selected.phase==='verified'?2:1)}}}>{mode(v)}</button>)}
- {selected.environments.map(v=><button key={v} disabled={busy} onClick={()=>{if(confirm('删除本机交易凭证后不能再撤单，请先检查仓位。'))void run('disable',v)}}>停用{mode(v)}</button>)}</>:
+ {step===0?<>{!LIVE_REVIEWED&&<button disabled>实盘 · 完成代码复查后开放</button>}{selected.phase&&<button disabled={busy} onClick={()=>void disable([selected],'删除平台模拟凭证')}>删除平台模拟凭证</button>}
+ {selected.ready.filter(()=>selected.phase!=='deleting').filter(v=>v!=='live'||LIVE_REVIEWED).map(v=><button key={v} onClick={()=>{if(v==='demo'){environment(v);go(selected.phase==='verified'?2:1)}}}>{mode(v)}</button>)}
+ {selected.environments.map(v=><button key={v} disabled={busy} onClick={()=>void disable([selected],'停用'+sources[selected.platform].name)}>停用{mode(v)}</button>)}</>:
  step===1?<button disabled={busy} onClick={()=>run('authorize')}>打开系统安全窗口</button>:
  step===2?<button disabled={busy} onClick={()=>run('check')}>检查权限和账户模式</button>:
  step===3?<Limits groups={platform==='fund'?['fund']:platform==='futu'?['HK','US']:['crypto']} save={data=>run('limits',data)} busy={busy}/>:
  platform==='fund'?<p>首笔申购需要你确认</p>:review?<OrderReview client={client} review={review} onDone={()=>{void refresh();preview(undefined);select(undefined)}}/>:<button disabled={busy} onClick={()=>run('test')}>试挂最小限价单并撤销</button>}
+ {choice&&<DecisionDialog choice={choice} onClose={()=>ask(undefined)}/>}
+ {results.map(s=><p role="status" key={s}>{s}</p>)}
  {error&&<p role="alert">{error}</p>}
  {(step===1||step===3)&&<button disabled={busy} onClick={()=>{go(step-1);setTradeMessage('')}}>上一步</button>}
  <button disabled={busy} onClick={()=>{select(undefined);preview(undefined)}}>关闭</button></div></dialog>}
@@ -162,20 +222,37 @@ export function PlatformRecords({client,events}:{client:TradeClient;events:boole
  const [data,save]=useState<any>(),[warning,warn]=useState(''),[busy,working]=useState(false)
  const update=()=>client('history').then(save).catch(()=>warn('平台委托暂时无法核对'))
  useEffect(()=>{void update();const t=setInterval(update,3000);return ()=>clearInterval(t)},[client])
- async function control(op:'halt'|'resume'|'manage',body:object,label:string){
-  if(busy||!confirm(label))return
-  working(true);warn('')
-  try{await client(op,body);await update()}catch(e){warn(typeof e==='string'?e:'请核对平台状态')}
-  finally{working(false)}
+ const [decision,ask]=useState<Decision>()
+ const guard=useRef(false)
+ function control(op:'halt'|'resume'|'manage',body:{strategy?:string;op?:string;value?:string},label:string){
+  if(busy||guard.current)return
+  const s=data.strategies.find((x:any)=>x.id===body.strategy)
+  const stop=body.op==='stop'||body.op==='close'?body.op:undefined
+  const title=stop?'停止 '+s.symbol:body.op==='changeStop'?'修改止损':label.split(/[，？]/)[0]
+  const details=s?['持仓 '+s.quantity+' '+s.symbol+(s.floating!=null?'，浮动盈亏 '+s.floating:''),
+    '当前止损 '+(s.stop||'未设置')+(s.mark?'，上次核对价 '+s.mark:'')]:[]
+  ask({title,stop,details,message:stop?'请选择持仓的处理方式。':label,danger:!!stop||op==='halt'||body.op==='cancel',
+   initial:body.op==='changeStop'?s.stop:undefined,confirmText:stop?'停止策略':'确认',accept:async value=>{
+    if(guard.current)return
+    guard.current=true;working(true);warn('')
+    try{
+     const payload=stop?{...body,op:value}:body.op==='changeStop'?{...body,value}:body
+     await client(op,payload)
+     await update()
+    }catch(e){warn(typeof e==='string'?e:'请核对平台状态')}
+    finally{guard.current=false;working(false)}
+   }})
  }
  if(!data?.strategies?.length&&!data?.halt)return <p className="tc-empty">{warning||(data?'暂无平台模拟记录':'正在读取平台委托…')}</p>
  return <section className="trade15" id="platform-orders">
+  {decision&&<DecisionDialog choice={decision} onClose={()=>ask(undefined)}/>}
   <header><b>平台模拟 · {events?'订单记录':'交易策略'}</b>
    {!events&&<button disabled={busy} onClick={()=>void control(data.halt?'resume':'halt',{},data.halt?'允许新策略开仓？不会自动重启已停止的策略。':'暂停所有新开仓、撤开仓挂单并保留保护？')}>{data.halt?'允许新开仓':'暂停全部'}</button>}</header>
   {data.unverified&&<p role="alert">需要你处理 · 账户验证失败，已暂停开仓。下方是上次核对时的成交与挂单，止损状态可能已变化。请在平台核对持仓、挂单和保护单，并检查凭证、权限及 IP 限制。</p>}
   {warning&&<p role="alert">{warning}</p>}
   {data.strategies.map((s:any)=><details key={s.id} id={'order-'+s.id} open>
    <summary>{s.symbol} · {sources[s.platform as Platform].name}{s.market==='spot'?'现货':'合约'} · {s.state} · 止损 {s.stop}</summary>
+   {s.exit&&<p>{s.exit.reason} · {s.exit.avg?'成交均价 '+s.exit.avg+'，手续费 '+s.exit.fee:'成交明细待核对'}</p>}
    {s.program&&<p>{s.program} · 已处理 {s.steps} 次</p>}
    {s.local&&<p role="alert">本机监控止损，退出软件、休眠或断网时没有保护。</p>}
    {s.remainder&&<p>未卖出的零头 {s.remainder} {s.symbol} 低于交易步长，仍在平台账户。</p>}
@@ -183,7 +260,10 @@ export function PlatformRecords({client,events}:{client:TradeClient;events:boole
     {r.purpose==='open'&&['pending','partial'].includes(r.state)&&!events&&<button disabled={busy} onClick={()=>void control('manage',{strategy:s.id,op:'cancel',value:r.id},'撤销这笔挂单？')}>撤单</button>}</p>)}
    {!events&&s.state!=='已结束'&&<>
     {s.program&&['运行中','已暂停'].includes(s.state)&&<button disabled={busy} onClick={()=>void control('manage',{strategy:s.id,op:s.state==='运行中'?'pause':'continue'},s.state==='运行中'?'暂停策略并保留止损？':'核对持仓后继续？')}>{s.state==='运行中'?'暂停策略':'继续策略'}</button>}
-    <button disabled={busy} onClick={()=>{const value=prompt('新止损价，只能收紧',s.stop);if(value)void control('manage',{strategy:s.id,op:'changeStop',value},'确认收紧止损至 '+value+'？')}}>改止损</button>
+    {s.blocked&&<><b>需要你处理</b><button disabled={busy} onClick={()=>control('manage',{strategy:s.id,op:'retry'},'重试上次未确认的操作？')}>重试</button></>}
+    {(s.mismatch||s.blocked)&&<><p>持仓不一致 · 本机 {s.quantity} · 平台 {s.mismatch?.held??'待核对'}</p>
+     <button disabled={busy} onClick={()=>control('manage',{strategy:s.id,op:'adopt',value:s.mismatch?.held},'以平台为准，核对数量并按剩余持仓更新止损？')}>以平台为准</button></>}
+    {s.stop&&<button disabled={busy} onClick={()=>control('manage',{strategy:s.id,op:'changeStop'},'新止损价须在现价和旧止损价之间。')}>改止损</button>}
     <button disabled={busy} onClick={()=>void control('manage',{strategy:s.id,op:'stop'},'停止开仓，保留现有止损？')}>停止</button>
     <button disabled={busy} onClick={()=>void control('manage',{strategy:s.id,op:'close'},'撤销开仓挂单，平掉本策略的模拟持仓？')}>停止并平仓</button>
    </>}

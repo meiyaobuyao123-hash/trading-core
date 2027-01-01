@@ -110,12 +110,16 @@ export function advance(t:Tick):Move{
   if((level-before)*sign>0)action='reduce'
  }else{
   if(c.index>=p.count)return state
+  if(p.kind==='recurring'&&now-c.next>1800000){
+   c.next=calendarAfter(p,now)
+   return state
+  }
   if(p.maximum&&px.gt(p.maximum)){c.next=calendarAfter(p,now);return state}
   c.next=calendarAfter(p,now)
  }
  const buy=(action==='open')===long
  const price=px.mul(buy?'1.005':'0.995').div(t.tick).toDP(0,buy?D.ROUND_UP:D.ROUND_DOWN).mul(t.tick)
- if(action==='open'&&px.sub(t.stop).mul(sign).lte(0))return state
+ if(action==='open'&&t.stop&&px.sub(t.stop).mul(sign).lte(0))return state
  const size=new D(c.index===0&&p.firstSize?p.firstSize:p.size).mul(t.leverage)
  const cap=new D(p.total).mul(t.leverage).sub(t.used)
  const units=(action==='open'?D.min(cap,size).div(price):D.min(qty,size.div(price))).div(t.step).floor().mul(t.step)

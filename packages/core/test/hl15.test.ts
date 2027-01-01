@@ -43,7 +43,7 @@ it('API wallet ownership, signed order and reduce-only protection via isolated b
  await live.verify()
  expect((await x.broker.submit(x.intent)).state).toBe('filled')
  expect(requests).toHaveLength(2)
- expect(requests[1]).toMatchObject({a:4,r:true,b:false,s:'2',t:{trigger:{triggerPx:'8',isMarket:true,tpsl:'sl'}}})
+ expect(requests[1]).toMatchObject({a:4,r:true,b:false,s:'2',p:'7.2',t:{trigger:{triggerPx:'8',isMarket:true,tpsl:'sl'}}})
  expect(requests[1].c).not.toBe(requests[0].c)
  live.destroy();expect(key.every(x=>x===0)).toBe(true)
  x.broker.db.close()
