@@ -80,3 +80,50 @@ for(const kind of ['grid','dca'] as const)it('独立账本调度、保护、平�
  expect(pending()).toHaveLength(0)
  expect(live().filter(x=>x.intent.purpose==='protect')).toHaveLength(1)
 })
+
+it('首单数量按保护报价向下取整，每次加仓后整笔重算止盈和保护数量',async()=>{
+ const f=fixture('binance',':memory:',true),db=f.broker.db
+ const g={...f.grant,kind:'dca' as const,capital:'600',single:'100',stop:'2400',environment:'demo' as const}
+ db.limits('crypto',[500,2000,200,3,10])
+ Object.assign(f.rules,{price:'3000',step:'0.0001',tick:'0.1',minimum:'5'})
+ const send=f.api.place
+ f.api.place=async(g,r,s)=>{
+  if(['limit','takeProfit'].includes(r.intent.orderType??'')){
+   const ack={...initial('pending'),external:String(f.remote.size+1)}
+   f.remote.set(r.id,ack);return ack
+  }
+  const out=await send(g,r,s)
+  if(r.intent.purpose==='open')out.avg='3000'
+  return out
+ }
+ f.broker.confirm(g)
+ const runner=new Scheduler(db,f.broker,()=>f.api,()=>true,f.host.notify)
+ const p=compile('dca',{firstAmount:100,addAmount:100,stepPct:3,maxAdds:5,takeProfitPct:2},Date.now())
+ runner.attach(g,{...p,resting:true},'补仓')
+ for(let i=0;i<6;i++){
+  f.state.now=Date.now()
+  const r=await runner.next()
+  if(r)await runner.send(r.ref,advance(r.tick))
+ }
+ const live=()=>db.rows('s1').filter(x=>x.response.state==='pending')
+ const legs=live().filter(x=>x.intent.orderType==='limit')
+ expect(legs.map(x=>x.intent.price)).toEqual(['2910','2820','2730','2640','2550'])
+ expect(f.state.qty).toBe('0.0331')
+ let quantity=new D('0.0331'),value=quantity.mul(3000)
+ for(const leg of legs){
+  f.state.now=Date.now()
+  const {qty,price}=leg.intent
+  quantity=quantity.add(qty)
+  value=value.add(new D(qty).mul(price))
+  f.state.qty=quantity.toFixed()
+  f.remote.set(leg.id,{...leg.response,state:'filled',filled:qty,avg:price})
+  expect(await f.broker.reconcile('s1')).toBe(true)
+  const target=live().filter(x=>x.intent.orderType==='takeProfit')
+  const stop=live().filter(x=>x.intent.purpose==='protect')
+  expect(target).toHaveLength(1)
+  expect(stop).toHaveLength(1)
+  expect(target[0].intent.qty).toBe(f.state.qty)
+  expect(stop[0].intent.qty).toBe(f.state.qty)
+  expect(target[0].intent.price).toBe(value.mul('10.2').div(quantity).ceil().div(10).toFixed())
+ }
+})
