@@ -69,17 +69,18 @@ function mock(mountTradingShell){
  draft.sources=src(draft.fields)
  draft.preview={mark:3300,capital:1200,worst:k==='rule'?undefined:100,stopPrice:3000}
  }
- if(q.has('spot'))draft.fields.market='spot'
+ if(q.has('spot'))Object.assign(draft.fields,{market:'spot',action:'buy'})
  if(!k&&!q.has('single'))Object.assign(draft.preview,{time:new Date(stamp).toISOString(),buyCount:8,sellCount:7})
  if(q.has('futu'))Object.assign(draft,{executionPlatform:'futu',kind:'order',fields:{symbol:'HK.01810',kind:'single',market:'hk_stock',action:'buy',source:'富途',amount:'8000',limitPrice:'40',stopLossPrice:'38'},preview:{mark:'40',currency:'HKD',amount:'8000',quantity:'200'}})
- if(q.has('edit'))draft.replaces=strategy.id
+ if(q.has('edit')){draft.replaces=strategy.id;draft.fields={...draft.fields,lowerStop:2870};draft.preview={...draft.preview,worst:221.4}}
  if(q.has('stale'))Object.assign(draft,{state:'行情中断',next:'价格已过期，请更新行情。'})
  const events=q.has('empty')?[]:[['alert-001','BTC 条件已满足，没有下单',.5,0],['grid-001','模拟成交 · ETH 买入 0.024',1.2,0],['tr-003','币安行情中断',3,0],['tr-003','币安行情已恢复',2.8,1],['rec-002','模拟成交 · SOL 买入 0.26',26,1],['grid-001','模拟成交 · ETH 卖出 0.024',28,1]].map(([id,msg,h,seen],n)=>({n:n+1,id,msg,stamp:stamp-h*3600000,seen:!!seen,count:n===0?3:1}))
  const fills=q.has('empty')?[]:Array.from({length:9},(_,i)=>({id:'f'+i,stamp:stamp-i*2.6*3600000,strategy:i%4===3?'rec-002':'grid-001',detail:{coin:i%4===3?'SOL':'ETH',side:i%2?'卖出':'买入',qty:i%4===3?.26:.024,price:i%4===3?191.2:3280+i*12,fee:.03,reason:i%4===3?'定投第 '+(3-i%3)+' 次':'网格',source:'hyperliquid'}}))
  const jr=q.has('empty')?[]:[['BTC','long','待判定','价格上穿 98,000 且资金费率转正',98800],['ETH','long','正确','4 小时回踩均线后放量',3240],['SOL','short','错误','未平仓量下降',196]].map(([symbol,direction,state,basis,p],i)=>({id:'j'+i,symbol,direction,state,basis,confidence:'medium',days:3,invalidation:'跌破前低',start:{price:p,ratePct:'0.0012',oi:28400},last:state==='待判定'?undefined:{price:p*(state==='正确'?1.03:1.02)},created:stamp-(i+1)*D,due:stamp+(1-i)*D,next:state==='待判定'?'明天核对':'已核对'}))
  const paper={balance:{cash:10066,locked:1200,floating:18,available:8866},journal:{total:jr.length,judged:q.has('empty')?0:2,next:'判定满 20 条后显示正确率',items:jr},limits:{single:500,gross:4000,leverage:3,loss:200,count:8},events:q.has('empty')?[]:[{seq:1,stamp:stamp-3600000,kind:'网格',detail:'买入成交，挂出上一格卖单'}],fills,curve:q.has('empty')?[]:Array.from({length:900},(_,n)=>({stamp:stamp-(899-n)*1200000,total:String(Math.round(Math.sin(n/60)*20+n*84/899))}))}
  const card=q.get('card')
- const call=async({op})=>{
+ let lists=0;const call=async({op})=>{
+  if(op==='list'&&q.has('preflight')&&lists++>0)return new Promise(()=>{})
   if(q.has('offline')&&op==='events')throw Error('offline')
   if(op==='events')return {items:structuredClone(items),events}
   if(op==='confirm'&&q.has('recheck')){
@@ -114,10 +115,10 @@ function mock(mountTradingShell){
   if(rec.state==='filled'||state==='partial')Object.assign(rec,{filled:state==='partial'?'0.02':'0.034',average:'2900'})
   if(state==='failed')record.orders.push(order('stop','protect','rejected'))
   if(state==='mismatch')record.mismatch={held:'0.01'}
-  if(state==='filled')record.protections=1
+  if(state==='filled')Object.assign(record,{market:'spot',protections:1})
  }
  const trade=q.has('trade')?async(op)=>op==='status'?['hyperliquid','binance','okx','futu','fund'].map((platform,i)=>({platform,ready:i<3?['demo']:[],environments:i<2?['demo']:[]})):op==='history'?history:
-  op==='preview'?{hash:'a'.repeat(64),platform:'binance',environment:'demo',symbol:'ETH',quantity:'0.034',price:'2900',capital:'98.60',stopLevel:'2750',stop:'平台标记价触发 2750',loss:'5.66 USDT',cost:'98.60 USDT',remaining:'101.40',summary:'开多 0.034，1 倍逐仓',maximum:'极端情况下可能损失全部逐仓本金和费用',quoteUntil:stamp+10000}:{ok:true}:undefined
+  op==='preview'?{hash:'a'.repeat(64),platform:'binance',environment:'demo',symbol:'ETH',quantity:'0.034',price:'2900',capital:'98.60',stopLevel:'2750',stop:q.has('spot')?'现货最新成交价触发 2750':'平台标记价触发 2750',loss:'5.66 USDT',cost:'98.60 USDT',remaining:'101.40',summary:'开多 0.034，1 倍逐仓',maximum:'极端情况下可能损失全部逐仓本金和费用',quoteUntil:stamp+10000}:{ok:true}:undefined
  mountTradingShell(document.getElementById('trading-shell'),{view,refresh:view,cancel:async()=>{},validate:async input=>({id:'d',input,permission:{source:'address',withdraw:false,verified:true}}),save:view},{portal,trade,shellAction:async()=>{},agentPane:pane,productName:'MoneyAgent',testNotification:async()=>{},authorization:async()=>lic(),openGuide:()=>{},openAgentSettings:()=>{}})
  if(q.has('gate'))gate.showLicenseGate()
 }
@@ -195,7 +196,9 @@ for(const [k,title,metric] of [
 const confirm=hit('确认启动')
 add('05c','05','draft&recheck',confirm,['价格变动','现价','确认启动'])
 add('05d','05','draft&starting',confirm,['正在重新核对','启动中'])
+add('05d-stop','05','draft&preflight',confirm,['正在重新核对','启动中','停止启动'])
 add('05e','05','draft&edit',null,['修改运行中的策略','确认修改'])
+add('05d-abort','05','draft&preflight',seq(confirm,hit('停止启动')),['已停止启动，未发送确认','确认启动'])
 add('05f','05','draft&stale',null,['不能启动','刷新预估'])
 add('25-resume','25','draft',seq(tab('运行中'),hit('恢复')),['核对行情','取消','恢复'])
 add('25-quit','25','trade',seq(nav('策略'),async p=>p.evaluate(()=>window.dispatchEvent(new Event('ma:quit-review')))),['退出 MoneyAgent','留在后台','确认退出'])
@@ -210,11 +213,11 @@ for(const plat of ['hyperliquid','binance','okx','futu','fund']){
  const open=seq(nav('设置'),at('main[data-trade-platform="'+plat+'"] .b7'))
  add('33-'+plat,'33','trade',plat==='futu'||plat==='fund'?open:seq(open,hit('下一步')),['开通交易','取消',plat==='futu'?'尚未接通':plat==='fund'?'没有平台模拟':'打开系统安全窗口'])
 }
-add('34-spot','34','trade&draft&single&spot',null,['平台模拟','现货','确认下单','数量'])
+add('34-spot','34','trade&draft&single&spot',null,['平台模拟','现货','确认下单','数量','现货最新成交价触发'])
 add('34-futu','34','trade&draft&futu',null,['富途','数量','限价','止损','确认下单','未开通'])
 add('34-fund','34','trade&draft&kind=fund',null,['没有模拟账户','同意协议并申购'])
 for(const [k,msg,action] of [['recorded','已记录','正在核对结果'],['pending','等待成交','改价'],['partial','部分成交','撤销剩余'],['filled','已成交','改止损'],['rejected','被拒绝','修改数量'],['unknown','正在核对结果','查看过程'],['failed','止损没有挂出','停止'],['mismatch','持仓不一致','以平台为准']])
- add('35-'+k,'35','trade&state='+k,start,[msg,action])
+ add('35-'+k,'35','trade&state='+k,start,[msg,action,...(k==='filled'?['卖出','挂出','成交均价']:k==='partial'?['剩余','0.014']:[])])
 for(const width of [1019,1440,1920]){
  const id='06p-'+width;widths[id]=width
  add(id,'06','trade',start,['总盈亏','已用本金','交易策略','全部暂停'])

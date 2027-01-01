@@ -20,8 +20,8 @@ export function PriceStrip({levels}:{levels:[string,unknown][]}){
   {marks.map(({label,left},i)=><rect key={i} x={2.64*left+1} width="4" rx="2" height="30" y={2} fill={/止损|强平/.test(label)?'#FF877E':/上限|止盈/.test(label)?'#46D8AA':'#75A4FF'}/>)}
  </svg><div className="sb f12">{marks.map(({label,n},i)=><span key={i}>{label} {displayNumber(n,'price')}</span>)}</div></>
 }
-export function Ticket({symbol,title,detail,badge,children,action,disabled,busy,discard,edit,accept,cancelText,demo=false}:{
- cancelText?:string;symbol:string;title:string;detail:string;badge:string;children:React.ReactNode;action:string;disabled?:boolean;busy?:boolean;discard?:()=>void;edit?:()=>void;accept:()=>void;demo?:boolean
+export function Ticket({cancelStart,symbol,title,detail,badge,children,action,disabled,busy,discard,edit,accept,cancelText,demo=false}:{
+ cancelStart?:()=>void;cancelText?:string;symbol:string;title:string;detail:string;badge:string;children:React.ReactNode;action:string;disabled?:boolean;busy?:boolean;discard?:()=>void;edit?:()=>void;accept:()=>void;demo?:boolean
 }){
  return <section className={'c7 cf'+(demo?' trade15-card':'')}>
   <div className="cfh"><Code symbol={symbol}/><div className="co"><h2 className="f18 b6">{title}</h2><span className="f13 su">{detail}</span></div>
@@ -30,7 +30,8 @@ export function Ticket({symbol,title,detail,badge,children,action,disabled,busy,
   <footer className="cff">
    {discard&&<button disabled={busy} className="b7 g" onClick={discard}>{cancelText??'放弃'}</button>}
    {edit&&<button disabled={busy} className="b7" onClick={edit}>修改</button>}
-   <button className="b7 p" disabled={busy||disabled} onClick={accept}>{action}</button>
+   {cancelStart?<button className="b7 d" onClick={cancelStart}>停止启动</button>:
+   <button className="b7 p" disabled={busy||disabled} onClick={accept}>{action}</button>}
   </footer>
  </section>
 }

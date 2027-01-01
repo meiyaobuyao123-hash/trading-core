@@ -715,3 +715,8 @@ body,h1,h2,h3,p,ol{margin:0}
 .pg .decision33 .cff .b7{white-space:nowrap;padding-inline:15px;flex:0 0 auto}
 .pg .pg7 li{list-style:none}
 .pg .ik .logic74{margin-top:10px}
+.pg .fill74{display:flex;gap:2px;padding:6px 0}
+.pg .fill74 i{flex:1;height:12px;border-radius:2px;background:#e4e8f1}
+.pg .fill74 .on{background:var(--blue,#2457f5)}
+
+.pg .pg7 li>span{margin-left:auto;font-size:13px;color:#697281}

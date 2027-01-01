@@ -218,6 +218,18 @@ globalThis.fetch=async(u,o)=>{
         return q==0
     def row():
         return call('history')['strategies'][0]
+    if '--external-exit' in sys.argv:
+        assert not spot
+        for name,why in [('manualFlat','在平台上平仓'),('liquidate','被强平')]:
+            assert place(name)['state']=='filled'
+            cut=len(platform()['events'])
+            platform(name)
+            call('wake')
+            state=row()
+            print('exit check',name,state['state'],state.get('exit',{}).get('reason'),len(platform()['events'])-cut,flush=True)
+            assert state['state']=='已结束' and state['exit']['reason']==why and state['exit'].get('avg')
+            assert not platform()['protected']
+        sys.exit(0)
     assert place('aa',True)['state']=='pending'
     held=call('history')['budget']
     assert Decimal(held['used'])>0 and held['byVenue'][platform_name]==held['used']

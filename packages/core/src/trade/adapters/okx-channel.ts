@@ -95,7 +95,8 @@ export function okxChannel(input:Record<string,string>,db:Ledger,transport:Wire)
    for(const f of rows){
     if(f.instId!==instId||f.side===g.side||Number(f.ts)<since)continue
     if(out.length>=10)return
-    const order=await c.request('GET','/api/v5/trade/order',{instId,ordId:String(f.ordId)},undefined,undefined,true)
+    const order=await c.request('GET','/api/v5/trade/order',{instId,ordId:String(f.ordId)})
+    ensure(order?.instId===instId&&String(order?.ordId)===String(f.ordId),'平仓成交与委托不一致')
     out.push({at:Number(f.fillTime||f.ts),qty:number(f.fillSz).mul(ct).toFixed(),price:f.fillPx,fee:f.fee,
      liquidated:['full_liquidation','partial_liquidation','adl','liquidation'].includes(order?.category)})
    }
