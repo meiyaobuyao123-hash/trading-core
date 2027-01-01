@@ -45,6 +45,10 @@ const server=createServer(async(req,res)=>{
   if(req.method!=='POST')return send({},400)
   const type=o?(o.t.trigger?'trigger':'limit'):a?.type??q.type
   events.push({path,method:req.method,when:ts,reduce:o?.r,type,spot:o?.a===asset})
+  if(fault==='dropProtect'&&type==='trigger'||fault==='dropClose'&&type==='limit'&&o.r&&o.t.limit.tif==='Ioc'||
+   fault==='dropCancel'&&type==='cancelByCloid'){
+   fault='';return req.socket.destroy()
+  }
   if(fault==='offline')return req.socket.destroy()
   if(fault==='auth'&&q.user)return send({},401)
   if(fault==='rate'){fault='';return send({},429)}
@@ -110,6 +114,13 @@ createInterface({input:process.stdin}).on('line',l=>{
  if(p.op==='fault')fault=p.kind
  if(p.op==='pressure')pressure=p.enabled
  if(p.op==='dropStop')for(const x of stops())x.status='canceled'
+ if(['manualFlat','liquidate','halve'].includes(p.op)&&!pos.eq(0)){
+  const long=pos.gt(0)
+  fill({order:{coin:perp,oid:++seq,origSz:pos.abs().div(p.op==='halve'?2:1).toFixed(),side:long?'A':'B'}},perpPrice)
+  const f=fills.at(-1)
+  f.dir=long?'Close Long':'Close Short'
+  if(p.op==='liquidate')f.liquidation={markPx:String(perpPrice),method:'market'}
+ }
  if(p.op==='manualCancel')for(const x of live())if(!x.order.isTrigger)x.status='canceled'
  if(p.op==='trigger')for(const x of stops()){
   const buy=x.order.side==='B'

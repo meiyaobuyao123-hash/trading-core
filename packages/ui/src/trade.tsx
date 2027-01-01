@@ -118,7 +118,7 @@ export function TradeSettings({client}:{client:TradeClient}){
  {row.ready.length||row.environments.length?<button onClick={()=>{select(row.platform);go(0);environment(row.ready[0]??row.environments[0]);setTradeMessage('')}}> {row.phase==='verified'?'继续开通':row.phase==='deleting'?'继续停用':row.environments.length?'管理':'开通'} </button>:<small>后续版本提供</small>}</main>)}
  <main><Mark id="ths"/><span><b>同花顺 A 股</b><small>没有面向个人的下单接口，仅提供行情与提醒</small></span><span>仅行情</span></main></article>
  <p>停用后停止新订单，撤销会增加持仓的挂单，保留已挂的止损。删除凭证后本机不能再撤单。</p>
- {choice&&<DecisionDialog choice={choice} onClose={()=>ask(undefined)}/>}
+ {choice&&!platform&&<DecisionDialog choice={choice} onClose={()=>ask(undefined)}/>}
  {results.map(s=><p role="status" key={s}>{s}</p>)}
  {error&&<p role="alert">{error}</p>}
  {platform&&selected&&<dialog open aria-label="开通交易">
@@ -132,7 +132,7 @@ export function TradeSettings({client}:{client:TradeClient}){
  step===2?<button disabled={busy} onClick={()=>run('check')}>检查权限和账户模式</button>:
  step===3?<Limits groups={platform==='fund'?['fund']:platform==='futu'?['HK','US']:['crypto']} save={data=>run('limits',data)} busy={busy}/>:
  platform==='fund'?<p>首笔申购需要你确认</p>:review?<OrderReview client={client} review={review} onDone={()=>{void refresh();preview(undefined);select(undefined)}}/>:<button disabled={busy} onClick={()=>run('test')}>试挂最小限价单并撤销</button>}
- {choice&&<DecisionDialog choice={choice} onClose={()=>ask(undefined)}/>}
+ {choice&&!platform&&<DecisionDialog choice={choice} onClose={()=>ask(undefined)}/>}
  {results.map(s=><p role="status" key={s}>{s}</p>)}
  {error&&<p role="alert">{error}</p>}
  {(step===1||step===3)&&<button disabled={busy} onClick={()=>{go(step-1);setTradeMessage('')}}>上一步</button>}

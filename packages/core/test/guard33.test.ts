@@ -55,3 +55,18 @@ it('强平对账按数量加权，不能拿历史平仓价冒充',async()=>{
  expect(f.notes.some(m=>m.includes('紧急：被强平'))).toBe(true)
  f.broker.db.close()
 })
+it('丢单判定和重发任务原子落盘，写入中断后依然能恢复',async()=>{
+ const f=fixture('binance'),place=f.api.place.bind(f.api)
+ await f.broker.submit(f.intent)
+ f.api.place=async(g,r,s)=>{if(r.intent.purpose==='reduce')throw Error();return place(g,r,s)}
+ await f.broker.manage('s1','close').catch(()=>{})
+ const db=f.broker.db
+ db.db.exec("CREATE TEMP TRIGGER cut34 BEFORE INSERT ON prefs WHEN NEW.id='resend/s1' BEGIN SELECT RAISE(ABORT,'cut'); END")
+ for(let n=0;n<4;n++){f.state.now+=5000;await f.broker.reconcile('s1').catch(()=>{})}
+ expect(db.rows('s1').some(r=>r.intent.purpose==='reduce'&&r.response.state==='unknown')).toBe(true)
+ db.db.exec('DROP TRIGGER cut34')
+ f.api.place=place;f.state.now+=5000
+ await f.broker.reconcile('s1')
+ expect(f.state.qty).toBe('0')
+ db.close()
+})

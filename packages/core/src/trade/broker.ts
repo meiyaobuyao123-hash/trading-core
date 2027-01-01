@@ -135,7 +135,7 @@ export class TradeBroker{
    else throw Error('超过单笔、总投入、杠杆、策略数或当日亏损上限')
   }
  }
- private receive(g:Grant,row:Order,next:Receipt){
+ private receive(g:Grant,row:Order,next:Receipt,commit?:()=>void){
   shape(next,'state filled avg fee external reason baseFee feeCurrency childId liquidated')
   ensure(['pending','partial','filled','rejected','cancelled','expired','unknown'].includes(next.state),'回执异常')
   ensure(next.external===undefined||/^[a-zA-Z0-9_-]{1,80}$/.test(next.external),'回执编号无效')
@@ -179,6 +179,7 @@ export class TradeBroker{
     this.db.db.prepare('INSERT OR REPLACE INTO daily VALUES(?,?,?)').run(...args,sum.toString())
    }
    this.db.write({...row,response:next});this.db.event(now,row.id,next.state)
+   commit?.()
    if(delta.gt(0)&&row.intent.purpose!=='open')this.markLoss(g,avg.toFixed())
    const bucket=group(g),today=day(now,bucket),limit=this.db.get<number[]>('limits/'+bucket)?.[2]
    if(g.environment==='live'&&limit){
@@ -616,10 +617,11 @@ export class TradeBroker{
     return true
    }
   }
-  this.receive(g,r,initial('expired'))
-  this.db.set(budget,n+1)
-  // A persisted job is replayable across restart. A new row after the watermark supersedes the job.
-  this.db.set('resend/'+id,{from:r.id,count:this.db.rows(id).length,budget})
+  // Commit the rejection and its retry together: a crash cannot strand an unsubmitted close.
+  this.receive(g,r,initial('expired'),()=>{
+   this.db.set(budget,n+1)
+   this.db.set('resend/'+id,{from:r.id,count:this.db.rows(id).length,budget})
+  })
   return this.resend(g)
  }
  private async resend(g:Grant){

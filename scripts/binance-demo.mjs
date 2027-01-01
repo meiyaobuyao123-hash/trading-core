@@ -8,7 +8,7 @@ const key=randomBytes(24).toString('hex'), secret=randomBytes(32).toString('hex'
 const orders=new Map(),algos=new Map(),fills=new Map(),positions=new Map(),leverage=new Map(),isolated=new Set()
 const wall=Date.now
 let offset=0
-Date.now=()=>wall()+offset
+const stamp=()=>wall()+offset
 let skew=0,pressure=false,stale=false
 let serial=101,event=0,fault='',price=2500,period='',mode=false
 const pack=(n)=>String(Number(n.toFixed(8)))
@@ -22,16 +22,16 @@ function trade(q,kind,avg=price){
  const orderId=serial++
  const r={symbol:q.symbol,orderId,clientOrderId:q.newClientOrderId||'trigger'+orderId,origQty:q.quantity,
   avgPrice:done?String(avg):'0',executedQty:pack(done),side:q.side,type:q.type,price:q.price||'0',reduceOnly:q.reduceOnly==='true',
-  status:done===qty?'FILLED':q.timeInForce==='GTC'?(done?'PARTIALLY_FILLED':'NEW'):'EXPIRED',timeInForce:q.timeInForce||'GTC',updateTime:Date.now()}
+  status:done===qty?'FILLED':q.timeInForce==='GTC'?(done?'PARTIALLY_FILLED':'NEW'):'EXPIRED',timeInForce:q.timeInForce||'GTC',updateTime:stamp()}
  positions.set(q.symbol,Number(pack(o+direction*done)))
- if(done)fills.set(orderId,[{orderId,id:serial++,symbol:q.symbol,qty:pack(done),price:pack(avg),commission:pack(done*avg*.0004),commissionAsset:'USDT',time:Date.now()}])
+ if(done)fills.set(orderId,[{orderId,id:serial++,symbol:q.symbol,side:q.side,qty:pack(done),price:pack(avg),commission:pack(done*avg*.0004),commissionAsset:'USDT',time:stamp()}])
  orders.set(r.clientOrderId,r)
  return r
 }
 function trigger(){
  for(const a of algos.values())if(conditional(a)){
   const t=trade({...a,type:'MARKET'},'full',Number(a.triggerPrice)-.1)
-  a.algoStatus='FINISHED';a.actualOrderId=String(t.orderId);a.actualPrice=t.avgPrice;a.triggerTime=Date.now()
+  a.algoStatus='FINISHED';a.actualOrderId=String(t.orderId);a.actualPrice=t.avgPrice;a.triggerTime=stamp()
  }
 }
 const server=createServer((req,res)=>{
@@ -41,7 +41,7 @@ const server=createServer((req,res)=>{
  }
  try{
   const u=new URL(req.url,'http://localhost'),q=Object.fromEntries(u.searchParams),path=u.pathname
-  const symbol=q.symbol,now=Date.now(),method=req.method
+  const symbol=q.symbol,now=stamp(),method=req.method
   const pub=['time','premiumIndex','ticker/24hr','exchangeInfo'].includes(path.slice(path.startsWith('/api/v3/')?8:9))
   if(!pub){
    const sig=createHmac('sha256',secret).update(u.search.slice(1).split('&signature=')[0]).digest('hex')
@@ -50,6 +50,11 @@ const server=createServer((req,res)=>{
   events.push({path,method,type:q.type,side:q.side,when:now,reduce:q.reduceOnly==='true'})
   if(fault==='rate'){fault='';return end({code:-1003},429,{'Retry-After':'1'})}
   if(fault==='auth'&&!pub)return end({code:-2015,msg:'Rejected'},401)
+  if(fault==='dropProtect'&&method==='POST'&&path==='/fapi/v1/algoOrder'||
+     fault==='dropClose'&&method==='POST'&&path==='/fapi/v1/order'&&q.reduceOnly==='true'&&q.timeInForce==='IOC'||
+     fault==='dropCancel'&&method==='DELETE'){
+   fault='';return req.socket.destroy()
+  }
   if(fault==='offline')return req.socket.destroy()
   if(path.startsWith('/api/v3/'))return spot.handle(path.slice(8),method,q,{skew,stale,fault,clear:()=>fault='',resetStale:()=>stale=false,drop:()=>req.socket.destroy()},end)
   if(method==='GET'){
@@ -70,7 +75,7 @@ const server=createServer((req,res)=>{
    if(path==='/fapi/v3/positionRisk')return end(positions.get(symbol)?[{symbol,positionAmt:String(positions.get(symbol)),positionSide:'BOTH',markPrice:String(price),isolatedMargin:'10'}]:[])
    if(path==='/fapi/v1/openOrders')return end([...orders.values()].filter(x=>x.symbol===symbol&&resting(x)))
    if(path==='/fapi/v1/openAlgoOrders')return end([...algos.values()].filter(x=>x.symbol===symbol&&conditional(x)))
-   if(path==='/fapi/v1/userTrades')return end(fills.get(+q.orderId)??[])
+   if(path==='/fapi/v1/userTrades')return end(q.orderId?fills.get(+q.orderId)??[]:[...fills.values()].flat().filter(f=>f.symbol===symbol))
    if(path==='/fapi/v1/order'){
     const row=q.orderId?[...orders.values()].find(x=>x.orderId===+q.orderId):orders.get(q.origClientOrderId)
     if(row&&stale){stale=false;return end({...row,status:'NEW',executedQty:'0',avgPrice:'0'})}
@@ -132,7 +137,11 @@ server.listen(0,'127.0.0.1',()=>{
   if(p.op==='stale')stale=true
   if(p.op==='fault')fault=p.kind
   if(p.op==='mode')mode=p.dual
-  if(p.op==='position')positions.set('ETHUSDT',p.size)
+  if(['manualFlat','liquidate','halve'].includes(p.op)){
+  const size=positions.get('ETHUSDT')??0
+  if(size)trade({symbol:'ETHUSDT',side:size>0?'SELL':'BUY',quantity:pack(Math.abs(size)/(p.op==='halve'?2:1)),type:'MARKET',reduceOnly:'true',newClientOrderId:(p.op==='liquidate'?'autoclose-':'manual-')+serial},'full')
+ }
+ if(p.op==='position')positions.set('ETHUSDT',p.size)
   answer({spot:spot.state(),events,positions:Object.fromEntries(positions),open:[...orders.values()].filter(resting).length,
    protected:[...algos.values()].filter(conditional).map(x=>x.quantity),trades:fills.size})
  }).on('close',()=>{server.closeAllConnections();server.close()})

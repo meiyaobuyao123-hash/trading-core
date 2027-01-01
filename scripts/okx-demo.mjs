@@ -22,7 +22,7 @@ function fill(x,px,part=false){
  const base=!swap&&buy,fee=(base?coins:value).mul('0.001')
  if(swap){pos=pos.add(buy?n:n.neg());cash=cash.sub(fee)}
  else{eth=eth.add(buy?coins.sub(fee):coins.neg());cash=cash.add(buy?value.neg():value.sub(fee))}
- Object.assign(x,{accFillSz:n.toFixed(),avgPx:String(px),fee:fee.neg().toFixed(),feeCcy:base?'ETH':'USDT',state:part?(x.ordType==='ioc'?'canceled':'partially_filled'):'filled'})
+ Object.assign(x,{fillTime:String(clock()),accFillSz:n.toFixed(),avgPx:String(px),fee:fee.neg().toFixed(),feeCcy:base?'ETH':'USDT',state:part?(x.ordType==='ioc'?'canceled':'partially_filled'):'filled'})
 }
 function submit(x){
  const r={...x,ordId:String(++seq),accFillSz:'0',avgPx:'',fee:'0',feeCcy:'',state:'live'}
@@ -58,6 +58,11 @@ const server=createServer(async(req,res)=>{
    if(fault==='auth'||sig!==h['ok-access-sign']||h['ok-access-key']!==fixture.api||h['ok-access-passphrase']!==fixture.passphrase||Math.abs(Date.parse(stamp)-now)>5000)return send([],'50113',401)
   }
   if(fault==='rate'){fault='';return send([],'50011',429)}
+  if(m==='POST'&&(fault==='dropProtect'&&area==='trade/order-algo'||
+    fault==='dropClose'&&area==='trade/order'&&q.reduceOnly&&q.ordType==='ioc'||
+    fault==='dropCancel'&&area.startsWith('trade/cancel-'))){
+   fault='';return req.socket.destroy()
+  }
   if(fault==='offline')return req.socket.destroy()
   if(m==='GET'){
    if(area==='public/time')return send({ts:String(now+skew)})
@@ -66,6 +71,8 @@ const server=createServer(async(req,res)=>{
    if(area==='account/config')return send({perm:'read_only,trade',posMode:'net_mode',acctLv:'2'})
    if(area==='account/trade-fee')return send({taker:'-0.001'})
    if(area==='account/balance')return send({totalEq:cash.toFixed(),details:[{ccy:'USDT',availBal:fault==='low'?'0':cash.toFixed()},{ccy:'ETH',availBal:eth.sub(locked()).toFixed(),cashBal:eth.toFixed(),frozenBal:locked().toFixed()}]})
+   if(area==='trade/fills')return send(allOrders().filter(r=>r.instId===q.instId&&+r.accFillSz>0).map(r=>({
+    instId:r.instId,side:r.side,ordId:r.ordId,fillPx:r.avgPx,fillSz:r.accFillSz,ts:r.fillTime,fee:r.fee,feeCcy:r.feeCcy})))
    if(area==='account/positions')return send(pos.eq(0)?[]:[{instId:perp,posSide:'net',mgnMode:'isolated',pos:pos.toFixed()}])
    if(area==='trade/order-algo')return algos.has(q.algoClOrdId)?send(algos.get(q.algoClOrdId)):send([],'51603')
    if(area==='trade/order'){
@@ -115,6 +122,10 @@ createInterface({input:process.stdin}).on('line',l=>{
  if(p.op==='pressure')pressure=p.enabled
  if(['trigger','profit'].includes(p.op))trigger(p.op==='profit')
  if(p.op==='dropStop')for(const a of guards())a.state='canceled'
+ if(['manualFlat','liquidate','halve'].includes(p.op)&&!pos.eq(0)){
+  const x=submit({instId:perp,side:pos.gt(0)?'sell':'buy',sz:pos.abs().div(p.op==='halve'?2:1).toFixed(),ordType:'market',clOrdId:'manual'+seq,category:p.op==='liquidate'?'full_liquidation':'normal'})
+  fill(x,last)
+ }
  if(p.op==='manualCancel')for(const o of open())o.state='canceled'
  const pending=isSpot=>guards().filter(a=>(a.instId===spot)===isSpot).map(a=>new D(a.sz).mul(unit(a)).toFixed())
  const count=id=>allOrders().filter(x=>x.instId===id&&+x.accFillSz>0).length
