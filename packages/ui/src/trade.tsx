@@ -191,7 +191,7 @@ export function TradeSettings({client}:{client:TradeClient}){
       </button>)}</div>
       <div className="nt11 fx"><button className="b7 o" disabled={!selected.ready.includes('demo')||selected.phase==='deleting'} onClick={next}>平台模拟</button>
       {!LIVE_REVIEWED&&<button className="b7" disabled>实盘 · 完成代码复查后开放</button>}</div>
-      {!selected.ready.length&&!selected.environments.length&&<p className="f13 su">{platform==='fund'?'场外基金没有平台模拟，暂不能提交。':platform==='futu'?'仅支持本机 OpenD 模拟账户，已完成模拟服务验证，暂未开放真实 OpenD 连接。':'本版本尚未接通此平台模拟账户。'}</p>}
+      {!selected.ready.length&&!selected.environments.length&&<p className="f13 su">{platform==='fund'?'场外基金没有平台模拟，暂不能提交。':platform==='futu'?'尚未接通本机 OpenD。仅支持模拟账户，已用模拟服务验证。':'本版本尚未接通此平台模拟账户。'}</p>}
       {selected.phase&&<button className="b7 d" disabled={busy} onClick={()=>void disable([selected],'删除平台模拟凭证')}>删除平台模拟凭证</button>}
       {selected.environments.map(v=><button className="b7 d" key={v} disabled={busy} onClick={()=>void disable([selected],'停用'+sources[selected.platform].name)}>停用{mode(v)}</button>)}</>:
       step===1?<><p>{tips[platform]}</p><p className="nt11">只输入{sources[platform].name}的模拟凭证。请在系统安全窗口中填写，切勿粘贴到聊天中。</p></>:
