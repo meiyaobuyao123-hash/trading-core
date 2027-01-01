@@ -442,11 +442,11 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
     return ()=>window.removeEventListener('trading:connect',receive);
   },[modal,busy,view]);
   const validate = () => {
-    const version = ++attempt.current;
+    const validationRevision = ++attempt.current;
     void run(async () => {
       let result: Draft | null;
-      try { result = await bridge.validate(input); } catch (e) { if (version !== attempt.current) return; throw e; }
-      if (version !== attempt.current) return;
+      try { result = await bridge.validate(input); } catch (e) { if (validationRevision !== attempt.current) return; throw e; }
+      if (validationRevision !== attempt.current) return;
       if (result) { setDraft(result); setWizard(4); } else setError('已取消安全输入，未保存连接。');
     });
   };
@@ -462,12 +462,12 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
   const hl=input.venue==='hyperliquid';
   const steps=hl?['选账户','填地址','读取校验','核对保存']:['选账户','创建 Key','安全输入','核对保存'];
   const [strategyTab,tabStrategy]=useState('交易策略'),[heading,detailTitle]=useState('')
-  const [guideText,explain]=useState('')
+  const [guideText,setGuideNotice34]=useState('')
   useEffect(()=>{
     const assets=()=>{showPaper(false);setEnvironment('live')}
     const visits=()=>{setPage('events');records('事件');selectDemo(false)}
     const connect=()=>setPage('exchanges')
-    const guide=(e:Event)=>explain(String((e as CustomEvent).detail))
+    const guide=(e:Event)=>setGuideNotice34(String((e as CustomEvent).detail))
     window.addEventListener('ma:assets',assets);window.addEventListener('ma:records',visits);window.addEventListener('ma:guide',guide);window.addEventListener('ma:connections',connect)
     return()=>{window.removeEventListener('ma:assets',assets);window.removeEventListener('ma:records',visits);window.removeEventListener('ma:guide',guide);window.removeEventListener('ma:connections',connect)}
   },[])
@@ -502,7 +502,7 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
       </header>}
       {options.authorization&&<LicensePanel call={options.authorization} header/>}
       {!online && <div className="tc-offline" role="status">当前离线。保留的数据可能已经过期，网络恢复后会重新校验。</div>}
-      {guideText&&<button className="b7" onClick={()=>explain("")}>{guideText}　×</button>}
+      {guideText&&<button className="b7" onClick={()=>setGuideNotice34("")}>{guideText}　×</button>}
       <div className="tc-stage">
         {page==='agent'&&options.portal?.strategy&&<Drafts visit={visitStrategy} edit={()=>{pane.current?.querySelector('iframe')?.focus();options.onAgentFocus?.()}} trade={options.trade} call={options.portal.strategy} go={k=>{setPicker(false);setPage("exchanges");if(k==="ths"||k==="ht"||k==="futu")choose(k)}}/>}
         <div ref={pane} className="tc-agent" aria-hidden={page!=='agent' || modal}/>
@@ -557,7 +557,7 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
             <div className="k7 about34 fx"><img width="64" height="64" src={appLogo} alt=""/><div><h2>MoneyAgent</h2><p>版本 {options.version??'见应用程序信息'}</p></div></div>
             <div className="g7 g2s"><div className="c7 block34"><h3>运行信息</h3><p className="kv7">本机服务 <b>{webState==='ready'?'可用':'等待连接'}</b></p><p className="kv7">实盘交易 <b>未开放</b></p></div>
             <div className="c7 block34"><h3>支持</h3>{options.trade&&<div className="fx"><DiagnosticExport client={options.trade}/><DiagnosticExport client={options.trade} copy/></div>}<p>操作遇到问题时可保留诊断记录。</p></div></div>
-            <div className="fx foot34">{[['用户协议','terms'],['隐私政策','privacy'],['退款规则','refund'],['风险说明','risk'],['开源许可','licenses']].map(([title,path])=><button className="b7 g" key={path} onClick={()=>path==='licenses'?explain('本机开源组件包括 Tauri（MIT 或 Apache-2.0）、React（MIT）、Node.js（MIT）。'):options.openGuide?.('https://www.ai100trading.cn/moneyagent/'+path)}>{title}</button>)}</div>
+            <div className="fx foot34">{[['用户协议','terms'],['隐私政策','privacy'],['退款规则','refund'],['风险说明','risk'],['开源许可','licenses']].map(([title,path])=><button className="b7 g" key={path} onClick={()=>path==='licenses'?setGuideNotice34('本机开源组件包括 Tauri（MIT 或 Apache-2.0）、React（MIT）、Node.js（MIT）。'):options.openGuide?.('https://www.ai100trading.cn/moneyagent/'+path)}>{title}</button>)}</div>
             <small>各平台的名称和标志归其所有者所有。MoneyAgent 与这些平台没有合作或从属关系。</small></section>}
           </div></div>}
         </main>}
