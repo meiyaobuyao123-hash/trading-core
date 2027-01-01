@@ -433,6 +433,7 @@ function PriceChart({call,d,rows}:{call:StrategyControl,d:Row,rows:Row[]}){
 }
 export function Scale15({row:r}:{row:Row}){
  const p=r.paper,f=r.fields,price=p?p.lost?null:p.mark:r.observation?.price
+ if(!p&&r.state==='已结束')return <><span>{show(f.source)}</span><span>{r.lastTrigger?'触发于 '+day(r.lastTrigger):'已停止'}</span><b>{r.lastTrigger&&r.lastTriggerPrice!=null?'触发时价格 '+String(r.lastTriggerPrice):''}</b></>
  const target=!p&&f.metric==='price'?f.value:null
  const levels:[string,unknown][]=[['现价',price],['触发',target],['止损',p?.stop??f.lowerStop],['止盈',p?.takeProfit],['下限',f.lower],['上限',f.upper]]
  for(const v of p?.levels??[])levels.push([v.side===1?'买单':'卖单',v.price])
@@ -454,7 +455,7 @@ export function WatchPanel({call,go,focusId,tab:filter,change:set,heading}:{call
  useEffect(()=>{if(target){set(group(target));marketPick('全部');pick(target.id)}},[target?.id,focusId])
  const rows:Row[]=items.filter((v:Row)=>group(v)===filter&&(market==='全部'||market===(v.fields.market.endsWith('_stock')||v.fields.source==='binance'&&v.preview?.kind&&v.preview?.kind!=='crypto'?'证券':'加密')))
  const d=rows.find(v=>v.id===id)??rows[0],p=d?.paper,f=d?.fields
- const detail=!!d&&details===d.id&&!!p,ended=filter==='已结束',watch=filter==='盯盘提醒'
+ const detail=!!d&&details===d.id&&!!p,ended=filter==='已结束',showAlerts34=filter==='盯盘提醒'
  const title=(r:Row)=>!r.paper&&r.fields.metric==='price'?r.fields.symbol+(r.fields.compare==='above'?' 涨至 ':' 跌至 ')+show(r.fields.value):r.paper?strategyName(r):condition(r.fields,r.fields)
  useEffect(()=>{heading(detail?title(d)+' · '+d.state+' '+elapsed(d.created):'');return()=>heading('')},[detail,d?.id,d?.state])
  const act=async(op:string,r?:Row)=>{try{
@@ -465,7 +466,7 @@ export function WatchPanel({call,go,focusId,tab:filter,change:set,heading}:{call
  const pending=d?.pending,paused=['已暂停','需要你处理'].includes(d?.state)
  const controls=d&&!ended&&!pending&&!d.testData&&<div className="fx">
  <button className="b7 g" onClick={()=>decide({title:(paused?'恢复 ':'暂停 ')+title(d),message:paused?'按最新行情重新核对，恢复后可能立即触发策略。':'暂停新增操作，已有持仓保留。',confirmText:paused?'恢复':'暂停',accept:()=>void act(paused?'resume':'pause',d)})}>{paused?'恢复':'暂停'}</button>
- <button className="b7 d" onClick={()=>setReview(d.id)}>{watch?'停用':'停止'}</button></div>
+ <button className="b7 d" onClick={()=>setReview(d.id)}>{showAlerts34?'停用':'停止'}</button></div>
  const fills=paper.fills??[],equity=paper.balance
  const retained=items.filter((r:Row)=>r.paper&&r.state==='已结束'&&Number(r.paper.qty)!==0&&!r.testData)
  const logs=(paper.events??[]).filter((e:Row)=>e.id===d?.id)
@@ -499,9 +500,9 @@ export function WatchPanel({call,go,focusId,tab:filter,change:set,heading}:{call
  {filter==='交易策略'&&<button className="b7 d" onClick={()=>decide({title:'全部暂停',message:'暂停全部模拟交易策略，保留持仓。',confirmText:'确认暂停',accept:()=>void act('pauseAll')})}>全部暂停</button>}</div></header>
  {rows.map(r=><button key={r.id} className={'s11'+(r===d?' on':'')} onClick={()=>pick(r.id)}>
  <Code symbol={r.fields.symbol}/><span className="co"><b>{title(r)}</b><span className="su f12">
- {ended?<>{r.next} {r.ended&&day(r.ended)}</>:watch?<>{r.fields.repeat?'重复':'一次'} {r.until&&day(r.until)}</>:<><i className={'dot15 '+(r.state==='运行中'?'on':'')}/>{r.state==='运行中'?'运行 '+elapsed(r.created):r.state}</>}</span></span>
- {ended?<><span>{show(r.fields.source)}</span><span>{r.paper&&show(r.paper.qty)+' 持仓'}</span><b className="rt">{r.paper?pnlText(r.paper.net):r.lastTrigger?'已触发':'已停止'}</b></>:<Scale15 row={r}/>}</button>)}
- {!rows.length&&<div className="blank34"><h2>{watch?'暂无提醒':ended?'暂无已结束记录':'暂无策略'}</h2><p>在对话中描述你的想法。确认草稿之前不会执行。</p><button className="b7 p" onClick={go}>开始对话</button></div>}
+ {ended?<>{r.next} {r.ended&&day(r.ended)}</>:showAlerts34?<>{r.fields.repeat?'重复':'一次'} {r.until&&day(r.until)}</>:<><i className={'dot15 '+(r.state==='运行中'?'on':'')}/>{r.state==='运行中'?'运行 '+elapsed(r.created):r.state}</>}</span></span>
+ {ended&&r.paper?<><span>{show(r.fields.source)}</span><span>{r.paper&&show(r.paper.qty)+' 持仓'}</span><b className="rt">{r.paper?pnlText(r.paper.net):r.lastTrigger?'已触发':'已停止'}</b></>:<Scale15 row={r}/>}</button>)}
+ {!rows.length&&<div className="blank34"><h2>{showAlerts34?'暂无提醒':ended?'暂无已结束记录':'暂无策略'}</h2><p>在对话中描述你的想法。确认草稿之前不会执行。</p><button className="b7 p" onClick={go}>开始对话</button></div>}
  </section>
  {!!retained.length&&<section className="c7 tile"><h2>未托管的持仓</h2>{retained.map((r:Row)=><div key={r.id} className="sb">{r.fields.symbol} {r.paper.qty}<span className={'t7 '+(!r.paper.stop?'r':'')}>{r.paper.stop?'本机监控 '+r.paper.stop:'无止损'}</span><button className="b7 g" onClick={hint}>设置止损</button></div>)}</section>}
  </>}

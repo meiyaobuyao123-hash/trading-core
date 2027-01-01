@@ -124,7 +124,7 @@ export function Assets({active,now,snapshots}:{active:Connection[];now:number;sn
      <div className="as2 co"><b>单独列示</b>{[...omitted].map(([unit,v])=><span key={unit}>{money(v.toFixed())} {unit}</span>)}<span>{excluded.length} 项未折算</span></div>
      <div className="as2 co"><b>未实现盈亏</b>{snapshots.map(s=><span key={s.connectionId}>{alias(s)}　{money(s.positions.reduce((v,r)=>v.add(r.unrealizedPnl??0),new Decimal(0)).toFixed())}</span>)}</div>
     </div>
-    <div className="g7 g2s tools34"><section className="c7"><h3 className="hd7">余额</h3>{snapshots.flatMap(s=>s.balances.map((r,i)=><div className="ba" key={s.connectionId+i}>
+    <div className="g7 g2s tools34"><section className="c7"><h3 className="hd7">余额</h3>{!snapshots.some(x=>x.balances.length)&&<p className="block34">当前没有可展示的余额</p>}{snapshots.flatMap(s=>s.balances.map((r,i)=><div className="ba" key={s.connectionId+i}>
      <b className="cb7">{r.asset}</b><div className="co"><b>{alias(s)}</b><small>占用 {r.used} {Number(r.debt)>0?' · 负债 '+r.debt:''}</small><span className="meter34"><i style={{width:Math.min(100,Math.max(0,100*Number(r.used)/(Number(r.total)||1)))+'%'}}/></span></div><div className="rt co"><b>{r.total}</b><small>可用 {r.free}</small></div>
     </div>))}</section>
     <div className="g7"><section className="c7 block34 g7"><h3>持仓</h3>
