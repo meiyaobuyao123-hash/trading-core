@@ -27,7 +27,7 @@ function mock(mountTradingShell){
  const q=new URLSearchParams(location.search),stamp=Date.now(),D=86400000,ago=stamp-6*D
  window.mode=q.get('lic')||'ACTIVE'
  const lic=()=>({state:window.mode,activatedAt:stamp-65*D,deadline:q.has('perm')?null:stamp+(+q.get('left')||300)*D,offlineUntil:stamp+28*D,online:true,versions:['0.14.1','0.14.0']})
- window.__TAURI_INTERNALS__={invoke:async(n,p)=>{if(n==='authorization')return lic();throw Error('x')}}
+ window.__TAURI_INTERNALS__={invoke:async(n,p)=>{if(n==='trading'&&p?.request?.input?.op==='history')return {strategies:[],orders:[]};if(n==='trading'&&p?.request?.input?.op==='events')return {items:[]};if(n==='authorization')return p?.op==='pendingActivation'?null:lic();throw Error('x')}}
  const conn=(id,alias,venue,kind)=>({id,alias,venue,kind,environment:'live',state:'connected',permission:{source:venue==='hyperliquid'?'address':'api',withdraw:venue==='hyperliquid'?'not_applicable':false,verified:true},checkedAt:stamp-60000})
  const connected=q.has('conn')
  const records=connected?[conn('HL1','Hyperliquid 主账户','hyperliquid','perpetual'),conn('BN1','币安现货','binance','spot')]:[]
@@ -77,7 +77,7 @@ function mock(mountTradingShell){
  const history={budget:{used:'148.00',pnl:'-0.66',byVenue:{binance:'98.60',hyperliquid:'49.40'},remaining:'52.00'},unverified:false,halt:false,strategies:[
   plat('p1','运行中',[order('ma1','open','pending')]),plat('p2','运行中',[order('ma2','open','filled','0.034','3290'),order('ma3','protect','pending')],{symbol:'BTC',stop:'95000'}),
   plat('p3','已结束',[order('ma4','open','filled','0.5','190'),order('ma5','reduce','filled','0.5','196')],{symbol:'SOL',platform:'okx',market:'spot',stop:'180'})]}
- const trade=q.has('trade')?async(op)=>op==='status'?['hyperliquid','binance','okx','futu','fund'].map((platform,i)=>({platform,ready:i<3?['demo']:[],environments:i<2?['demo']:[]})):op==='history'?history:
+ const trade=q.has('trade')?async(op)=>op==='readCaps'?{values:[50,200,20,1,3],ceilings:[500,2000,200,3,10]}:op==='status'?['hyperliquid','binance','okx','futu','fund'].map((platform,i)=>({platform,ready:i<3?['demo']:[],environments:i<2?['demo']:[]})):op==='history'?history:
   op==='preview'?{hash:'a'.repeat(64),platform:'binance',environment:'demo',symbol:'ETH',quantity:'0.034',price:'2900',stopLevel:'2750',stop:'平台标记价触发 2750',loss:'5.66 USDT',cost:'98.60 USDT',remaining:'101.40',summary:'开多 0.034，1 倍逐仓',maximum:'极端情况下可能损失全部逐仓本金和费用',quoteUntil:stamp+10000}:{ok:true}:undefined
  mountTradingShell(document.getElementById('trading-shell'),{view,refresh:view,cancel:async()=>{},validate:async input=>({id:'d',input,permission:{source:'address',withdraw:false,verified:true}}),save:view},{portal,trade,agentPane:pane,productName:'MoneyAgent',testNotification:async()=>{},authorization:async()=>lic(),openGuide:()=>{},openAgentSettings:()=>{}})
  if(q.has('gate'))gate.showLicenseGate()
