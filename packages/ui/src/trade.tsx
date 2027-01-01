@@ -1,4 +1,4 @@
-import {displayMoney} from './format.js'
+import {displayMoney,pnlText} from './format.js'
 import React,{useEffect,useState,useRef} from 'react'
 import {LIVE_REVIEWED,venues,defaults,ceilings,type Platform,type Environment,type Group} from '../../core/src/trade/limits.js'
 import {Ticket,Field,Risk,Code,PriceStrip} from './ticket.js'
@@ -356,10 +356,10 @@ export function PlatformRecords({client,events,go}:{go?:()=>void;client:TradeCli
    }})
  }
  if(!data)return <p role="status">{warning||'正在读取平台委托…'}</p>
- const history:any[]=data.strategies??[]
+ const ledgerRows:any[]=data.strategies??[]
  const archived=(r:any)=>r.state==='已结束'
- const closed=ended||(!history.some(s=>!archived(s))&&history.length>0)
- const rows=history.filter(s=>(events||archived(s)===closed)&&(filter==='全部市场'||sources[s.platform as Platform].name===filter))
+ const closed=ended||(!ledgerRows.some(s=>!archived(s))&&ledgerRows.length>0)
+ const rows=ledgerRows.filter(s=>(events||archived(s)===closed)&&(filter==='全部市场'||sources[s.platform as Platform].name===filter))
  const current=rows.find(s=>s.id===selected)??rows[0]
  const budget=data.budget
  const title=(s:any)=>s.symbol+' '+(({single:'单笔',grid:'网格',twap:'分批',recurring:'定投',dca:'补仓',trailing:'移动止损',rule:'规则'} as Record<string,string>)[s.kind]??'委托')
@@ -375,7 +375,7 @@ export function PlatformRecords({client,events,go}:{go?:()=>void;client:TradeCli
     {s.blocked&&<><b>需要你处理</b><button className="b7" disabled={busy} onClick={()=>control('manage',{strategy:s.id,op:'retry'},'重试上次未确认的操作？')}>重试</button></>}
     {(s.mismatch||s.blocked)&&<><p>持仓不一致 · 本机 {s.quantity} · 平台 {s.mismatch?.held??'待核对'}</p>
      <button className="b7" disabled={busy} onClick={()=>control('manage',{strategy:s.id,op:'adopt',value:s.mismatch?.held},'以平台为准，核对数量并按剩余持仓更新止损？')}>以平台为准</button></>}
-    {s.stop&&<button className="b7" disabled={busy} onClick={()=>control('manage',{strategy:s.id,op:'changeStop'},'新止损价须在现价和旧止损价之间。')}>改止损</button>}
+    {s.stop&&Number(s.quantity)>0&&<button className="b7" disabled={busy} onClick={()=>control('manage',{strategy:s.id,op:'changeStop'},'新止损价须在现价和旧止损价之间。')}>改止损</button>}
     <button className="b7" disabled={busy} onClick={()=>void control('manage',{strategy:s.id,op:'stop'},'停止开仓，保留现有止损？')}>停止</button>
     <button className="b7" disabled={busy} onClick={()=>void control('manage',{strategy:s.id,op:'close'},'撤销开仓挂单，平掉本策略的模拟持仓？')}>停止并平仓</button>
    </>}
@@ -416,16 +416,21 @@ export function PlatformRecords({client,events,go}:{go?:()=>void;client:TradeCli
   {warning&&<p role="alert">{warning}</p>}
 
   {!events&&<section className="k7 ov11">
-   <div className="co"><span>总盈亏</span><b className="big">{budget?.total??'待核对'}</b><span className="f13">今日 {budget?.pnl??'待核对'}</span></div>
-   <div/>
-   <div className="co"><span>已用本金</span><b className="f18">{budget?.used??'待核对'}{budget?.limit!=null?' / '+budget.limit:''} U</b>
-   {budget?.limit>0&&<progress value={budget.used} max={budget.limit}/>}</div>
+   <div className="co"><span>总盈亏</span><b className="big">{budget?.total!=null?<>{pnlText(budget.total).split('.')[0]}{pnlText(budget.total).includes('.')&&<small>.{pnlText(budget.total).split('.')[1]}</small>}<em>USDC</em></>:'待核对'}</b><span className="f13" style={{color:budget?.pnl>=0?'#7FE0B0':'#FF9A94'}}>今日 {budget?.pnl!=null?pnlText(budget.pnl):'待核对'}</span></div>
+   <div>{budget?.curve?.length>1&&<svg viewBox="0 0 300 80" role="img" aria-label="每日累计盈亏">
+     <polyline fill="none" stroke="#b6d1ff" strokeWidth="2" points={budget.curve.map((n:string,i:number,points:string[])=>{
+       const values=points.map(Number),lo=Math.min(...values),hi=Math.max(...values)
+       return (i*290/(points.length-1)+5)+','+(hi===lo?40:75-70*(Number(n)-lo)/(hi-lo))
+     }).join(' ')}/></svg>}</div>
+   <div className="co" style={{gap:8}}><div className="sb"><span>已用本金</span>{budget?.limit>0&&<span className="f13">{Math.round(100*budget.used/budget.limit)}%</span>}</div>
+     <b className="f18">{budget?.used!=null?displayMoney(budget.used):'待核对'}{budget?.limit!=null?' / '+budget.limit:''} USDC</b>
+     {budget?.limit>0&&<svg viewBox="0 0 190 20" role="img" aria-label="已用额度">{Array.from({length:38},(_,i)=><rect key={i} x={5*i} width={3} rx={1} height={20} fill={i<38*budget.used/budget.limit?'#78A5FF':'#4e5b75'}/>)}</svg>}</div>
   </section>}
   <section className="c7">
    <header className="sb">
     {events?<b>订单记录</b>:<nav className="tab7">
-     <button className={closed?'':'on'} onClick={()=>archive(false)}>交易策略<i>{history.filter(s=>!archived(s)).length}</i></button>
-     <button className={closed?'on':''} onClick={()=>archive(true)}>已结束<i>{history.filter(archived).length}</i></button>
+     <button className={closed?'':'on'} onClick={()=>archive(false)}>交易策略<i>{ledgerRows.filter(s=>!archived(s)).length}</i></button>
+     <button className={closed?'on':''} onClick={()=>archive(true)}>已结束<i>{ledgerRows.filter(archived).length}</i></button>
     </nav>}
     <div className="fx">
     <select aria-label="筛选平台" className="sl7" value={filter} onChange={e=>choose(e.target.value)}><option>全部市场</option>{venues.map(v=><option key={v}>{sources[v].name}</option>)}</select>

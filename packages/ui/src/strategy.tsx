@@ -72,7 +72,7 @@ export function Drafts({call,go,trade,visit,edit}:{visit?:(id?:string)=>void;edi
  const [previous,compare]=useState<Row>()
  const [sourcePanel,panel]=useState(false)
  const [review,ask]=useState<Decision>()
- const [why,explain]=useState('')
+ const [why,explainRequote]=useState('')
  const pending=rows.filter(r=>['待确认','缺少信息','行情中断'].includes(r.state))
  const running=rows.filter(r=>!pending.includes(r)&&!['已结束','已归档'].includes(r.state))
  const group=tab??(pending.length?'待确认':'运行中')
@@ -132,8 +132,8 @@ export function Drafts({call,go,trade,visit,edit}:{visit?:(id?:string)=>void;edi
      if(next){const updated=(await call({op:'list'})).items.find((v:Row)=>v.id===row.id)
        if(updated?.rev!==row.rev+1)throw Error('草稿已经变化，请重新核对市场。')
        r=await call({op:next,id:row.id,rev:updated.rev})}
-     if(r.recheck){compare(row.preview);explain(row.id)}
-     else explain('')
+     if(r.recheck){compare(row.preview);explainRequote(row.id)}
+     else explainRequote('')
      hint(r.recheck?'价格或时间发生变化，请核对新版本再确认。':r.duplicate?'已在另一个窗口确认':r.next);
      set((await call({op:'list'})).items);
    }catch(e){hint(e instanceof Error?e.message:'操作未完成，请重新查看状态')}
@@ -225,11 +225,11 @@ export function Drafts({call,go,trade,visit,edit}:{visit?:(id?:string)=>void;edi
     {(note||error)&&<p role="status" className="nt w">{error||note}</p>}
     {crypto&&!row.replaces?<div className="so7"><button className="sq7" aria-expanded={sourcePanel} disabled={busy} onClick={()=>panel(!sourcePanel)}>
       <Mark id={src==='binance'?'binance':'hyperliquid'}/><span className="co"><span className="su f12">行情来源</span><b>{label(src,f.market)}</b></span><span className="t7" style={{marginLeft:'auto'}}>{row.sources?.source==='用户原话'?'你设定':'默认'}</span>⌄</button>
-     {sourcePanel&&<div className="sm7 c7">{['perp','spot'].map(m=><React.Fragment key={m}><b className="f12 su">{show(m)}</b>
+     {sourcePanel&&<div className="sm7 c7"><div className="sourceScroll74">{['perp','spot'].map(m=><React.Fragment key={m}><b className="f12 su">{show(m)}</b>
        {['hyperliquid','binance'].map(e=><button key={e} className={m===f.market&&e===src?'on':''} disabled={busy||e==='binance'&&!available} onClick={()=>switchMarket(e,m)}>
         <Mark id={e==='binance'?'binance':'hyperliquid'} small/><span className="co"><b>{label(e,m)}</b><span className="su f12">{alert?'盯盘提醒':'模拟成交'}{e==='binance'&&!available?' · 暂不可用':''}</span></span>
         {m===f.market&&e===src&&mark&&<span className="rt f13" style={{marginLeft:'auto'}}>{show(mark)}{Number.isFinite(age)&&age>=0&&<small className="su f12">{age} 秒前</small>}</span>}
-       </button>)}</React.Fragment>)}
+       </button>)}</React.Fragment>)}</div>
        <p className="su f12">启动后不能更换来源，需停止后重新创建</p></div>}
     </div>:<Field label="行情来源">{show(src)}</Field>}
    {f.source==='binance'&&p?.kind==='stock'&&f.market==='perp'&&<p>合约价，不是股价</p>}

@@ -103,7 +103,7 @@ function mock(mountTradingShell){
   plat('p1','运行中',[order('ma1','open','pending')]),plat('p2','运行中',[order('ma2','open','filled','0.034','3290'),order('ma3','protect','pending')],{symbol:'BTC',stop:'95000'}),
   plat('p3','已结束',[order('ma4','open','filled','0.5','190'),order('ma5','reduce','filled','0.5','196')],{symbol:'SOL',platform:'okx',market:'spot',stop:'180'})]}
  const state=q.get('state')
- Object.assign(history.budget,{limit:200,total:'12.46'})
+ Object.assign(history.budget,{limit:200,total:'12.46',curve:['0.12','3.20','1.04','6.32','7.45','11.36','12.46']})
  const record=history.strategies[0]
  Object.assign(record,{mark:'2905',stop:'2750',quantity:'0.034',floating:'0.17',kind:'single'})
  Object.assign(record.orders[0],{qty:'0.034',price:'2900',side:'buy'})

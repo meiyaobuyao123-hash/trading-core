@@ -607,7 +607,7 @@ body,h1,h2,h3,p,ol{margin:0}
 .ik .sb{flex-wrap:wrap}
 .ik svg{width:100%;height:34px;display:block}
 .agr .cb7,.pg .cb7{overflow-wrap:anywhere;line-height:1.15;text-align:center}
-.agr .sm7{max-height:270px;overflow-y:auto}.sm7 .rt small{display:block}
+.agr .sm7{background:white}.sourceScroll74{max-height:192px;overflow-y:auto;scrollbar-width:thin;padding:2px}.agr .sm7 p{background:white}.agr .sm7 button{min-height:56px}.sm7 .rt small{display:block}
 .sm7 button,.sq7{white-space:normal;padding:10px}
 .agr .s7.channel{align-self:stretch;justify-content:center}
 .channel button{padding:0 10px}
@@ -658,7 +658,7 @@ body,h1,h2,h3,p,ol{margin:0}
 
 .pg .orders74{grid-template-columns:minmax(0,1fr) 296px;gap:14px}
 .orders74,.orders74 .g7{align-items:start;align-content:start;gap:14px}
-.orders74 .ov11{min-height:146px}
+.orders74 .ov11{min-height:147px}.orders74 .ov11 svg{width:100%;display:block;max-height:88px}
 .orders74 .ov11 span{color:#b4c0d4}
 .orders74 header{min-height:54px;padding:0 18px;flex-wrap:wrap}
 .pg .tab7 button{display:inline-flex;align-items:center;gap:6px;min-height:50px;color:#5A5F6A;border-bottom:2px solid transparent;margin-bottom:-1px}

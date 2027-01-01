@@ -119,9 +119,13 @@ export class Session{
     used=used.add(amount)
    }
    const loss=this.db.db.prepare('SELECT loss FROM daily WHERE day=? AND bucket=?').get(day(Date.now(),'crypto'),'crypto/demo')
-   const lifetime=(this.db.db.prepare('SELECT loss FROM daily WHERE bucket=?').all('crypto/demo')).reduce((total,row)=>total.sub(String(row.loss)),new D(0))
+   let lifetime=new D(0)
+   const curve=this.db.db.prepare('SELECT loss FROM daily WHERE bucket=? ORDER BY day').all('crypto/demo').map(row=>{
+    lifetime=lifetime.sub(String(row.loss))
+    return lifetime.toFixed()
+   }).slice(-30)
    const limit=this.db.get<number[]>('limits/crypto')?.[1]
-   return {used:used.toFixed(),byVenue,total:lifetime.toFixed(),limit,pnl:new D(String(loss?.loss??0)).negated().toFixed(),
+   return {used:used.toFixed(),byVenue,curve,total:lifetime.toFixed(),limit,pnl:new D(String(loss?.loss??0)).negated().toFixed(),
     remaining:limit===undefined?null:new D(limit).sub(used).sub(additional).toFixed()}
   }catch{return null}
  }
