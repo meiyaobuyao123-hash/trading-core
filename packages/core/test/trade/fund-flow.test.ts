@@ -23,6 +23,9 @@ it('fund drafts survive reopen, cannot be sent to the trading or paper service a
    await expect(svc.control({...ref,op:'confirm'})).rejects.toThrow(/复查/)
    expect(()=>svc.tradeDraft(ref.id,1)).toThrow()
    expect(await svc.control({...ref,op:'discard'})).toMatchObject({state:'已放弃'})
+   expect((await svc.control({op:'list'}) as any).items).toEqual([])
+   expect(book.get(ref.id)).toMatchObject({kind:'fund',state:'已放弃'})
+   await expect(svc.control({...ref,op:'confirm'})).rejects.toThrow()
   }
   expect(book.list('strategies')).toHaveLength(0)
  }finally{book.close()}

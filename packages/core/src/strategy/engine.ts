@@ -214,7 +214,9 @@ export class Strategy{
         d.state='已归档';d.next='需要时请重新起草';d.rev++;this.book.tx(()=>this.book.save(d));
       }
       const byId=new Map(this.rows().map(d=>[d.id,d]));
-      return {items:rows.slice(0,20).map(d=>rowView(byId.get(d.id)??d))};
+      // A fund draft never runs. Keep discarded or expired records in the book, out of the action panel.
+      const visible=rows.filter(d=>d.kind!=='fund'||liveDraft(d));
+      return {items:visible.slice(0,20).map(d=>rowView(byId.get(d.id)??d))};
     }
     ensure(typeof id==='string'&&Number.isInteger(rev),'请重新打开卡片');
     const confirm=id+'/'+rev;
