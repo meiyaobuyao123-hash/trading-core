@@ -547,7 +547,7 @@ export function StockDialog({client,close}:{client:TradeClient;close:()=>void}){
  const [decision,card]=useState<any>(),[receipt,result]=useState('')
  const live=(binding?.environment??selected?.environment)==='live'
  const currency=(binding?.market??selected?.market)==='HK'?'港元':'美元'
- async function invoke(params:any){
+ async function askOpenD(params:any){
   if(busyRef.current)return
   busyRef.current=true;setBusy(true);fail('');result('')
   try{
@@ -561,28 +561,28 @@ export function StockDialog({client,close}:{client:TradeClient;close:()=>void}){
    }
   }catch(e){fail(String(e));card(undefined)}finally{busyRef.current=false;setBusy(false)}
  }
- useEffect(()=>{const d=modal.current!;d.showModal();void invoke({step:'state'});return ()=>d.close()},[])
+ useEffect(()=>{const d=modal.current!;d.showModal();void askOpenD({step:'state'});return ()=>d.close()},[])
  return <dialog ref={modal} className="c7 cf dg decision33" aria-label="富途交易" style={{height:'auto',maxHeight:'85vh',overflow:'auto'}} onCancel={e=>{e.preventDefault();if(!busy)close()}}>
   <section style={{padding:24,display:'grid',gap:14}}>
    <h2 className="f18 b6">富途 OpenD · {binding?.connected?'管理':'连接'}</h2>
    {live&&<b className="band15 live">实盘，使用真实资金</b>}
    {decision?<><p>{decision.trial?'试挂一手限价单，核对后撤销。实际成交仍可能造成损失。第一笔真实买入由你在确认卡上决定。':decision.disable?'停用该账户的交易连接。仍有持仓或挂单时不能停用。':decision.symbol+' · 买入 '+decision.qty+' 股 · 限价 '+decision.price+' · 止损 '+decision.stop}</p>
    {!decision.disable&&<b className="num">预计委托额 {decision.trial?.spend??decision.cost} {currency}</b>}
-   <button className="b7 p" disabled={busy} onClick={()=>invoke({step:decision.trial?'trial':decision.disable?'disable':'buy',nonce:decision.nonce,approved:true})}>{decision.trial?'确认试挂并撤单':decision.disable?'确认停用':'确认下单'}</button>
+   <button className="b7 p" disabled={busy} onClick={()=>askOpenD({step:decision.trial?'trial':decision.disable?'disable':'buy',nonce:decision.nonce,approved:true})}>{decision.trial?'确认试挂并撤单':decision.disable?'确认停用':'确认下单'}</button>
    <button className="b7 o" disabled={busy} onClick={()=>card(undefined)}>返回修改</button></>:<>
    {!binding?.connected&&<><label>本机端口 <input value={port} inputMode="numeric" onChange={e=>{editPort(e.target.value);list([]);pick(undefined)}}/></label>
-   <button className="b7 o" disabled={busy} onClick={()=>invoke({step:'list',port:Number(port)})}>重新检查</button>
+   <button className="b7 o" disabled={busy} onClick={()=>askOpenD({step:'list',port:Number(port)})}>重新检查</button>
    {accounts.map(a=><button key={a.ref} aria-pressed={a.ref===selected?.ref} className={'b7 '+(a.ref===selected?.ref?'p':'o')} onClick={()=>{pick(a);editCode(a.market==='HK'?'00700':'AAPL');single(a.market==='HK'?'10000':'300');setTotal(a.market==='HK'?'30000':'1000')}}>{a.environment==='demo'?'模拟':'实盘'} · {a.market} · 尾号 {a.suffix}</button>)}</>}
    {(selected||binding?.connected)&&<label>股票代码 <input value={code} onChange={e=>editCode(e.target.value.toUpperCase())}/></label>}
    {selected&&<><label>单笔上限（{currency}）<input inputMode="decimal" value={cap} onChange={e=>single(e.target.value)}/></label>
    <label>总投入（{currency}）<input inputMode="decimal" value={total} onChange={e=>setTotal(e.target.value)}/></label>
-   <button className="b7 p" disabled={busy} onClick={()=>invoke({step:'select',port:Number(port),ref:selected.ref,market:selected.market,environment:selected.environment,code,limits:[Number(cap),Number(total),selected.market==='HK'?1000:50,1,3]})}>查看试单</button></>}
+   <button className="b7 p" disabled={busy} onClick={()=>askOpenD({step:'select',port:Number(port),ref:selected.ref,market:selected.market,environment:selected.environment,code,limits:[Number(cap),Number(total),selected.market==='HK'?1000:50,1,3]})}>查看试单</button></>}
    {binding?.connected&&<>
    <p>{binding.market} · {live?'仅在平台授权范围内使用':'平台模拟 · 本机止损要求软件运行'}</p>
    <label>股数 <input value={qty} onChange={e=>setQty(e.target.value)}/></label>
    <label>限价 <input value={price} placeholder="默认用卖一价" onChange={e=>setPrice(e.target.value)}/></label>
    <label>止损 <input value={stop} onChange={e=>setStop(e.target.value)}/></label>
-   <button className="b7 p" disabled={busy} onClick={()=>invoke({step:'preview',code,qty:Number(qty),price,stop})}>核对买入单</button>
+   <button className="b7 p" disabled={busy} onClick={()=>askOpenD({step:'preview',code,qty:Number(qty),price,stop})}>核对买入单</button>
    <button className="b7 o" disabled={busy} onClick={()=>card({disable:true})}>停用</button></>}</>}
    {receipt&&<p role="status">{receipt}</p>}{error&&<p role="alert">{error}</p>}
    <button className="b7 g" disabled={busy} onClick={close}>关闭</button>

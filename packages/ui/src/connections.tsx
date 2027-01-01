@@ -19,17 +19,17 @@ export function Connections({category="全部",options,portfolio,active,start,ma
  useEffect(()=>{
   const call=portal?.strategy
   if(!call||assets||category==='证券与基金')return
-  let stopped=false,pending=false
+  let quotePollingEnded=false,pending=false
   async function reload(){
-   if(pending||stopped||document.hidden)return
+   if(pending||quotePollingEnded||document.hidden)return
    pending=true
    try{const result=await call!({op:'builtInPrices'})
-    if(!stopped)setPrices(Object.fromEntries((result?.values??[]).map((x:Row)=>[x.source,x])))
-   }catch{if(!stopped)setPrices({})}finally{pending=false}
+    if(!quotePollingEnded)setPrices(Object.fromEntries((result?.values??[]).map((x:Row)=>[x.source,x])))
+   }catch{if(!quotePollingEnded)setPrices({})}finally{pending=false}
   }
   void reload()
   const refresh=setInterval(reload,15000),tick=setInterval(()=>setClock(Date.now()),1000)
-  return ()=>{stopped=true;clearInterval(refresh);clearInterval(tick)}
+  return ()=>{quotePollingEnded=true;clearInterval(refresh);clearInterval(tick)}
  },[portal?.strategy,assets,category])
  const latest=(id:SourceId)=>{
   const r=prices[id],age=Math.floor((clock-r?.at)/1000)
