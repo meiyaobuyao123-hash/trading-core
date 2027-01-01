@@ -1,5 +1,5 @@
-// Personal preview: demo enrollment only, never selected by an environment variable.
-export const LIVE_REVIEWED=false
+// V4.2: only the reviewed build may offer enrollment. No runtime override or automatic opt-in.
+export const LIVE_REVIEWED=true
 export const venues=['hyperliquid','binance','okx','futu','fund'] as const
 export type Platform=typeof venues[number]
 export type Environment='live'|'demo'
