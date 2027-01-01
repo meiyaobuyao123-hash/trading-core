@@ -60,7 +60,7 @@ export function restingMove(t:Tick):Move{
  const {lines,q}=lattice(p.low!,p.high!,p.count,p.total,t.leverage,t.step,t.tick,p.geo)
  const gap=c.origin??nearest(lines,t.price)
  state.origin=gap
- const need=buy?p.count-gap:gap
+ const need=p.upperGuard?0:buy?p.count-gap:gap
  if(!c.index&&need>0){
   if(!w.length)return send('open',initial,q.mul(need),0,true)
   return {state}
@@ -73,6 +73,13 @@ export function restingMove(t:Tick):Move{
  if(stale)return {state,cancelLevel:stale.level}
  for(const r of desired){
   if(pending.some(x=>x.level===r.level))continue
+  // Passive orders can reduce then reopen after another fill while the host sleeps.
+  // Submit normal limits. Account for the reducing part at fill time against signed net size.
+  if(p.upperGuard){
+   const next=send('open',r.price,q,r.level)
+   next.order!.side=r.side!
+   return next
+  }
   return send(r.side===side?'open':'reduce',r.price,q,r.level)
  }
  return {state}

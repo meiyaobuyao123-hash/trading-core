@@ -30,7 +30,9 @@ function trade(q,kind,avg=price){
 }
 function trigger(){
  for(const a of algos.values())if(conditional(a)){
-  const t=trade({...a,type:'MARKET'},'full',Number(a.triggerPrice)-.1)
+  const position=positions.get(a.symbol)||0
+  if(a.closePosition&&(a.side==='SELL'?position<=0:position>=0))continue
+  const t=trade({...a,type:'MARKET',reduceOnly:'true',quantity:a.closePosition?pack(Math.abs(position)):a.quantity},'full',Number(a.triggerPrice)-.1)
   a.algoStatus='FINISHED';a.actualOrderId=String(t.orderId);a.actualPrice=t.avgPrice;a.triggerTime=stamp()
  }
 }
@@ -100,9 +102,9 @@ const server=createServer((req,res)=>{
     if(fault==='partial')fault=''
     return end(row)
    }
-   if(path==='/fapi/v1/algoOrder'&&q.type==='STOP_MARKET'&&q.reduceOnly==='true'&&q.workingType==='MARK_PRICE'){
+   if(path==='/fapi/v1/algoOrder'&&q.type==='STOP_MARKET'&&(q.closePosition==='true'?q.quantity===undefined&&q.reduceOnly===undefined:q.reduceOnly==='true'&&+q.quantity>0)&&q.workingType==='MARK_PRICE'){
     if(fault==='noStop')return end({code:-2021},400)
-    const row={algoId:serial++,clientAlgoId:q.clientAlgoId,symbol,side:q.side,quantity:q.quantity,triggerPrice:q.triggerPrice,reduceOnly:true,algoStatus:'NEW',createTime:now}
+    const row={algoId:serial++,clientAlgoId:q.clientAlgoId,symbol,side:q.side,closePosition:q.closePosition==='true',quantity:q.quantity??'0',triggerPrice:q.triggerPrice,reduceOnly:true,algoStatus:'NEW',createTime:now}
     algos.set(row.clientAlgoId,row);return end(row)
    }
   }
@@ -132,7 +134,18 @@ server.listen(0,'127.0.0.1',()=>{
   if(p.op==='dropStop')for(const o of algos.values())if(conditional(o))o.algoStatus='CANCELED'
   if(p.op==='manualCancel')for(const o of orders.values())if(resting(o))o.status='CANCELED'
   if(p.op==='quote')price=p.px
-  if(p.op==='crossGrid'){
+  if(p.op==='sleepThree'||p.op==='crossThree'){
+   const side=p.side==='sell'?'sell':'buy',dir=side==='buy'?1:-1
+   const ladder=[...orders.values()].filter(r=>r.status==='NEW'&&r.side===side.toUpperCase()&&!r.reduceOnly).sort((a,b)=>dir*(b.price-a.price)).slice(0,3)
+   for(const r of ladder){
+    const n=+r.origQty
+    positions.set(r.symbol,Number(pack((positions.get(r.symbol)||0)+dir*n)))
+    Object.assign(r,{status:'FILLED',avgPrice:r.price,executedQty:r.origQty,updateTime:stamp()})
+    fills.set(r.orderId,[{orderId:r.orderId,id:serial++,symbol:r.symbol,side:r.side,qty:r.origQty,price:r.price,commission:pack(n*r.price*.0004),commissionAsset:'USDT',time:stamp()}])
+   }
+   if(p.op==='sleepThree')trigger()
+ }
+ if(p.op==='crossGrid'){
    price=2480
    for(const r of orders.values()){
     if(r.status!=='NEW'||r.side!=='BUY'||Number(r.price)!==price||r.reduceOnly)continue
@@ -154,6 +167,6 @@ server.listen(0,'127.0.0.1',()=>{
  }
  if(p.op==='position')positions.set('ETHUSDT',p.size)
   answer({spot:spot.state(),events,positions:Object.fromEntries(positions),open:[...orders.values()].filter(resting).length,
-   protected:[...algos.values()].filter(conditional).map(x=>x.quantity),trades:fills.size})
+   protected:[...algos.values()].filter(conditional).map(x=>x.closePosition?'whole':x.quantity),trades:fills.size})
  }).on('close',()=>{server.closeAllConnections();server.close()})
 })

@@ -128,7 +128,7 @@ export function futuresChannel(input:Record<string,string>,db:Ledger,wire:Wire=d
    return [...data[0],...data[1]].flatMap((v:any)=>{
     const id=v.clientAlgoId??v.clientOrderId
     if(typeof id!=='string'||trialOrders.has(id))return []
-    const opening=!v.clientAlgoId&&v.type==='LIMIT'&&v.reduceOnly===false&&!v.closePosition&&v.side===g.side.toUpperCase()
+    const opening=!v.clientAlgoId&&v.type==='LIMIT'&&v.reduceOnly===false&&!v.closePosition&&(g.upperGuard||v.side===g.side.toUpperCase())
     return [opening?id:{ref:id}]
    })
   },

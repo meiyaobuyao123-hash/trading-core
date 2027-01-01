@@ -66,7 +66,7 @@ export function Connections({category="全部",options,portfolio,active,start,ma
  const current=active.find(c=>c.id===selectedId)??active[0]
  const linked=dataIds.filter(connected), has=!!(active.length||linked.length||accountsExist())
  const list=(ids:SourceId[])=>ids.map(id=><div className="ro12" key={id}><Mark id={id}/><div className="co"><b>{sources[id].name}</b><small className="su">{sources[id].ability}</small></div><span className="t7">{status(id)||({hyperliquid:'钱包地址',binance:'只读 Key',okx:'只读 Key',fund:'App 扫码'} as Row)[id]||sources[id].mode}</span><button className="b7 o" onClick={e=>open(id,e.currentTarget)}>{connected(id)?'管理':id==='ths'?'填写 Key':sources[id].mode}</button></div>)
- const share=(id:string)=>{const a=accounts.find(x=>x.id===id);return a&&!browser&&snap.access?<label className="kv7">允许 Agent 查看资产<input type="checkbox" disabled={busy} checked={isShared(a)} onChange={e=>void grant(a.id,e.currentTarget.checked)}/></label>:null}
+ const share=(id:string)=>{const a=accounts.find(x=>x.id===id);return a&&!browser&&snap.access?<label className="kv7">允许 Agent 查看资产<input type="checkbox" className="share55" role="switch" disabled={busy} checked={isShared(a)} onChange={e=>void grant(a.id,e.currentTarget.checked)}/></label>:null}
  return <div className="g7 connections34">
  <div className="g7">
  {assets?<section className="c7"><h3 className="hd7">连接账户后查看资产</h3>{list(rows)}</section>:<>

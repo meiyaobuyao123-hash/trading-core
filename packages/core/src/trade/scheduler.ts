@@ -98,7 +98,7 @@ export class Scheduler{
    if(!this.can(g))continue
    const pos=this.broker.position(g)
    const t:Tick={id,rev:g.version,program:p,cursor:c,at:now,price:s.price,step:s.step,minimum:s.minimum,tick:s.tick,symbol:g.symbol,
-    leverage:g.leverage,stop:g.stop??'',qty:pos.qty.toFixed(),used:pos.cost.add(pos.reserved).toFixed(),side:g.side}
+    leverage:g.leverage,stop:g.stop??'',qty:(p.upperGuard?pos.signed:pos.qty).toFixed(),used:pos.cost.add(pos.reserved).toFixed(),side:g.side}
    // OpenD simulation supports regular limits only. The broker verifies the same order terms.
    if(g.platform==='futu')t.limitOnly=true
    const first=orders.find(r=>r.intent.purpose==='open'&&+r.response.filled>0)

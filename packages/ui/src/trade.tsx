@@ -11,7 +11,7 @@ type Review={platform:Platform;environment:Environment;symbol:string;summary:str
 type Report={state:string;symbol:string;quantity:string;price:string;stop?:string}
 export type TradeClient=(op:'readCaps'|'setCaps'|'status'|'diagnostics'|'authorize'|'limits'|'check'|'test'|'confirm'|'disable'|'orders'|'history'|'halt'|'resume'|'submit'|'preview'|'manage',params?:unknown)=>Promise<any>
 const detail={hyperliquid:'永续与现货，API 钱包',binance:'现货与 U 本位合约，本机密钥',okx:'现货与 USDT 永续',futu:'港股与美股，登录 OpenD 后使用',fund:'场外基金申购与赎回'}
-const tips={hyperliquid:'到官方 API 页面创建专用钱包。不要使用主钱包私钥。现货由本机监控止损，Mac 必须保持运行。',binance:'先开通模拟合约账户，再创建专用模拟凭证。仅支持单向持仓、单币种保证金。不得填写实盘凭证。',okx:'在全球站创建读取和交易权限，使用买卖模式。未绑定 IP 的密钥可能因闲置失效。',futu:'在 OpenD 选择本机密钥并重启。交易密码只在 OpenD 输入，用完请锁定。模拟止损由本机执行。',fund:'请在同花顺 App 扫码。每一笔申购、赎回都需单独确认。'}
+const tips={hyperliquid:'到官方 API 页面创建专用钱包。不要使用主钱包私钥。现货由本机监控止损，Mac 必须保持运行。',binance:'先开通模拟合约账户，再创建专用模拟凭证。仅支持单向持仓、单币种保证金。不得填写实盘凭证。',okx:'在全球站创建读取和交易权限，使用买卖模式。未绑定 IP 的密钥可能因闲置失效。',futu:'只支持本机 127.0.0.1 的 OpenD 模拟账户。模拟止损由本机执行，睡眠时暂停。',fund:'请在同花顺 App 扫码。每一笔申购、赎回都需单独确认。'}
 const tradeLimitLabels=['单笔金额','总投入','单日亏损','杠杆倍数','同时运行策略数']
 const units={crypto:'USDC / USDT',US:'美元',HK:'港元',fund:'人民币'}
 const blank=()=>venues.map(platform=>({platform,ready:[],environments:[]} as State))
@@ -30,7 +30,7 @@ function Limits({client,groups,save,busy}:{client:TradeClient;groups:Group[],sav
  {tradeLimitLabels.map((label,j)=>ceilings[k][j]&&(j!==3||k==='crypto')?<label key={j}>{label}<input inputMode="decimal" value={vals[i][j]} onChange={ev=>set(vals.map((row,n)=>n===i?row.map((v,m)=>j===m?ev.target.value:v):row))}/><small>这一版最高 {ceilings[k][j]}</small></label>:null)}</fieldset>)}
  <button className="b7 p tc-primary" disabled={busy||!valid} onClick={()=>save(groups.map((group,i)=>({group,limits:vals[i].map(Number)})))}>保存限额</button></>
 }
-export type Decision={title:string;message:string;confirmText:string;details?:string[];alternate?:string;other?:()=>void;danger?:boolean;initial?:string;stop?:'stop'|'close';spotPaper?:boolean;levels?:[string,unknown][];accept:(value:string)=>void}
+export type Decision={title:string;message:string;confirmText:string;details?:string[];alternate?:string;other?:()=>void;danger?:boolean;initial?:string;stop?:'stop'|'close';simulation?:boolean;spotPaper?:boolean;levels?:[string,unknown][];accept:(value:string)=>void}
 export function DecisionDialog({choice,onClose}:{choice:Decision;onClose:()=>void}){
  const ref=useRef<HTMLDialogElement>(null)
  const [value,setValue]=useState(choice.stop??choice.initial??'')
@@ -46,7 +46,7 @@ export function DecisionDialog({choice,onClose}:{choice:Decision;onClose:()=>voi
     {choice.levels&&<PriceStrip levels={choice.levels}/>}
     {choice.initial!=null&&<label>{choice.initial===''?'反向仓位的新止损价':'新止损价，只能收紧'}<input autoFocus inputMode="decimal" aria-label="新止损价" value={value} onChange={e=>setValue(e.target.value)}/></label>}
     {choice.stop&&(['stop','close'] as const).map(op=><button type="button" key={op} className={'op'+(op===value?' on':'')} aria-pressed={op===value} onClick={()=>setValue(op)}>
-     <i/><span className="co"><b className="b6">{op==='stop'?'停止并保留持仓':'停止并平仓'}</b>
+     <i/><span className="co"><b className="b6">{op==='stop'?'停止并保留持仓':choice.simulation?'停止并平仓（模拟）':'停止并平仓'}</b>
      <span className="f13">{op==='stop'?(choice.spotPaper?'撤销剩余模拟委托，停止本机止损保护':'撤销开仓挂单，保留已有止损'):'撤销开仓挂单，按市价平掉本策略的持仓'}</span></span></button>)}
    </div>
   </div>
@@ -56,7 +56,7 @@ export function DecisionDialog({choice,onClose}:{choice:Decision;onClose:()=>voi
    <button type="button" className={'b7 '+(choice.danger?'d':'p')} disabled={!valid} data-decision="accept" onClick={()=>{
     if(sent.current||!valid)return
     sent.current=true;onClose();choice.accept(value)
-   }}>{choice.confirmText}</button>
+   }}>{choice.simulation&&value==='close'?'确认模拟平仓':choice.confirmText}</button>
   </div>
  </dialog>
 }
@@ -187,11 +187,11 @@ export function TradeSettings({client}:{client:TradeClient}){
     <div className="mbd"><h2 className="mh">{step? sources[platform].name+' · '+steps[step]:'选择平台'}</h2>
      <div className="scroll74">
      {step===0?<><div className="xs">{rows.map(r=><button key={r.platform} className={'xo'+(r.platform===platform?' on':'')} aria-pressed={r.platform===platform} onClick={()=>enter(r.platform)}>
-       <Mark id={r.platform}/><b className="b6">{sources[r.platform].name}</b><span className="f12 su">{{hyperliquid:'API 钱包',binance:'本机密钥',okx:'Key、Secret、口令',futu:'OpenD 解锁',fund:'App 扫码'}[r.platform]}</span>
+       <Mark id={r.platform}/><b className="b6">{sources[r.platform].name}</b><span className="f12 su">{{hyperliquid:'API 钱包',binance:'本机密钥',okx:'Key、Secret、口令',futu:'本机 OpenD 模拟账户',fund:'App 扫码'}[r.platform]}</span>
       </button>)}</div>
       <div className="nt11 fx"><button className="b7 o" disabled={!selected.ready.includes('demo')||selected.phase==='deleting'} onClick={next}>平台模拟</button>
       {!LIVE_REVIEWED&&<button className="b7" disabled>实盘 · 完成代码复查后开放</button>}</div>
-      {!selected.ready.length&&!selected.environments.length&&<p className="f13 su">{platform==='fund'?'场外基金没有平台模拟，暂不能提交。':'本版本尚未接通此平台模拟账户。'}</p>}
+      {!selected.ready.length&&!selected.environments.length&&<p className="f13 su">{platform==='fund'?'场外基金没有平台模拟，暂不能提交。':platform==='futu'?'仅支持本机 OpenD 模拟账户，已完成模拟服务验证，暂未开放真实 OpenD 连接。':'本版本尚未接通此平台模拟账户。'}</p>}
       {selected.phase&&<button className="b7 d" disabled={busy} onClick={()=>void disable([selected],'删除平台模拟凭证')}>删除平台模拟凭证</button>}
       {selected.environments.map(v=><button className="b7 d" key={v} disabled={busy} onClick={()=>void disable([selected],'停用'+sources[selected.platform].name)}>停用{mode(v)}</button>)}</>:
       step===1?<><p>{tips[platform]}</p><p className="nt11">只输入{sources[platform].name}的模拟凭证。请在系统安全窗口中填写，切勿粘贴到聊天中。</p></>:

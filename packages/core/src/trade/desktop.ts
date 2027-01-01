@@ -191,13 +191,21 @@ export class DesktopTrading {
     ensure(orders.every(r=>r.qty.mul(r.price).gte(s.minimum)),'补仓金额低于平台下限')
     ensure(orders.every(r=>side==='buy'?r.price.gt(g.stop!):r.price.lt(g.stop!)),'止损位于补仓区间内，请修改止损')
    }
+   g.wholeStop=true
    p.resting=true
    // Source and order policy are bound to this exact reviewed program in the local ledger.
    delete g.orderType;delete g.tif
    if(p.kind==='grid'){
     const {lines,q}=lattice(p.low!,p.high!,p.count,p.total,g.leverage,s.step,s.tick,p.geo)
     const anchor=lines.reduce((best,x,i)=>x.sub(s.price).abs().lt(lines[best].sub(s.price).abs())?i:best,0)
-    const seed=side==='buy'?p.count-anchor:anchor
+    if(p.upperGuard){
+     ensure(g.platform==='binance'&&g.side==='buy','该平台无法预挂双侧整仓止损，请使用单向网格或本机模拟盘')
+     g.upperGuard=quantize(p.upperGuard,s.tick,false)
+     ensure(number(g.upperGuard).gt(p.high!)&&number(s.price).lt(g.upperGuard)&&number(s.price).gt(g.stop!),'行情或止损超出中性网格保护范围')
+     p.upperGuard=g.upperGuard
+    }
+    const seed=p.upperGuard?0:side==='buy'?p.count-anchor:anchor
+    if(!p.upperGuard)ensure(seed>0,'无法先挂整仓保护，请等行情回到网格区间再开通')
     const initial=q.mul(seed).mul(s.price).mul('1.005')
     ensure(initial.lte(number(g.capital).mul(g.leverage)),'底仓会超出本金，请调整网格')
     g.single=initial.gt(g.single)?initial.toFixed():g.single
@@ -206,7 +214,7 @@ export class DesktopTrading {
   validateGrant(g,Date.now())
   const price=x.orderType==='limit'?quantize(number(x.price).toFixed(),s.tick,side==='sell'):
    quantize(number(s.price).mul(side==='buy'?'1.005':'.995').toFixed(),s.tick,side==='buy')
-  const qty=number(p?.kind==='grid'?number(p.cap).mul(x.leverage).toFixed():g.single).div(number(price).mul(s.step)).floor().mul(s.step).toFixed()
+  const qty=g.upperGuard&&p?lattice(p.low!,p.high!,p.count,p.total,g.leverage,s.step,s.tick,p.geo).q.toFixed():number(p?.kind==='grid'?number(p.cap).mul(x.leverage).toFixed():g.single).div(number(price).mul(s.step)).floor().mul(s.step).toFixed()
   const cost=number(qty).mul(price)
   ensure(cost.gte(s.minimum),'金额太小，请提高委托额')
   ensure(number(s.available,true).gte(cost.div(x.leverage)),'余额不足，请减小委托额')
@@ -216,10 +224,10 @@ export class DesktopTrading {
   g.hash=draftDigest(g)
   const hash=digest(p?{g,arm,p}:{g,intent})
   this.reviews.clear()
-  const label=p?({grid:'单向网格',dca:'补仓',twap:'分批',recurring:'定投',rule:'自定义开仓',trailing:'移动止损'})[p.kind]:''
-  const note=p?label+' · 本金上限 '+p.total+' · 每次最多 '+p.cap+' · '+(p.kind==='grid'?p.count+' 格，起始仓位后各档限价挂单，含底仓单次最高 '+g.single:'最多 '+p.count+' 笔')+
+  const label=p?({grid:g.upperGuard?'中性网格 · 会双向开仓，按净持仓开仓或减仓 · 下止损 '+g.stop+' · 上止损 '+g.upperGuard:'单向网格',dca:'补仓',twap:'分批',recurring:'定投',rule:'自定义开仓',trailing:'移动止损'})[p.kind]:''
+  const note=p?label+' · 本金上限 '+p.total+' · 每次最多 '+p.cap+' · '+(p.kind==='grid'?p.count+(g.upperGuard?' 格，初始空仓，上下两侧限价挂单':' 格，起始仓位后各档限价挂单，含底仓单次最高 '+g.single):'最多 '+p.count+' 笔')+
    (p.kind==='twap'?'，本机均分，每 '+p.interval!/60000+' 分钟一笔':'')+
-   ' · 截止 '+new Date(g.expires).toLocaleString()+(p.resting?' · 平台限价，睡眠时仍可能成交，补挂与保护更新需本机运行':' · 仅在软件运行时触发，睡眠时不执行')+(x.stopPct?' · 按确认时行情设固定止损 '+x.stopPct+'%':''):''
+   ' · 截止 '+new Date(g.expires).toLocaleString()+(p.resting?' · 平台限价，止损按触发时整个仓位执行。睡眠时会成交，补挂和撤余单须等唤醒':' · 仅在软件运行时触发，睡眠时不执行')+(x.stopPct?' · 按确认时行情设固定止损 '+x.stopPct+'%':''):''
   this.reviews.set(hash,{grant:g,intent:p?arm:intent,...(p?{program:p,note}:{}),deadline:s.at+10000})
   const loss=g.stop?number(price).sub(g.stop).abs().times(qty):capital
   const limits=this.db.get<number[]>('limits/crypto')!
@@ -228,7 +236,7 @@ export class DesktopTrading {
   return {hash,note,platform:g.platform,environment:g.environment,symbol:g.symbol,quantity:qty,price,
    capital:cost.div(x.leverage).toFixed(),reference:s.price,tolerance:x.orderType==='limit'?10:1,quoteUntil:s.at+10000,stopLevel:g.stop,remaining:this.app.demoBudget(cost.div(x.leverage).toFixed())?.remaining??null,
    stop:!g.stop?'没有止损，最多损失全部本金':(local?'本机监控，退出软件、休眠或断网时没有保护，触发价 ':spot?'现货最新成交价触发 ':'平台标记价触发 ')+g.stop,
-   loss:(p?'首笔参考 ':'')+loss.toFixed()+unit+'（不含滑点及费用）',cost:cost.toFixed()+unit,summary:spot?'现货买入 '+qty+'，保护数量按实际到账扣费后计算':(side==='buy'?'开多':'开空')+' '+qty+'，'+x.leverage+' 倍逐仓',
+   loss:(p?'首笔参考 ':'')+loss.toFixed()+unit+'（不含滑点及费用）',cost:cost.toFixed()+unit,summary:g.upperGuard?'中性网格会双向开仓，按净持仓判断开仓和减仓。多仓止损 '+g.stop+'，空仓止损 '+g.upperGuard:spot?'现货买入 '+qty+'，保护数量按实际到账扣费后计算':(side==='buy'?'开多':'开空')+' '+qty+'，'+x.leverage+' 倍逐仓',
    takeProfit:g.takeProfit,warning:cost.gt(limits[0])||x.leverage>limits[3]?'按你的实盘限额会被拒绝':'',maximum:spot?'极端情况下可能损失全部买入本金和费用':'极端情况下可能损失全部逐仓本金和费用'}
  }
 }

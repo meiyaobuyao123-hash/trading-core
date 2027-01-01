@@ -10,7 +10,7 @@ type Terms={orderType?:OrderType;tif?:'IOC'|'GTC'}
 export type Grant=Terms & {
  strategy:string;version:number;hash:string;platform:Platform;environment:Environment;
  account:string;market:Market;symbol:string;side:'buy'|'sell';capital:string;single:string;
- leverage:number;stop?:string;takeProfit?:string;deviation:string;expires:number;purpose:Activity[];kind:string
+ wholeStop?:true;upperGuard?:string;leverage:number;stop?:string;takeProfit?:string;deviation:string;expires:number;purpose:Activity[];kind:string
 }
 export type Intent=Pick<Grant,'strategy'|'version'|'symbol'|'side'> & Terms & {
  purpose:Activity;qty:string;price:string;level:number;round:number;attempt:number;target?:string
@@ -49,7 +49,9 @@ export function shape(value:object,allowed:string){
  ensure(value&&!Array.isArray(value)&&typeof value==='object'&&Object.keys(value).every(k=>allowed.split(' ').includes(k)),'未授权字段')
 }
 export function validateGrant(g:Grant,now:number){
- shape(g,'strategy version hash platform environment account market symbol side capital single leverage stop deviation expires purpose kind orderType tif takeProfit')
+ shape(g,'strategy version hash platform environment account market symbol side capital single leverage stop deviation expires purpose kind orderType tif takeProfit wholeStop upperGuard')
+ if(g.wholeStop!==undefined)ensure(g.wholeStop===true&&g.market==='perp'&&g.environment==='demo'&&['grid','dca'].includes(g.kind)&&['hyperliquid','binance','okx'].includes(g.platform)&&g.stop,'仅模拟永续网格与补仓支持整仓止损')
+ if(g.upperGuard!==undefined)ensure(g.wholeStop&&g.kind==='grid'&&g.platform==='binance'&&g.side==='buy'&&number(g.upperGuard).gt(number(g.stop)),'中性网格需要双侧整仓保护')
  if(g.orderType!==undefined)ensure(['market','limit'].includes(g.orderType)&&g.tif===(g.orderType==='market'?'IOC':'GTC'),'订单类型和期限不匹配')
  else ensure(g.tif===undefined,'缺少订单类型')
  if(g.takeProfit!==undefined)number(g.takeProfit)
@@ -80,7 +82,7 @@ export const resting=(g:Grant,i:Intent)=>i.tif==='GTC'||i.orderType==='limit'||i
 export function checkIntent(g:Grant,i:Intent){
  shape(i,'strategy version symbol side purpose qty price level round attempt target orderType tif')
  ensure(g.version===i.version&&g.strategy===i.strategy&&g.symbol===i.symbol&&g.purpose.includes(i.purpose),'请求不在授权范围')
- ensure(i.side===(g.market==='fund'||i.purpose==='open'||i.purpose==='cancel'?g.side:g.side==='buy'?'sell':'buy'),'方向越权')
+ ensure(g.upperGuard&&['buy','sell'].includes(i.side)&&(i.purpose==='protect'||i.purpose==='reduce'||i.purpose==='open'&&i.orderType==='limit')||i.side===(g.market==='fund'||i.purpose==='open'||i.purpose==='cancel'?g.side:g.side==='buy'?'sell':'buy'),'方向越权')
  ensure([i.round,i.level,i.attempt].every(n=>Number.isSafeInteger(n)&&n>=0&&n<=1e9),'意图编号无效')
  number(i.qty);number(i.price)
  if(i.orderType!==undefined){
@@ -89,7 +91,7 @@ export function checkIntent(g:Grant,i:Intent){
   if(i.orderType==='takeProfit')ensure(i.price===g.takeProfit,'止盈价未经确认')
  }else ensure(i.tif===undefined,'缺少订单类型')
  if(i.purpose==='open'&&g.orderType)ensure(i.orderType===g.orderType&&i.tif===g.tif,'订单类型越权')
- if(i.purpose==='protect')ensure(i.price===g.stop,'止损价未经确认')
+ if(i.purpose==='protect')ensure(i.price===(g.upperGuard&&i.side==='buy'?g.upperGuard:g.stop),'止损价未经确认')
  if(i.purpose==='cancel')ensure(typeof i.target==='string'&&(g.market==='fund'?/^\d{1,36}$/:/^ma[a-f0-9]{28}$/).test(i.target),'必须指定本策略订单')
  else ensure(i.target===undefined,'目标无效')
 }

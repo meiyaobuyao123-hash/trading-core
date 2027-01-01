@@ -22,7 +22,9 @@ export function orderPhase(status:number,age:number,filled:number):Receipt['stat
  const phases:Record<number,Receipt['state']>={3:'rejected',5:'pending',10:'partial',11:'filled',14:'cancelled',15:'cancelled',21:'rejected',22:'expired',23:'expired'}
  return phases[status]??'unknown'
 }
+import {verifiedLocalDemo,type OrderStream} from './opend-orders.js'
 export type OpenD={
+ localStream?:OrderStream;
  encrypted:boolean;plainRefused:boolean;unlocked:boolean;live:boolean;account:string;market:'HK'|'US';lot:number;
  instrument:'equity'|'etf';regular():boolean;packet():{connID:string;serialNo:number}
  rpc(code:2202|2205|2201,request:object,signal:AbortSignal):Promise<{retType:number;s2c?:any;errCode?:number}>
@@ -31,13 +33,17 @@ export class FillReversed extends Error{}
 export class Futu implements Venue{
  private header
  constructor(private ctx:Context,private d:OpenD){
-  ensure(d.encrypted&&(!d.live||d.plainRefused),'未能确认加密连接')
+  if(d.localStream){
+   ensure(!d.live&&!d.encrypted&&verifiedLocalDemo(d.localStream),'仅支持本机富途模拟账户')
+   const stream=d.localStream
+   this.d={...d,packet:()=>stream.packet(),rpc:stream.rpc.bind(stream)}
+  }else ensure(d.encrypted&&(!d.live||d.plainRefused),'未能确认加密连接')
   ensure(['equity','etf'].includes(d.instrument)&&/^\d+$/.test(d.account)&&Number.isSafeInteger(d.lot)&&d.lot>0)
   this.header={trdEnv:d.live?1:0,accID:d.account,trdMarket:d.market==='HK'?1:2}
  }
  private check(g:Grant){
   ensure(g.platform==='futu'&&g.market===this.d.market&&g.environment===(this.d.live?'live':'demo')&&g.symbol.startsWith(this.d.market+'.'),'账户与市场不符')
-  ensure(this.d.encrypted&&(!this.d.live||this.d.plainRefused),'加密连接异常')
+  ensure(this.d.localStream?!this.d.live&&verifiedLocalDemo(this.d.localStream):this.d.encrypted&&(!this.d.live||this.d.plainRefused),'加密连接异常')
  }
  async snapshot(g:Grant){
   this.check(g)

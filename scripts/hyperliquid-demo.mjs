@@ -88,12 +88,14 @@ const server=createServer(async(req,res)=>{
   }
   if(a.type!=='order'||a.orders.length!==1||![0,asset].includes(o.a)||book.has(o.c))return send({},400)
   const spot=o.a===asset,px=spot?spotPrice:perpPrice
+  if(a.grouping==='positionTpsl'&&(!o.t.trigger?.isMarket||o.s!=='0'||!o.r||pos.isZero()))return result('order',{error:'Invalid position stop'})
+  if(a.grouping!=='positionTpsl'&&!(+o.s>0))return result('order',{error:'Invalid size'})
   if(o.t.trigger&&(spot||!o.r||fault==='noStop'))return result('order',{error:'Invalid trigger'})
   if(fault==='rejectTick'||(pressure&&!o.r&&o.b)){fault='';return result('order',{error:'Invalid price'})}
   if(spot&&!o.b&&eth.lt(o.s))return result('order',{error:'Insufficient spot balance'})
   if(fault==='miss'){fault='';return req.socket.destroy()}
   const x={status:'open',statusTimestamp:ts,order:{coin:spot?token:perp,oid:++seq,cloid:o.c,origSz:o.s,sz:o.s,limitPx:o.p,
-   isTrigger:!!o.t.trigger,triggerPx:o.t.trigger?.triggerPx,tif:o.t.limit?.tif,side:o.b?'B':'A',timestamp:ts}}
+   isPositionTpsl:a.grouping==='positionTpsl',isTrigger:!!o.t.trigger,triggerPx:o.t.trigger?.triggerPx,tif:o.t.limit?.tif,side:o.b?'B':'A',timestamp:ts}}
   book.set(o.c,x)
   let state={resting:{oid:x.order.oid}}
   if(!o.t.trigger&&(o.b?+o.p>=px:+o.p<=px))state=fill(x,px,fault==='partial')
@@ -116,6 +118,11 @@ createInterface({input:process.stdin}).on('line',l=>{
  }
  if(p.op==='walletRotated')return answer({changed:!!retired&&!!wallet&&retired!==wallet})
  if(p.op==='quote')perpPrice=p.px
+ if(p.op==='sleepThree'||p.op==='crossThree'){
+   const side=p.side==='sell'?'sell':'buy',dir=side==='buy'?1:-1
+   for(const x of live().filter(x=>!x.order.isTrigger&&x.order.coin===perp&&x.order.side===side[0].toUpperCase()).sort((a,b)=>dir*(b.order.limitPx-a.order.limitPx)).slice(0,3))fill(x,x.order.limitPx)
+   if(p.op==='sleepThree')p.op='trigger'
+ }
  if(p.op==='crossGrid'){
   perpPrice=2480
   for(const r of live())if(r.order.coin===perp&&!r.order.isTrigger&&r.order.side==='B'&&+r.order.limitPx===perpPrice)fill(r,String(perpPrice))
@@ -136,11 +143,15 @@ createInterface({input:process.stdin}).on('line',l=>{
  if(p.op==='manualCancel')for(const x of live())if(!x.order.isTrigger)x.status='canceled'
  if(p.op==='trigger')for(const x of stops()){
   const buy=x.order.side==='B'
+  if(x.order.isPositionTpsl){
+   if(buy?!pos.lt(0):!pos.gt(0))continue
+   x.order.origSz=pos.abs().toFixed()
+  }
   const price=new D(p.px??new D(x.order.triggerPx).add(buy?'0.1':'-0.1'))
   if(buy?price.gte(x.order.triggerPx)&&price.lte(x.order.limitPx):price.lte(x.order.triggerPx)&&price.gte(x.order.limitPx))fill(x,price.toFixed())
  }
  if(p.op==='price')spotPrice=p.px
  const count=coin=>fills.filter(x=>x.coin===coin).length
- answer({events,positions:{ETHUSDT:+pos},open:live().filter(x=>!x.order.isTrigger&&x.order.coin===perp).length,protected:stops().map(x=>x.order.origSz),trades:count(perp),
+ answer({events,positions:{ETHUSDT:+pos},open:live().filter(x=>!x.order.isTrigger&&x.order.coin===perp).length,protected:stops().map(x=>x.order.isPositionTpsl?'whole':x.order.origSz),trades:count(perp),
  spot:{active:live().filter(x=>x.order.coin===token).length,coin:eth.toFixed(),locked:'0',protections:[],count:count(token)}})
 }).on('close',()=>{server.closeAllConnections();server.close()})

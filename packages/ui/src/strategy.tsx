@@ -484,7 +484,7 @@ export function WatchPanel({restricted,call,go,focusId,tab:filter,change:set,hea
    report('');setReview('')
  }catch{report('未执行，请检查行情、可用持仓和最新状态后重试')}}
  const pending=d?.pending,paused=['已暂停','需要你处理'].includes(d?.state)
- const controls=d&&!ended&&!pending&&!d.testData&&<div className="fx">
+ const controls=d&&!ended&&!pending&&!d.testData&&<div className="fx controls55">
  <button disabled={restricted&&paused} className="b7 g" onClick={()=>decide({title:(paused?'恢复 ':'暂停 ')+title(d),message:paused?'按最新行情重新核对，恢复后可能立即触发策略。':'暂停新增操作，已有持仓保留。',confirmText:paused?'恢复':'暂停',accept:()=>void act(paused?'resume':'pause',d)})}>{paused?'恢复':'暂停'}</button>
  <button className="b7 d" onClick={()=>setReview(d.id)}>{showAlerts34?'停用':'停止'}</button></div>
  const fills=paper.fills??[],equity=paper.balance
@@ -501,14 +501,14 @@ export function WatchPanel({restricted,call,go,focusId,tab:filter,change:set,hea
         title:(d.pending==='pause'?'暂停 ':'停止 ')+d.fields.symbol+' '+show(d.kind),
         message:d.paper?'当前持有 '+d.paper.qty+' '+d.fields.symbol+'，预计盈亏 '+pnlText(d.paper.floating)+' '+quoteUnit(d.fields)+'。':'确认后不再检查提醒条件。',
         stop:d.paper&&Number(d.paper.qty)!==0&&d.pending!=='pause'?(ask.startsWith('flatten-')||d.pending==='flatten'?'close':'stop'):undefined,
-        spotPaper:d.fields.market==='spot',danger:true,confirmText:d.pending==='pause'?'暂停':'停止策略',
+        simulation:true,spotPaper:d.fields.market==='spot',danger:true,confirmText:d.pending==='pause'?'暂停':'停止策略',
         accept:value=>void act(value==='close'?'flatten':d.pending==='pause'?'pause':'stop',d)
       }} onClose={()=>d.pending?void act('cancelPending',d):setReview('')}/>}
 </>}
- {detail?<><TopActions><button className="b7 g" onClick={()=>expand('')}>列表</button><button disabled={restricted} className="b7 g" onClick={hint}>修改</button>{controls}</TopActions>
+ {detail?<><TopActions><button className="b7 g" onClick={()=>expand('')}>列表</button><button disabled={restricted} className="b7 g" onClick={hint}>修改</button>{controls}{ended&&+p.qty!==0&&!d.testData&&<button className="b7 d" onClick={()=>decide({title:'模拟平仓',message:'按最新模拟行情平掉此策略的剩余持仓。',confirmText:'确认模拟平仓',danger:true,accept:()=>void act('flatten',d)})}>模拟平仓</button>}</TopActions>
  <section className="c7 stats34">{[['总盈亏',pnlText(p.net)],['持仓',show(p.qty)],['均价',show(p.avg)],['现价',show(p.mark)],['模拟挂单',p.orderCount]].map(([l,v])=><div key={l} className="co"><span className="su">{l}</span><b>{v}</b></div>)}</section>
  <PriceChart key={d.id} d={d} call={call} rows={fills}/>
- {+p.qty!==0&&!d.testData&&<button className="b7 d" onClick={()=>setReview('flatten-'+d.id)}>停止并模拟平仓</button>}</>:<>
+</>:<>
  {filter==='交易策略'&&equity&&<section className="k7 ov11">
  <div className="co"><span>总盈亏</span><b className="big">{pnlText(netEquity(equity))}<em>USDC</em></b>{equity.today!=null&&<span>今日 {pnlText(equity.today)}</span>}</div>
  <div><PnlTrend series={paper.curve?.map((v:Row)=>v.total)} days={paper.curve?.map((v:Row)=>day(v.stamp))}/></div>

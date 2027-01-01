@@ -4,7 +4,7 @@ import {ensure} from '../market/metrics.js'
 import type {Intent} from '../trade/types.js'
 type Fields=Record<string,any>
 import {restingMove,type Working} from './resting.js'
-export type Program={resting?:boolean;kind:'grid'|'recurring'|'dca'|'twap'|'trailing'|'rule';size:string;total:string;cap:string;count:number;until:number;
+export type Program={upperGuard?:string;resting?:boolean;kind:'grid'|'recurring'|'dca'|'twap'|'trailing'|'rule';size:string;total:string;cap:string;count:number;until:number;
  interval?:number;calendar?:{time:string;weekday?:number;monthDay?:number};maximum?:string;
  low?:string;high?:string;geo?:boolean;take?:number;step?:number;firstSize?:string;
  trail?:number;distance?:number;activation?:number;terms?:{above?:boolean;price?:number;time?:number}[];any?:boolean}
@@ -44,8 +44,9 @@ export function compile(kind:string,f:Fields,now:number):Program {
  }
  case 'grid':{
   const lo=positive(f.lower),hi=positive(f.upper),n=count(f.grids,200),total=positive(f.amount)
-  ensure(hi.gt(lo)&&n>1&&['short','long'].includes(f.direction)&&!f.takeProfitAmount,'平台网格需单向且无额外止盈金额')
-  return {...p('grid',total.div(n),n,total),low:lo.toFixed(),high:hi.toFixed(),geo:f.spacing==='geometric'}
+  ensure(hi.gt(lo)&&n>1&&['short','long','neutral'].includes(f.direction)&&!f.takeProfitAmount,'网格参数无效或设置了额外止盈金额')
+  if(f.direction==='neutral')ensure(f.market!=='spot'&&positive(f.lowerStop).lt(lo)&&positive(f.upperStop).gt(hi),'中性网格需要下限外和上限外两个止损价')
+  return {...p('grid',total.div(n),n,total),low:lo.toFixed(),high:hi.toFixed(),...(f.direction==='neutral'?{upperGuard:text(positive(f.upperStop))}:{}),geo:f.spacing==='geometric'}
  }
  case 'trailing':{
   ensure(!!f.trailDiff!==!!f.trailPct,'请指定一种回撤条件')

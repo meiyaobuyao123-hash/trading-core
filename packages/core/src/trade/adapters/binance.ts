@@ -192,6 +192,7 @@ export class Binance extends BoundVenue{
   const params:Params=algo?{clientAlgoId:target.id}:{symbol:this.c.pair,origClientOrderId:target.id}
   const x=await this.request('GET',g.market==='spot'?'/api/v3/order':algo?'/fapi/v1/algoOrder':'/fapi/v1/order',params,undefined,true)
   if(!x)return null
+  if(algo&&g.wholeStop&&x.algoStatus==='NEW')ensure(x.closePosition===true&&x.side===target.intent.side.toUpperCase()&&number(String(x.triggerPrice)).eq(target.intent.price),'未确认平台整仓保护')
   const out=await this.decode(g,x,algo)
   return target===row?out:initial(out.state==='cancelled'?'cancelled':'unknown')
  }
@@ -202,6 +203,7 @@ export class Binance extends BoundVenue{
  private async deliver(g:Grant,row:Order,signal:AbortSignal){
   this.check(g)
   const i=row.intent,perp=g.market==='perp',symbol=this.c.pair,base=perp?'/fapi/v1/order':'/api/v3/order'
+  if(i.purpose==='open'&&['grid','dca'].includes(g.kind)&&g.environment==='demo')ensure(g.wholeStop,'旧网格或补仓请核对并重新创建')
   if(i.purpose==='cancel'){
    const t=this.target(g,row),algo=perp&&t.intent.purpose==='protect'
    if(!perp&&g.takeProfit&&t.intent.purpose==='protect'){
@@ -216,7 +218,8 @@ export class Binance extends BoundVenue{
   const args:Params={symbol,side:i.side.toUpperCase(),quantity:i.qty}
   if(perp&&i.purpose!=='open')args.reduceOnly='true'
   if(i.purpose==='protect'&&perp){
-   const x=await this.request('POST','/fapi/v1/algoOrder',{...args,clientAlgoId:row.id,algoType:'CONDITIONAL',type:'STOP_MARKET',workingType:'MARK_PRICE',triggerPrice:i.price},signal,true)
+   const x=await this.request('POST','/fapi/v1/algoOrder',{...(g.wholeStop?{symbol,side:args.side,closePosition:'true'}:args),clientAlgoId:row.id,algoType:'CONDITIONAL',type:'STOP_MARKET',workingType:'MARK_PRICE',triggerPrice:i.price},signal,true)
+   if(g.wholeStop&&x.algoStatus==='NEW')ensure(x.closePosition===true&&x.side===i.side.toUpperCase()&&number(String(x.triggerPrice)).eq(i.price),'未确认平台整仓保护')
    return this.parse(x,true)
   }
   args.newClientOrderId=row.id

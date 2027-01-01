@@ -10,7 +10,7 @@ import {Futu,orderPhase} from '../../src/trade/adapters/futu.js'
 import {day} from '../../src/trade/types.js'
 import {createPrivateKey} from 'node:crypto'
 import {pack} from '../../src/data/opend.js'
-import {OrderStream,negotiateOpenD} from '../../src/trade/adapters/opend-orders.js'
+import {OrderStream,negotiateOpenD,localDemoOpenD} from '../../src/trade/adapters/opend-orders.js'
 
 it('status 7.2, expiry and market dates',()=>{
  for(const n of [0,1,2]){
@@ -26,11 +26,12 @@ it('status 7.2, expiry and market dates',()=>{
  const at=Date.parse('2026-12-31T22:00:00Z')
  expect(day(at,'HK')).toBe('2027-01-01');expect(day(at,'US')).toBe('2026-12-31')
 })
-it('OpenD TCP: encrypted 2202, 2201, individual 2205, partial confirmation, baseline and rejection',async()=>{
- const child=fork(new URL('../../../../scripts/opend-demo.mjs',import.meta.url),[],{env:{},execArgv:[],silent:true})
+it.each([false,true])('OpenD TCP: loopback demo %s, 2202, 2201, individual 2205, partial confirmation, baseline and rejection',async clear=>{
+ const child=fork(new URL('../../../../scripts/opend-demo.mjs',import.meta.url),clear?['--loopback-sim']:[],{env:{},execArgv:[],silent:true})
  let client:OrderStream|undefined
  try{
   const [{port,fixture}]=await once(child,'message')
+  if(!clear){
   const plain=connect(port,'127.0.0.1')
   const hello=pack(1001,1,{clientVer:151,clientID:'MoneyAgent',packetEncAlgo:-1,recvNotify:false})
   let returned=false
@@ -38,7 +39,8 @@ it('OpenD TCP: encrypted 2202, 2201, individual 2205, partial confirmation, base
   plain.write(hello)
   await once(plain,'close')
   expect(returned).toBe(false)
-  const stream=client=await negotiateOpenD(port,createPrivateKey({key:Buffer.from(fixture),type:'pkcs1',format:'der'}),AbortSignal.timeout(3000))
+  }
+  const stream=client=clear?await localDemoOpenD(port,AbortSignal.timeout(3000)):await negotiateOpenD(port,createPrivateKey({key:Buffer.from(fixture),type:'pkcs1',format:'der'}),AbortSignal.timeout(3000))
   const originals=new Map()
   let now=Date.now(),price='100'
   const db=new Ledger(':memory:')
@@ -46,7 +48,7 @@ it('OpenD TCP: encrypted 2202, 2201, individual 2205, partial confirmation, base
   const api=new Futu({target:(id:string)=>originals.get(id)??db.find(id),time:()=>now,
    position:async()=>String((await status()).inventory-8),
    snapshot:async g=>({platform:g.platform,market:g.market,environment:g.environment,symbol:g.symbol,account:g.account,
-    price,tick:'0.01',step:'1',minimum:'1',at:now,rulesAt:now,serverTime:now,authorized:true,tradable:true,available:String((await status()).cash)})},{live:false,encrypted:true,plainRefused:true,unlocked:false,
+    price,tick:'0.01',step:'1',minimum:'1',at:now,rulesAt:now,serverTime:now,authorized:true,tradable:true,available:String((await status()).cash)})},{live:false,localStream:clear?stream:undefined,encrypted:!clear,plainRefused:true,unlocked:false,
    account:'123',market:'US',lot:1,instrument:'equity',regular:()=>true,packet:()=>stream.packet(),rpc:stream.rpc.bind(stream)})
   const grant:any={platform:'futu',market:'US',symbol:'US.AAPL',environment:'demo',strategy:'tcp'}
   const signal=AbortSignal.timeout(4500)

@@ -79,6 +79,7 @@ export class Hyperliquid extends BoundVenue{
  async place(g:Grant,row:Order,signal:AbortSignal):Promise<Receipt>{
   this.bound(g)
   const i=row.intent,spot=g.market==='spot'
+  if(i.purpose==='open'&&['grid','dca'].includes(g.kind)&&g.environment==='demo')ensure(g.wholeStop,'旧网格或补仓请核对并重新创建')
   if(i.purpose==='cancel'){
    const target=this.target(g,row)
    const r=await this.exchange({type:'cancelByCloid',cancels:[{asset:this.asset,cloid:target.cloid}]},row.nonce,signal)
@@ -95,12 +96,17 @@ export class Hyperliquid extends BoundVenue{
   const worst=bound.toDP(Math.max(0,Math.min(6-this.pair.szDecimals,4-bound.e)),rounding)
   const price=sl?worst.toFixed():trigger.toFixed()
   ensure(validPrice(price,this.pair.szDecimals,spot),'止损价格精度错误')
-  const order={a:this.asset,b:i.side==='buy',p:price,s:number(i.qty).toFixed(),r:!spot&&i.purpose!=='open',
+  const order={a:this.asset,b:i.side==='buy',p:price,s:sl&&g.wholeStop?'0':number(i.qty).toFixed(),r:!spot&&i.purpose!=='open',
    t:sl?{trigger:{isMarket:true,triggerPx:number(i.price).toFixed(),tpsl:'sl'}}:{limit:{tif:resting(g,i)?'Gtc':'Ioc'}},c:row.cloid}
-  const r=await this.exchange({type:'order',orders:[order],grouping:'na'},row.nonce,signal)
+  const r=await this.exchange({type:'order',orders:[order],grouping:sl&&g.wholeStop?'positionTpsl':'na'},row.nonce,signal)
   const state=r.response?.data?.statuses?.[0]
   if(r.status==='err'||state?.error)return initial('rejected')
   ensure(r.status==='ok')
+  if(sl&&g.wholeStop&&state?.resting){
+   const check=await this.lookup(g,row)
+   ensure(check?.external===String(state.resting.oid),'未确认仓位级止损')
+   return check
+  }
   if(state?.resting)return receipt('pending',state.resting.oid,'0','0')
   if(state?.filled){
    const actual=await this.lookup(g,row)
@@ -118,6 +124,7 @@ export class Hyperliquid extends BoundVenue{
   const order=r.order?.order
   ensure(r.status==='order'&&order?.oid!=null,'无法识别回执')
   const status=r.order.status
+  if(g.wholeStop&&row.intent.purpose==='protect'&&status==='open')ensure(order.isPositionTpsl===true&&order.isTrigger===true&&order.side===(row.intent.side==='buy'?'B':'A')&&number(String(order.triggerPx)).eq(row.intent.price),'未确认仓位级止损')
   if(row.intent.purpose==='cancel')return initial(status==='canceled'?'cancelled':'unknown')
   const fills=(await this.info('userFills')).filter((f:any)=>String(f.oid)===String(order.oid))
   let qty=new D(0),cost=new D(0),fee=new D(0),deducted=new D(0)

@@ -32,7 +32,8 @@ function submit(x){
 function trigger(tp){
  for(const a of guards()){
   if(tp&&!a.tpTriggerPx)continue
-  const child=submit({instId:a.instId,sz:a.sz,side:a.side,ordType:'market',clOrdId:'child'+a.algoId})
+  if(a.closeFraction&&(a.side==='sell'?!pos.gt(0):!pos.lt(0)))continue
+  const child=submit({instId:a.instId,sz:a.closeFraction?pos.abs().toFixed():a.sz,side:a.side,ordType:'market',clOrdId:'child'+a.algoId})
   fill(child,tp?a.tpTriggerPx:new D(a.slTriggerPx).sub('0.1').toFixed())
   Object.assign(a,{state:'effective',ordIdList:[child.ordId],ordId:child.ordId})
  }
@@ -89,7 +90,11 @@ const server=createServer(async(req,res)=>{
    if(!a||a.instId!==q.instId||!live(a))return refused()
    a.state='canceled';return send(ack(a))
   }
-  if(q.tdMode!==(q.instId===perp?'isolated':'cash')||!(+q.sz>0))return refused()
+  if(q.tdMode!==(q.instId===perp?'isolated':'cash'))return refused()
+  if(q.closeFraction!==undefined){
+   if(q.closeFraction!=='1'||q.sz!==undefined||area!=='trade/order-algo'||q.instId!==perp||q.posSide!=='net'||!q.reduceOnly||
+      pos.isZero()||guards().some(a=>a.closeFraction&&a.instId===q.instId))return refused()
+  }else if(!(q.sz>0))return refused()
   if(q.instId===spot&&q.side==='sell'&&eth.sub(locked()).lt(q.sz))return refused()
   if(area==='trade/order-algo'){
    if(fault==='noStop'||!q.slTriggerPx||q.slOrdPx!=='-1'||q.instId===perp&&!q.reduceOnly||algos.has(q.algoClOrdId))return refused()
@@ -115,6 +120,11 @@ createInterface({input:process.stdin}).on('line',l=>{
  const p=JSON.parse(l)
  if(p.op==='fixture')return answer(fixture)
  if(p.op==='quote')last=p.px
+ if(p.op==='sleepThree'||p.op==='crossThree'){
+   const side=p.side==='sell'?'sell':'buy',dir=side==='buy'?1:-1
+   for(const r of open().filter(r=>r.instId===perp&&r.side===side&&!r.reduceOnly).sort((a,b)=>dir*(b.px-a.px)).slice(0,3))fill(r,r.px)
+   if(p.op==='sleepThree')trigger(false)
+ }
  if(p.op==='crossGrid'){
   last=2480
   for(const r of open())if(r.instId===perp&&r.side==='buy'&&r.state==='live'&&+r.px===last)fill(r,last)
@@ -131,7 +141,7 @@ createInterface({input:process.stdin}).on('line',l=>{
   fill(x,last)
  }
  if(p.op==='manualCancel')for(const o of open())o.state='canceled'
- const pending=isSpot=>guards().filter(a=>(a.instId===spot)===isSpot).map(a=>new D(a.sz).mul(unit(a)).toFixed())
+ const pending=isSpot=>guards().filter(a=>(a.instId===spot)===isSpot).map(a=>a.closeFraction?'whole':new D(a.sz).mul(unit(a)).toFixed())
  const count=id=>allOrders().filter(x=>x.instId===id&&+x.accFillSz>0).length
  answer({events,positions:{ETHUSDT:+pos.mul('0.1')},open:open().filter(r=>r.instId===perp).length,protected:pending(false),trades:count(perp),
  spot:{active:guards().filter(a=>a.instId===spot).length+open().filter(r=>r.instId===spot).length,coin:eth.toFixed(),locked:locked().toFixed(),protections:pending(true),count:count(spot)}})

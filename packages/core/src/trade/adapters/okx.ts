@@ -81,6 +81,7 @@ export class Okx extends BoundVenue{
    actual=await this.request('GET','/api/v5/trade/order',{instId:this.c.symbol,ordId:childId})
    ensure(actual&&String(actual.ordId)===childId,'实际委托编号不匹配')
   }
+  if(sl&&g.wholeStop&&data.state==='live')ensure(data.closeFraction==='1'&&data.side===target.intent.side&&number(String(data.slTriggerPx)).eq(target.intent.price),'未确认跟随仓位止损')
   if(sl&&data.state==='live')return row===target?receipt('pending',data.algoId,'0','0'):initial('unknown')
   ensure(Object.hasOwn(map,actual.state),'等待核实实际成交')
   if(row!==target)return initial(actual.state==='canceled'?'cancelled':'unknown')
@@ -101,6 +102,7 @@ export class Okx extends BoundVenue{
  async place(g:Grant,row:Order,signal:AbortSignal):Promise<Receipt>{
   this.check(g)
   const i=row.intent,perp=g.market==='perp',instId=this.c.symbol,expires=row.stamp+15000
+  if(i.purpose==='open'&&['grid','dca'].includes(g.kind)&&g.environment==='demo')ensure(g.wholeStop,'旧网格或补仓请核对并重新创建')
   if(i.purpose==='cancel'){
    const t=this.target(g,row),sl=t.intent.purpose==='protect'
    if(sl)ensure(t.response.external,'等待平台编号')
@@ -111,7 +113,7 @@ export class Okx extends BoundVenue{
   }
   const base={instId,tdMode:perp?'isolated':'cash',side:i.side,sz:perp?contracts(i.qty,this.c):i.qty,...(perp&&i.purpose!=='open'?{reduceOnly:true}:{})}
   const sl=i.purpose==='protect'
-  const args=sl?{...base,algoClOrdId:row.id,...(g.takeProfit?{ordType:'oco',tpTriggerPx:g.takeProfit,tpTriggerPxType:perp?'mark':'last',tpOrdPx:'-1'}:{ordType:'conditional'}),slTriggerPx:i.price,slTriggerPxType:perp?'mark':'last',slOrdPx:'-1'}:
+  const args=sl?{...(g.wholeStop?{instId,tdMode:'isolated',side:i.side,posSide:'net',reduceOnly:true,closeFraction:'1'}:base),algoClOrdId:row.id,...(g.takeProfit?{ordType:'oco',tpTriggerPx:g.takeProfit,tpTriggerPxType:perp?'mark':'last',tpOrdPx:'-1'}:{ordType:'conditional'}),slTriggerPx:i.price,slTriggerPxType:perp?'mark':'last',slOrdPx:'-1'}:
    {...base,clOrdId:row.id,ordType:resting(g,i)?'limit':'ioc',px:i.price}
   const ack=await this.request('POST',sl?'/api/v5/trade/order-algo':'/api/v5/trade/order',args,signal,expires)
   if(ack.refused)return initial('rejected')
