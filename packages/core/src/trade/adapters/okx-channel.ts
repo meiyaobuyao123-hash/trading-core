@@ -1,3 +1,4 @@
+import {parseFunding} from '../funding.js'
 import {sharedAllowance} from './allowance.js'
 import {readingWindow} from './read-window.js'
 import {exitSummary,ReversedPosition} from './exit.js'
@@ -97,6 +98,11 @@ export function okxChannel(input:Record<string,string>,db:Ledger,transport:Wire,
   try{return await p}catch(e){cache.delete(id);throw e}
  }
  const venue:Venue={
+  funding:async(g,from,to)=>{
+   const {c,instId}=await client(g)
+   const rows=await c.request('GET','/api/v5/account/bills',{instType:'SWAP',instId,type:'8',begin:String(from),end:String(to),limit:'100'},undefined,undefined,true)
+   return parseFunding(g.platform,g.symbol,rows)
+  },
   inventory:async g=>{
    const {instId,c}=await client(g)
    const [orders,guards]=await Promise.all(['orders-pending','orders-algo-pending'].map(name=>

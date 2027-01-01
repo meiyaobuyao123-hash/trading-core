@@ -44,7 +44,7 @@ export interface Snapshot {
   accountIdentity?: string;
   connectionId: string; balances: Balance[]; positions: Position[]; orders: OpenOrder[];
   quoteTotals: { currency: string; amount: string }[];
-  estimate: Estimate; fetchedAt: number; partial: boolean; warnings: string[];
+  planValues?: Record<string,string>; estimate: Estimate; fetchedAt: number; partial: boolean; warnings: string[];
 }
 export interface Settings { appearance: 'system' | 'light' | 'dark' }
 export interface View { connections: Connection[]; snapshots: Snapshot[]; settings: Settings }

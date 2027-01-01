@@ -2,6 +2,7 @@ import type {Entitlement} from './entitlement.js';
 import {compile} from './program.js'
 import {selectPlatform,fundDraft} from './trade-draft.js';
 import {Paper} from './paper.js';
+import {Plans} from './plans.js';
 import {Journal} from './journal.js';
 import {current,Watch,watching} from './watch.js';
 import D from 'decimal.js';
@@ -27,10 +28,12 @@ export class Strategy{
   readonly watch:Watch;
   readonly paper:Paper;
   readonly journal:Journal;
+  readonly plans:Plans;
   constructor(readonly book:Book,readonly feed:Feed,history?:ConstructorParameters<typeof Watch>[2],depth?:ConstructorParameters<typeof Paper>[3]){
     book.db.exec('CREATE TABLE IF NOT EXISTS price_preferences(market TEXT PRIMARY KEY,source TEXT NOT NULL)')
     this.watch=new Watch(book,feed,history);
     this.paper=new Paper(book,this.watch,feed,depth);
+    this.plans=new Plans(book);
     this.journal=new Journal(book,feed,async v=>{
       if(!['spot','perp'].includes(v.market))return {bars:[]}
       const t=await this.feed(v)
@@ -95,11 +98,13 @@ export class Strategy{
     const r={ok:true,source:'MoneyAgent 本机模拟',asOf:now(),draftId:item.id??null,rev:0,missing:[],problems:[],warnings:[],...rowView(item)};
     ensure(Buffer.byteLength(JSON.stringify(r))<15800,'结果太长，请减少条数');return r;
   }
-  async request(name:string,packet:Fields){
+  async request(name:string,packet:Fields):Promise<Fields>{
     try{
       if(!name.startsWith('journal_') || !this.access?.continuing())this.access?.require(name);
       const {session,lines,args:a}=packet;
       ensure(/^[\w-]{1,128}$/.test(session)&&session&&Array.isArray(lines)&&lines.every(x=>typeof x==='string')&&a&&typeof a==='object','会话无效');
+      if(name==='draft_plan')return this.plans.draft(a,lines,session)
+      if(name==='plan_status')return {ok:true,...this.plans.status()}
       if(['journal_add','journal_close','journal_list'].includes(name))return this.response(await this.journal.request(name,a,session,lines.at(-1)??''));
       if(name==='draft_fund_subscribe'||name==='draft_fund_redeem'){
         const draft=fundDraft(name,a,lines)
@@ -197,6 +202,7 @@ export class Strategy{
     let {op,id,rev}=input;
     const immediate=op==='notifyNow';
     if(immediate)op='confirm';
+    if(op==='planView'||op==='planReview'||op==='planAsset'||op==='planClass'||op==='planHandled'||op==='planRate'||op==='planAccept'||op==='planDiscard')return this.plans.control(input)
     if(op==='defaultSource')return {source:this.defaultSource()};
     if(op==='chooseBinance'||op==='chooseOKX'||op==='chooseHL'){
       const source=op==='chooseOKX'?'okx':op==='chooseBinance'?'binance':'hyperliquid';
@@ -211,6 +217,12 @@ export class Strategy{
     if(op==='limits')return this.paper.settings(input.value,input.approved===true);
     if(op==='resetPaper')return this.paper.reset(input.approved===true);
     if(op==='events')return {items:this.rows().filter((r,i)=>i<100||Number(r.paper?.qty??0)!==0).map(r=>({...rowView(r),observation:watching(r)&&!r.testData?this.watch.display(r.id):undefined})),events:this.watch.inbox()};
+    if(op==='resumePreview'){
+      const row=this.book.get(id,'strategies')
+      ensure(rev===row.rev&&(!this.access||this.access.permitsSource(row.fields)),'请核对策略或授权')
+      if(!row.paper)return {alert:true}
+      return this.paper.resumePreview(id,rev)
+    }
     if(op==='seen'){this.watch.acknowledge();return {ok:true}}
     if(['pause','resume','stop','flatten','cancelPending'].includes(op)){
       const row=this.book.get(id,'strategies');

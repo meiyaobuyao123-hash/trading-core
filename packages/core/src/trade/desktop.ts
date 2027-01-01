@@ -23,6 +23,7 @@ export class DesktopTrading {
  private reviews=new Map<string,{grant:Grant;intent:Intent|Arm;program?:Program;note?:string;deadline:number;approved?:boolean}>()
  constructor(private app:Session,private db:Ledger,private wire:Wire,readonly platform:keyof typeof adapters='binance',readonly environment:'demo'|'live'='demo'){ensure(['demo','live'].includes(environment))}
  private get slot(){return 'connection/'+this.platform+'/'+this.environment}
+ restoringUpdate=()=>false
  state(){return this.db.get<{account:string;phase:'verified'|'ready'|'deleting'}>(this.slot)}
  async credentials(input:Record<string,string>,restore:boolean){
   const c=adapters[this.platform](input,this.db,this.wire,this.environment)
@@ -47,7 +48,7 @@ export class DesktopTrading {
    this.link=c
    if(old?.phase==='ready'){
     this.app.restore(c.channel)
-    await this.app.poll(true)
+    if(!this.restoringUpdate())await this.app.poll(true)
    }else if(old?.phase!=='deleting'){
     this.flow=this.app.begin(c.channel,c.port)
     if(restore)await this.flow.resumeCleanup().catch(()=>this.app.alertTrial(c.channel))
@@ -140,7 +141,7 @@ export class DesktopTrading {
     this.app.attach(link.channel)
     this.db.set(this.slot,{account:link.channel.account,phase:'ready'})
     this.flow=undefined
-    await this.app.poll(true)
+    if(!this.restoringUpdate())await this.app.poll(true)
     return {ok:true,state:'filled',symbol:'ETH',quantity:'已核对',price:'试单已平仓',done:true}
    }
    default:throw Error('未授权操作')

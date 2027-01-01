@@ -442,3 +442,23 @@ it('界面 50 条以后仍可取余下数据，模型仍限制在 20 条',()=>{
  expect(s.paper.recent(rows,'fills',20)).toHaveLength(20)
  expect(s.paper.recent(rows,'fills',-1)).toHaveLength(123)
 })
+
+it('恢复估算只读成交账本，过期或错账不允许确认',async()=>{
+ const row=await open('grid',{lower:80,upper:120,amount:1000,market:'spot',direction:'long',grids:4,spacing:'arithmetic'})
+ await tick(100)
+ b.tx(()=>s.paper.command(row(),'pause'))
+ const before=JSON.stringify(row())
+ const input={op:'resumePreview',id:'one',rev:row().rev}
+ const count=()=>b.db.prepare('SELECT count(*) n FROM fills').get()!.n
+ const n=count()
+ mark=89;time+=3000;vi.setSystemTime(time)
+ const result=await s.control(input)
+ expect(result.mark).toEqual('89')
+ expect(result.count).toBeGreaterThanOrEqual(1)
+ expect(Number(result.qty)).toBeGreaterThan(0)
+ expect(count()).toBe(n);expect(JSON.stringify(row())).toBe(before)
+ vi.setSystemTime(time+20000);await expect(s.control(input)).rejects.toThrow()
+ vi.setSystemTime(time)
+ b.db.prepare("UPDATE fills SET detail=json_set(detail,'$.qty','10')").run()
+ await expect(s.control(input)).rejects.toThrow()
+})

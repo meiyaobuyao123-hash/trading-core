@@ -1,7 +1,8 @@
 import {daysLeft,Meter} from './charts.js';
 import React,{useState,useEffect} from 'react';
-export type AccessSummary={state:string;activatedAt?:number;deadline:number|null;offlineUntil:number;notice?:string;online?:boolean;versions?:string[]};
-export type LicenseClient=(action:'status'|'check'|'updates'|'renew'|'purchase'|'licenses')=>Promise<AccessSummary>;
+type Release={version:string;security?:boolean;notes?:string;size:number;sha:string}
+export type AccessSummary={state:string;activatedAt?:number;deadline:number|null;offlineUntil:number;notice?:string;online?:boolean;versions?:string[];releases?:Release[];downloaded?:Release};
+export type LicenseClient=(action:'status'|'check'|'updates'|'renew'|'purchase'|'licenses'|'fetchUpdate'|'installUpdate',code?:string)=>Promise<AccessSummary>;
 const status:Record<string,string>={ACTIVE:'授权正常',UNACTIVATED:'请在客户端激活',OTHER_MAC:'已绑定其他设备',DAMAGED:'软件需要修复',UNSAFE:'必须更新',CLOCK:'系统时间异常',STALE:'离线超过 30 天',ENDED:'授权已停用',EXPIRED:'授权已到期',WINDDOWN:'授权已停用，仅可减仓',EXPIRED_WINDDOWN:'授权已到期，仅可减仓'};
 const beijing=(ms:number)=>new Date(ms).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false});
 export function noticeFor(s:AccessSummary,now:number){
@@ -23,12 +24,11 @@ export function LicensePanel({call,header=false,web=false}:{call:LicenseClient;h
   return ()=>{done=true;clearInterval(id);window.removeEventListener('license-change',tick)};
  },[call]);
  async function run(action:Parameters<LicenseClient>[0]){
-  if(action==='updates'){note('体验版暂不支持软件内更新');return}
   setBusy(true);note('');
   try{
    const r=await call(action);
-   if(action==='check'){set(r);note(r.notice??(r.online?'核对完成':'请检查体验服务。'))}
-  }catch{note('未能完成，请检查本机授权服务。')}finally{setBusy(false)}
+   if(action==='check'){set(r);note(r.notice??(r.online?'核对完成':'请检查网络。'))}
+  }catch{note('未能完成，请检查授权和网络。')}finally{setBusy(false)}
  }
 
  if(header){
@@ -40,8 +40,47 @@ export function LicensePanel({call,header=false,web=false}:{call:LicenseClient;h
  return <section className="g7" id="pref-授权">
  <div className="k7 g2s g7 lease34"><div><p>MoneyAgent · 当前 Mac</p><h2>{s?status[s.state]:'正在核对'}</h2>{!web&&<button className="b7 p" disabled={busy} onClick={()=>run('renew')}>续费</button>}</div>
  <div><b>剩余有效期</b>{s&&<><p>{s.deadline?Math.max(0,Math.ceil((s.deadline-Date.now())/86400000))+' 天':'永久授权'}</p>{s.deadline&&<><Meter label="剩余有效期" value={daysLeft(s.activatedAt,s.deadline,Date.now())}/><small>{beijing(s.deadline)} 北京时间到期</small></>}</>}</div></div>
- <div className="g7 g2s"><section className="c7 block34"><h3>设备与账户</h3><p className="kv7">此 Mac {s?.online?'在线':'待核对'}</p>{!web&&<button className="b7 o" disabled={busy} onClick={()=>run('licenses')}>查看账户</button>}</section>
+ <div className="g7 g2s"><section className="c7 block34"><h3>设备与账户</h3><p>加密行情、股票和基金、策略服务均已包含。</p>{!web&&<button className="b7 o" disabled={busy} onClick={()=>run('purchase')}>购买</button>}<p className="kv7">此 Mac {s?.online?'在线':'待核对'}</p>{!web&&<button className="b7 o" disabled={busy} onClick={()=>run('licenses')}>查看账户</button>}</section>
  <section className="c7 block34"><h3>核对范围</h3><p>激活设备、有效期和版本。无需提交交易所凭据。</p>{!web&&<button className="b7 p" disabled={busy} onClick={()=>run('check')}>立即核对</button>}</section></div>
  {web&&<p>请在客户端完成激活与续费。</p>}<p role="status">{info}</p></section>;
 
+}
+
+export function UpdatePanel({call,strategy}:{call:LicenseClient;strategy?:import('./strategy.js').StrategyControl}){
+ const [notice,note]=useState(''),[busy,lock]=useState(false),[release,offer]=useState<Release>(),[install,ready]=useState(false),[rows,show]=useState<string[]>([])
+ async function check(){
+  lock(true);offer(undefined);ready(false)
+  try{
+   const cur=await call('status')
+   if(!['ACTIVE','UNSAFE'].includes(cur.state)){note('续费后可更新');return}
+   const releases=(await call('updates')).releases
+   if(!releases){note('请先用官网授权码在此设备激活');return}
+   const r=releases.slice().sort((a,b)=>b.version.localeCompare(a.version,'en',{numeric:true}))[0]
+   offer(r);note(r?'':'当前已是最新版本')
+  }catch{note('检查更新失败，请核对网络和授权。')}finally{lock(false)}
+ }
+ async function update(){
+  if(!release)return
+  lock(true)
+  try{
+   if(install){
+    await call('installUpdate',release.version);note('正在退出，更新程序将接管安装。');return
+   }
+   note('正在下载并验证更新，当前策略继续运行。')
+   const got=(await call('fetchUpdate',release.version)).downloaded
+   if(!got||got.sha!==release.sha||got.version!==release.version)throw Error()
+   const running=await strategy?.({op:'list'})
+   if(!Array.isArray(running?.items))throw Error()
+   show(running.items.filter((r:any)=>['运行中','等待触发'].includes(r.state)).map((r:any)=>[r.fields?.symbol,r.kind].join(' ')))
+   note('更新期间本机触发、移动止损、定投和本机止损会暂停。请先确认平台已保护持仓，更新后系统可能再次询问交易凭证权限。')
+   ready(true)
+  }catch(e){note(install&&typeof e==='string'?e:'未完成下载或校验，请检查网络、空间和授权，重试可继续下载。')}finally{lock(false)}
+ }
+ return <section className="c7 block34"><button className="b7 o" disabled={busy} onClick={()=>void check()}>检查更新</button>
+ {release&&<><h3>{release.version} {release.security?'必须更新':'可用更新'}</h3><p>{release.notes} · {Math.ceil(release.size/1048576)} MB</p>
+ {install&&<p>运行中　{rows.join('、')||'无'}</p>}
+ <div className="fx" style={{gap:10}}><button className="b7 p" disabled={busy} onClick={()=>void update()}>{install?'确认暂停并安装':'下载更新'}</button>
+ <button className="b7 o" disabled={busy} onClick={()=>{offer(undefined);note('')}}>稍后</button>
+ {!release.security&&<button className="b7 o" disabled={busy} onClick={()=>{localStorage.setItem('skip-update',release.version);offer(undefined);note('已跳过该版本')}}>跳过此版</button>}</div></>}
+ <p role="status">{notice}</p></section>
 }

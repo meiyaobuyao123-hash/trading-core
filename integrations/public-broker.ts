@@ -1,6 +1,6 @@
 import {Entitlement} from '../packages/core/src/strategy/entitlement.js';
 import {PublicCatalog} from './catalog-client.js';
-import {fstatSync} from 'node:fs';
+import {fstatSync,existsSync} from 'node:fs';
 import {Socket} from 'node:net';
 import {Markets} from '../packages/core/src/market/index.js';
 import {ensure} from '../packages/core/src/market/metrics.js';
@@ -12,6 +12,7 @@ import {Book} from '../packages/core/src/strategy/book.js';
 import {Strategy} from '../packages/core/src/strategy/engine.js';
 import {active as draftKinds} from '../packages/core/src/strategy/validate.js';
 import type {Fields} from '../packages/core/src/strategy/evidence.js';
+const upgrading=()=>!!process.argv[2]&&existsSync(process.argv[2]+'/trading/install-pending');
 const access=process.env.MONEYAGENT_TICKET?new Entitlement():undefined;
 if(access)access.update(JSON.parse(process.env.MONEYAGENT_TICKET!));
 delete process.env.MONEYAGENT_TICKET;
@@ -39,7 +40,7 @@ function summary(section:string){
    output.write(JSON.stringify({id,section})+'\n');
  });
 }
-const allowed=new Set(['draft_fund_subscribe','draft_fund_redeem',...draftKinds.map(k=>'draft_'+k),'journal_add','journal_list','journal_close','draft_update','draft_discard','strategy_status','strategy_change','strategy_pause','strategy_stop']);
+const allowed=new Set(['draft_plan','plan_status','draft_fund_subscribe','draft_fund_redeem',...draftKinds.map(k=>'draft_'+k),'journal_add','journal_list','journal_close','draft_update','draft_discard','strategy_status','strategy_change','strategy_pause','strategy_stop']);
 const requests=new Map<string,(v:any)=>void>();
 let sendCN:Socket|undefined;
 if(process.env.MONEYAGENT_QUOTES==='1'){
@@ -108,13 +109,13 @@ if(process.argv[2]){
       let previous=access.state();
       setInterval(()=>{
         const next=access.state();
-        if(previous!==next&&engine){access.reconcile(engine.book);previous=next}
+        if(!upgrading()&&previous!==next&&engine){access.reconcile(engine.book);previous=next}
       },1000).unref()
     }
-    setInterval(()=>engine?.journal.check().catch(()=>{}),30000).unref();
-    setInterval(()=>engine?.paper.cycle().catch(()=>{}),2500).unref();
+    setInterval(()=>!upgrading()&&engine?.journal.check().catch(()=>{}),30000).unref();
+    setInterval(()=>!upgrading()&&engine?.paper.cycle().catch(()=>{}),2500).unref();
     if(live)setInterval(()=>live.housekeep(),2000).unref();
-    setInterval(()=>engine?.watch.cycle().catch(()=>{}),2500).unref()}
+    setInterval(()=>!upgrading()&&engine?.watch.cycle().catch(()=>{}),2500).unref()}
   catch{ /* Keep public prices available if local storage needs recovery. */ }
   // Only inherited supervisor stdin accepts decisions. FIFO requests never reach this route.
   createInterface({input:process.stdin}).on('line',async line=>{
@@ -122,10 +123,11 @@ if(process.argv[2]){
     try{
       ensure(Buffer.byteLength(line)<4096);
       const message=JSON.parse(line);
-      if(message.host==='ticket'&&access){access.update(message.value);if(engine)access.reconcile(engine.book);return}
-      if(message.host==='wake'){live?.stop();void engine?.watch.cycle().catch(()=>{});return}
+      if(message.host==='ticket'&&access){access.update(message.value);if(engine&&!upgrading())access.reconcile(engine.book);return}
+      if(message.host==='wake'){live?.stop();if(!upgrading())void engine?.watch.cycle().catch(()=>{});return}
       seq=message.seq;
       ensure(Number.isSafeInteger(seq)&&seq>0);
+      ensure(!upgrading()||message.input.op==='list','正在核对更新');
       ensure(engine,'策略数据库不可用，请先核对备份');
       if(message.input.op==='builtInPrices'){
         const values=await Promise.all(['hyperliquid','binance','okx'].map(async source=>{
@@ -189,7 +191,7 @@ async function handle(row:Buffer){
   try{
     const item=JSON.parse(row.toString());
     shape(item,['id','method','args']);ensure(typeof item.id==='string'&&/^[a-z0-9-]{1,64}$/i.test(item.id));
-    id=item.id;
+    id=item.id;ensure(!upgrading(),'正在核对更新');
     if(item.method==='cancel'){
       ensure(!('args' in item));active.cancel(id);return;
     }

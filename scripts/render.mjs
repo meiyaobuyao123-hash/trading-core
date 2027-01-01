@@ -59,6 +59,11 @@ function mock(mountTradingShell){
  const paper={balance:{cash:10066,locked:1200,floating:18,available:8866},journal:{total:jr.length,judged:q.has('empty')?0:2,next:'判定满 20 条后显示正确率',items:jr},limits:{single:500,gross:4000,leverage:3,loss:200,count:8},events:q.has('empty')?[]:[{seq:1,stamp:stamp-3600000,kind:'网格',detail:'买入成交，挂出上一格卖单'}],fills,curve:q.has('empty')?[]:Array.from({length:900},(_,n)=>({stamp:stamp-(899-n)*1200000,total:String(Math.round(Math.sin(n/60)*20+n*84/899))}))}
  const card=q.get('card')
  const call=async({op})=>{
+  if(op==='planView'||op==='planReview'){
+   const sample={months:24,targets:[40,35,25],origins:['自定','自定','自定'],threshold:5,frequency:'每月',frequencySource:'自定',thresholdSource:'自定',drawdown:20,nextReview:Date.now()+86400000}
+   const n=q.get('plan')
+   return n==='draft'?{draft:sample}:!n||n==='empty'?{}:{current:sample,reviews:[],evaluation:{available:false,missing:['缺少估价'],rows:n==='missing'?[{name:'待估值资产',id:'p',category:1}]:[]}}
+  }
   if(q.has('offline')&&op==='events')throw Error('offline')
   if(op==='events')return {items:structuredClone(items),events}
   if(op==='list')return {items:q.has('draft')?[q.has('missing')?{...draft,state:'缺少信息',next:'请补充本金和止损',fields:{...f4,amount:undefined,lowerStop:undefined},preview:null}:draft,...items.filter(x=>x.paper&&x.state!=='已结束')]:[],cards:card?[{id:'p',source:card,name:'同花顺',connected:q.has('cardok')}]:[]}
@@ -87,7 +92,13 @@ const hit=(...names)=>async p=>{for(const n of names){const b=p.getByRole('butto
 const tab=n=>async p=>p.locator('button,[role=tab]').filter({hasText:n}).first().click()
 const seq=(...f)=>async p=>{for(const x of f){await x(p);await p.waitForTimeout(250)}}
 // 编号: [设计稿编号, 地址参数, 打开步骤]
+const planPage=seq(nav('资产'),hit('资产规划'))
 const SCENES={
+ '36':['36','plan=view',planPage],
+ '37a':['37','plan=draft',planPage],
+ '37b':['37','plan=view',seq(planPage,hit('添加手工资产'))],
+ '37c':['37','plan=empty',planPage],
+ '37d':['37','plan=missing',planPage],
 '02':['02','draft'],'03':['03','draft',async p=>p.getByText('行情来源').first().click()],'04':['04','card=ths'],
 '05a':['05','draft',tab('运行中')],'05b':['05','draft&missing'],
 '06':['06','',nav('策略')],'07':['07','',seq(nav('策略'),hit('详情','查看详情'))],'08':['08','',seq(nav('策略'),tab('盯盘提醒'))],'09':['09','',seq(nav('策略'),tab('已结束'))],
@@ -104,6 +115,8 @@ const SCENES={
 '32':['32','trade',nav('设置')],'34':['34','trade&draft&single',async p=>{const b=p.getByRole('button',{name:'核对平台模拟单',exact:true});if(await b.count())await b.click()}],'33':['33','trade',seq(nav('设置'),hit('开通'))]}
 // see：不滚动就要看到；no：整页不能出现；row：在同一行；beside：前一个整个在后一个左边
 const CHECKS={
+ '36':{content:['资产规划','纳入规划的资产','目标与现在','归类设置','复核结果','方案','复核记录']},
+ '37a':{content:['确认方案']},'37b':{content:['添加手工资产','保存']},'37c':{content:['在对话中开始']},'37d':{content:['本次不计入']},
 '02':{see:['ETH 网格','模拟盘','最坏亏损','本金','行情来源','放弃','修改','确认启动'],no:['改为现货','去聊天里改','金额单位 USDC'],row:[['放弃','修改','确认启动']]},
 '03':{see:['Hyperliquid 永续','币安永续','启动后不能更换来源']},
 '04':{see:['连接同花顺','行情 Key','连接后，Agent 可以查询','查看申请说明','暂不连接','填写 Key'],row:[['暂不连接','填写 Key']]},
@@ -148,6 +161,7 @@ function inspect(rule){
  // 文字可能拆在几个标签里，取包含它的最小元素
  const find=(t,view)=>{const list=all.filter(e=>text(e).includes(t)&&(e.tagName==='SELECT'||![...e.children].some(c=>text(c).includes(t))));return view?list.filter(shown):list}
  const bad=[],box=t=>find(t,true).map(e=>e.getBoundingClientRect())
+ for(const t of rule.content??[])if(!find(t,false).length)bad.push('没找到“'+t+'”')
  for(const t of rule.see??[])if(!find(t,true).length)bad.push('第一屏看不到“'+t+'”')
  for(const t of rule.no??[])if(find(t,false).length)bad.push('不该出现“'+t+'”')
  for(const r of rule.row??[]){const b=r.map(box);if(b.some(x=>!x.length)||!b[0].some(a=>b.slice(1).every(o=>o.some(z=>Math.abs((z.top+z.bottom)-(a.top+a.bottom))<=16))))bad.push('不在同一行：'+r.join('、'))}

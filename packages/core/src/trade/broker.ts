@@ -130,7 +130,10 @@ export class TradeBroker{
   }
   ensure(Number.isSafeInteger(s.at)&&now>=s.at&&now-s.at<=10000&&Number.isSafeInteger(s.rulesAt)&&s.rulesAt<=now&&now-s.rulesAt<3600000,'行情或规则过期')
   ensure(Number.isSafeInteger(s.serverTime)&&Math.abs(now-s.serverTime)<=10000,'时钟偏差超过十秒')
-  if(Math.abs(now-s.serverTime)>2000)this.host.notify(g.strategy,'时钟偏差超过两秒')
+  if(Math.abs(now-s.serverTime)>2000){
+   const prior=this.db.get<number>('clockWarning')
+   if(!prior||now-prior>86400000){this.db.set('clockWarning',now);this.host.notify(g.strategy,'时钟偏差超过两秒')}
+  }
   const px=number(i.price),qty=number(i.qty),notional=qty.mul(px)
   // A passive, confirmed price away from market cannot cause an adverse fill beyond its limit.
   const grid=this.db.get<{p:{resting?:boolean;kind:string}}>('program/'+g.strategy)?.p

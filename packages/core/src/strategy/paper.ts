@@ -129,7 +129,37 @@ export class Paper{
   if(s.openDate===date(Date.now()))s.today=num(s.net).sub(s.openNet).toString();
   this.book.save(d,'strategies')
  }
- private alert(d:R,msg:string){this.watch.notify(d,Date.now(),'模拟盘 · '+d.fields.symbol+' · '+msg)}
+ private previewing=false
+ async resumePreview(id:string,rev:number){
+  const prior=this.book.get(id,'strategies')
+  const t={...await this.feed(prior.fields)}
+  const depth=await this.depth(prior.fields,t)
+  const d=structuredClone(this.book.get(id,'strategies'))
+  ensure(!d.testData&&d.rev===rev&&d.paper&&!d.pending&&!d.deviceReview&&t.source===d.preview.source,'请先核对暂停的策略')
+  const now=Date.now()
+  ensure(t.at<=now&&now-t.at<=10000,'行情已过期')
+  const p=d.paper
+  paperObservation(d.fields,t,depth,p.route)
+  const fills=this.book.db.prepare('SELECT detail FROM fills WHERE strategy=? ORDER BY rowid').all(id)
+  let qty=num(p.initialQty??0),fees=num(0)
+  for(const x of fills){const f=JSON.parse(String(x.detail));qty=qty.add(num(f.qty).mul(f.side==='买入'?1:-1));fees=fees.add(f.fee)}
+  ensure(qty.eq(p.qty)&&fees.eq(p.fees),'请核对成交记录')
+  // Match a detached row through the same paper exchange. No receipt, balance or event escapes.
+  this.book.db.exec('SAVEPOINT resume_check')
+  this.previewing=true
+  try{
+   this.command(d,'resume')
+   const n=this.book.db.prepare('SELECT coalesce(max(rowid),0) n FROM fills').get()!.n
+   delete p.lost
+   this.execute(d,{...t,depth},now)
+   const rows=this.book.db.prepare('SELECT detail FROM fills WHERE strategy=? AND rowid>?').all(id,n)
+   return {mark:t.mark,count:rows.length,qty:rows.reduce((v,x)=>v.add(JSON.parse(String(x.detail)).qty),num(0)).toFixed(),at:t.at,conditional:d.kind==='rule'}
+  }finally{
+   this.previewing=false
+   this.book.db.exec('ROLLBACK TO resume_check; RELEASE resume_check')
+  }
+ }
+ private alert(d:R,msg:string){if(!this.previewing)this.watch.notify(d,Date.now(),'模拟盘 · '+d.fields.symbol+' · '+msg)}
  activate(d:R,t:Frame,via:string){
   const now=Date.now(),f=d.fields;
   const s=prepare(d,t,now);

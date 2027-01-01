@@ -3,7 +3,8 @@ import {Pick} from './ticket.js'
 import {Connections,Mark} from './connections.js'
 import type {SourceId} from '../../core/src/registry.js'
 import {Lines} from './charts.js';
-import {LicensePanel,type LicenseClient} from './license.js';
+import {PlanPane} from './planning.js'
+import {UpdatePanel,LicensePanel,type LicenseClient} from './license.js';
 import {PaperPanel} from './paper.js';
 import {BinanceMarkets,Privacy,SourceDialog,AccountRows,TrackerSection,EquityView,useAccounts,type Sources} from './sources.js';
 import {PricePreferences,Drafts,WatchPanel,Notify,type StrategyControl} from './strategy.js';
@@ -492,9 +493,32 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
   const [recordTab,records]=useState('事件')
   useEffect(()=>{detailTitle('')},[page,platformView])
   const visitStrategy=(id='')=>{setFocusId(id);setReal(false);selectDemo(false);setPage('strategies')}
+  const [notice17,show17]=useState<ModeDecision>()
+  const [clock17,skew17]=useState(false)
+  useEffect(()=>{
+    const trade=options.trade
+    if(!trade)return
+    let active=true
+    const check=async()=>{
+      try{
+       const h=await trade('history'),day=new Date().toISOString().slice(0,10)
+       if(!active)return
+       if(h.clockWarning&&Date.now()-h.clockWarning<86400000&&localStorage.getItem('clockNotice')!==String(h.clockWarning)){
+        skew17(true);localStorage.setItem('clockNotice',String(h.clockWarning))
+       }
+       const due=h.age?.filter((r:any)=>r.platform==='hyperliquid'&&r.days<=7)
+       if(due?.length&&localStorage.getItem('walletNotice')!==day){
+        show17({title:'交易授权即将到期',message:'最后 24 小时暂停新开仓，请在平台核对 API 钱包及持仓，保留止损。',details:due.map((r:any)=>(r.environment==='demo'?'平台模拟':'实盘')+' · Hyperliquid 剩余 '+r.days+' 个整天'),confirmText:'更换 Key',cancelText:'稍后处理',accept:()=>openTrade()})
+        localStorage.setItem('walletNotice',day)
+       }
+      }catch{/* The broker may still be starting. */}
+    }
+    void check();const t=window.setInterval(check,60000)
+    return ()=>{active=false;clearInterval(t)}
+  },[options.trade])
   const openTrade=()=>{setSection('交易');setPage('settings')}
   const pickDemo=()=>{setReal(false);demoReady||protect==='platform'?selectDemo(true):openTrade()}
-  const liveHint='完成代码复查后开放'
+  const liveHint='请先在设置中核对平台授权'
   return <div className="tc-shell ap pg" data-route={page}>
     <nav className="tc-rail rl" aria-label="主导航" inert={modal}>
       <img className="ma-logo lg" width="42" height="42" alt={options.productName} src={appLogo}/>
@@ -508,6 +532,7 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
         <button className="b7 g" onClick={()=>window.dispatchEvent(new Event('ma:verify'))}>立即核对</button>
         <button className="b7 p" onClick={()=>window.dispatchEvent(new Event('ma:renew'))}>续费</button>
       </div></aside>}
+      {clock17&&<aside className="nt w" role="alert">本机与交易平台时差超过 2 秒，请检查自动对时。<button className="b7 o" onClick={()=>skew17(false)}>知道了</button></aside>}
       {page!=='agent'&&<header className="tc-heading tb"><h1>{heading&&page==='strategies'&&!platformView?heading:nav[page][0]}</h1>
         {page==='events'&&!platformView&&<nav className="tab7">{['事件','成交','我的判断'].map(t=><button key={t} className={recordTab===t?'on':''} onClick={()=>records(t)}>{t}</button>)}</nav>}
         {(page==='strategies'||page==='events')&&<div className="s7 tc-segments" aria-label="记录环境">
@@ -516,6 +541,7 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
           <button disabled={!liveReady} title={liveReady?'实盘，使用真实资金':liveHint} className={platformView&&real?'on':''} aria-pressed={real&&platformView} onClick={()=>{if(options.trade)void switchToLive(options.trade,askLive,()=>{setReal(true);selectDemo(true)}).catch(()=>openTrade())}}>实盘</button>
           {question&&<DecisionDialog choice={question} onClose={()=>askLive(undefined)}/>}</div>}
         {page==='exchanges'&&<div className="s7 tc-segments" aria-label="连接类型" role="group">{['全部','加密','证券与基金'].map(v=><button className={category===v?'on':''} key={v} aria-pressed={category===v} onClick={()=>{setCategory(v);setManage('')}}>{v}</button>)}</div>}
+        {page==='assets'&&options.portal?.strategy&&<PlanPane call={options.portal.strategy} view={view} go={()=>setPage('agent')} agent={false} ready={!loading}/>}
         {page==='assets'&&<div className="s7 tc-segments"><button className={paperAssets?'on':''} aria-pressed={paperAssets} onClick={()=>showPaper(true)}>模拟盘</button><button className={!paperAssets&&environment==='test'?'on':''} aria-pressed={!paperAssets&&environment==='test'} onClick={()=>{if(!view.connections.some(c=>c.environment==='test')&&!demoReady)return openTrade();showPaper(false);setEnvironment('test')}}>平台模拟</button><button title="仅查看资产" className={!paperAssets&&environment==='live'?'on':''} aria-pressed={!paperAssets&&environment==='live'} onClick={()=>{showPaper(false);setEnvironment('live')}}>实盘</button></div>}
         <span className="sp0"/>
         {options.portal?.strategy&&<Notify call={options.portal.strategy} open={notes} toggle={setNotes} go={visitStrategy} settings={page==='settings'}/>}
@@ -528,6 +554,7 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
       {guideText&&<button className="b7" onClick={()=>setGuideNotice34("")}>{guideText}　×</button>}
       <div className="tc-stage">
         {page==='agent'&&options.portal?.strategy&&<Drafts readFund={extra} visit={visitStrategy} edit={()=>{pane.current?.querySelector('iframe')?.focus();options.onAgentFocus?.()}} trade={options.trade} call={options.portal.strategy} go={k=>{setPicker(false);setPage("exchanges");if(k==="ths"||k==="ht"||k==="futu")choose(k)}}/>}
+         {page==='agent'&&options.portal?.strategy&&<PlanPane call={options.portal.strategy} view={view} go={()=>pane.current?.querySelector('iframe')?.focus()} agent ready={!loading}/>}
         <div ref={pane} className="tc-agent" aria-hidden={page!=='agent' || modal}/>
         {page!=='agent' && <main className="tc-main" key={page}>
           {(page==='strategies'||page==='events')&&platformView&&options.trade&&<PlatformRecords env={real?'live':'demo'} key={String(protect)+String(real)} restricted={!!protect} go={()=>setPage('agent')} client={options.trade} events={page==='events'}/>}
@@ -578,8 +605,8 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
             {section==='授权'&&options.authorization&&<LicensePanel call={options.authorization} web={!!options.portal?.handoff}/>}
 
             {section==='关于'&&options.authorization&&<section id="pref-关于" className="g7">
-            <div className="k7 about34 fx"><img width="64" height="64" src={appLogo} alt=""/><div><h2>MoneyAgent</h2><p>版本 {options.version??'见应用程序信息'}</p></div></div>
-            <div className="g7 g2s"><div className="c7 block34"><h3>运行信息</h3><p className="kv7">本机服务 <b>{webState==='ready'?'可用':'等待连接'}</b></p><p className="kv7">实盘交易 <b>未开放</b></p></div>
+            <div className="k7 about34 fx"><img width="64" height="64" src={appLogo} alt=""/><div><h2>MoneyAgent</h2><p>版本 {options.version??'见应用程序信息'}</p></div></div>{!options.portal?.handoff&&<UpdatePanel call={options.authorization} strategy={options.portal?.strategy}/>}
+            <div className="g7 g2s"><div className="c7 block34"><h3>运行信息</h3><p className="kv7">本机服务 <b>{webState==='ready'?'可用':'等待连接'}</b></p><p className="kv7">实盘交易 <b>{liveReady?'已开通':'需本人开通'}</b></p></div>
             <div className="c7 block34"><h3>支持</h3>{options.trade&&<div className="fx"><DiagnosticExport client={options.trade}/><DiagnosticExport client={options.trade} copy/></div>}<p>操作遇到问题时可保留诊断记录。</p></div></div>
             <div className="fx foot34">{[['用户协议','terms'],['隐私政策','privacy'],['退款规则','refund'],['风险说明','risk'],['开源许可','licenses']].map(([title,path])=><button className="b7 g" key={path} onClick={()=>path==='licenses'?setGuideNotice34('本机开源组件包括 Tauri（MIT 或 Apache-2.0）、React（MIT）、Node.js（MIT）。'):options.openGuide?.('https://www.ai100trading.cn/moneyagent/'+path)}>{title}</button>)}</div>
             <small>各平台的名称和标志归其所有者所有。MoneyAgent 与这些平台没有合作或从属关系。</small></section>}
@@ -649,6 +676,7 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
         {wizard===4 && draft && <button className="b7 p tc-primary" disabled={busy} onClick={() => void run(async () => { if(extra&&!options.portal?.handoff)await extra({op:'shareOne',id:draft.id,enabled:shareDraft,approved:true});apply(await bridge.save(draft.id)); setWizard(0); setDraft(null); setSelected('all'); setPage('exchanges'); setEnvironment(draft.input.environment); })}>{busy?'保存中…':draft.input.venue==='hyperliquid'?'保存观察地址':'保存到钥匙串'}</button>}
       </footer>
     </section></div>}
+    {notice17&&!question&&!disconnect&&!wizard&&<DecisionDialog choice={notice17} onClose={()=>show17(undefined)}/>}
     {disconnect && <div className="tc-overlay"><section className="tc-dialog c7 cf" role="dialog" aria-modal="true" aria-label="确认断开">
       <header className="cfh"><Mark id={disconnect.venue}/><div className="co">
         <h2 className="f18 b6">断开 {disconnect.alias}？</h2>
@@ -656,6 +684,9 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
       </div></header>
       <div className="cfb">
         <dl><div className="kv7"><dt>资产页</dt><dd>停止更新余额与持仓</dd></div></dl>
+        {(()=>{const snap=view.snapshots.find(s=>s.connectionId===disconnect.id);return snap?<div style={{maxHeight:128,overflow:'auto'}}><p>上次记录有 {snap.positions.length} 个持仓，{snap.orders.length} 张挂单（止损可能需另查）。断开只读连接不会撤单。</p>
+        {snap.positions.map((x,i)=><div key={i}>{x.market} {x.side==='long'?'多':'空'} {x.quantity}</div>)}
+        {snap.orders.map((x,i)=><div key={i}>{x.market} {x.type} 剩余 {x.remaining}</div>)}</div>:<p>无法取得持仓、挂单和止损，请先在交易平台核对。</p>})()}
         {replacing&&<p className="nt">更换 Key 需要先断开原连接。确认后会打开新连接表单，取消录入也不会恢复原连接。</p>}
         <p className="nt">将删除本机的连接凭据和资产缓存。公开行情不受影响。{disconnect.venue!=='hyperliquid'&&'不会删除交易所的 Key，请在官网自行管理。'}</p>
         {error&&<p role="alert" className="tc-error">{error}</p>}

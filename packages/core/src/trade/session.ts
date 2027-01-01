@@ -1,3 +1,4 @@
+import {Funding} from './funding.js'
 import D from 'decimal.js'
 import {createHash} from 'node:crypto'
 import {setTimeout as sleep} from 'node:timers/promises'
@@ -13,7 +14,7 @@ import {type Venue,type Grant,type Intent,type Group,day,group,venues,closed,sha
 type Platform=Grant['platform']
 type Environment=Grant['environment']
 export type Identity={platform:Platform;environment:Environment;account:string}
-export type Channel=Identity & {api:Venue;canSchedule?():boolean;credentialDays?():number|undefined;destroy():void}
+export type Channel=Identity & {api:Venue;canSchedule?():boolean;refreshExpiry?():Promise<void>;credentialDays?():number|undefined;destroy():void}
 const binding=(x:Identity)=>[x.platform,x.environment,x.account].join('/')
 export const draftDigest=(g:Omit<Grant,'hash'>)=>{
  const fields=Object.entries(g).filter(([k])=>k!=='hash').sort(([a],[b])=>a<b?-1:a>b?1:0)
@@ -60,7 +61,9 @@ export class Session{
  }
  private next=0
  private unavailable=new Set<string>()
+ private funding:Funding
  constructor(private db:Ledger,private live:boolean,private notify:(ref:string,message:string)=>void,private demo=false){
+  this.funding=new Funding(db)
   this.broker=new TradeBroker(db,{
    time:Date.now,active:()=>this.licence.state()==='ACTIVE'&&!this.stale,
    enabled:g=>this.ready(g),
@@ -87,6 +90,7 @@ export class Session{
   const k=binding(channel)
   ensure(!this.channels.has(k),'重复绑定')
   this.trials.delete(k);this.channels.set(k,channel);this.stale=true
+  void channel.refreshExpiry?.().catch(()=>this.notify("license","无法核对平台授权到期时间，请检查连接"))
  }
  async verifyFor(g:Grant){
   if(this.polling)throw Error('正在核对订单，请稍后确认')
@@ -120,6 +124,7 @@ export class Session{
        if(held!=null&&new D(held).eq(this.broker.position(g).qty))return true
       }
       const matched=await this.broker.reconcile(id)
+      if(matched&&!this.reducing())void this.funding.refresh(g,this.channels.get(binding(g))!.api,now)
       if(matched)this.lastFull.set(id,{at:now,count:this.db.rows(id).length})
       else this.lastFull.delete(id)
       return matched
@@ -217,6 +222,7 @@ export class Session{
   const k=binding(channel)
   ensure((channel.environment==='demo'||channel.environment==='live'&&this.live)&&this.db.get<{phase:string}>('trial/'+k)?.phase==='done'&&!this.db.get('stop/'+k),'本机开通记录不一致')
   this.channels.set(k,channel);this.stale=true
+  void channel.refreshExpiry?.().catch(()=>this.notify("license","无法核对平台授权到期时间，请检查连接"))
  }
  cancelTrial(channel:Channel){this.trials.delete(binding(channel));channel.destroy()}
  orders(id:string){
@@ -263,11 +269,11 @@ export class Session{
    }
    case 'halt':return this.broker.halt()
    case 'resume':ensure(this.licence.state()==='ACTIVE'&&await this.poll(true),'请先核对');this.db.set('halt',false);return true
-   case 'history':return {age:[...this.channels.values()].flatMap(c=>{
+   case 'history':return {clockWarning:this.db.get('clockWarning'),age:[...this.channels.values()].flatMap(c=>{
     const days=c.credentialDays?.()
     return days===undefined?[]:[{platform:c.platform,environment:c.environment,days}]
    }),budget:this.demoBudget(),...(this.live?{liveBudget:this.demoBudget('0','live')}:{}),unverified:this.unavailable.size>0,halt:this.db.get('halt')===true,strategies:this.db.grants().reverse().map(g=>({
-    id:g.strategy,platform:g.platform,kind:g.kind,side:g.upperGuard&&this.owned(g).signed.lt(0)?'sell':g.side,leverage:g.leverage,market:g.market,local:!!this.db.get('local/'+g.strategy),remainder:this.db.get('dust/'+g.strategy),environment:g.environment,symbol:g.symbol,stop:g.stop,takeProfit:g.takeProfit,
+    ...this.funding.view(g),id:g.strategy,platform:g.platform,kind:g.kind,side:g.upperGuard&&this.owned(g).signed.lt(0)?'sell':g.side,leverage:g.leverage,market:g.market,local:!!this.db.get('local/'+g.strategy),remainder:this.db.get('dust/'+g.strategy),environment:g.environment,symbol:g.symbol,stop:g.stop,takeProfit:g.takeProfit,
     quantity:this.owned(g).qty.toFixed(),mark:this.db.get('mark/'+g.strategy),floating:this.db.get('floating/'+g.strategy),
     protections:this.db.rows(g.strategy).filter(r=>r.intent.purpose==='protect'&&['pending','partial'].includes(r.response.state)).length,
     mismatch:this.db.get('mismatch/'+g.strategy),exit:this.db.get('exit/'+g.strategy),blocked:!!this.db.get('blocked/'+g.strategy),

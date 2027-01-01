@@ -4,7 +4,7 @@ import {ensure} from '../../market/metrics.js'
 import {initial,resting,number,type Grant,type Order,type Receipt} from '../types.js'
 import {AccountUnavailable,BoundVenue,route,receipt,type Context,type Wire} from './transport.js'
 const allowed=[
- ...['public/time','public/instruments','account/config','account/balance','account/positions','account/trade-fee','account/leverage-info','trade/order','trade/orders-pending','trade/orders-history','trade/fills','trade/order-algo','trade/orders-algo-pending','trade/orders-algo-history'].map(x=>'GET /api/v5/'+x),
+ ...['public/time','public/instruments','account/config','account/bills','account/balance','account/positions','account/trade-fee','account/leverage-info','trade/order','trade/orders-pending','trade/orders-history','trade/fills','trade/order-algo','trade/orders-algo-pending','trade/orders-algo-history'].map(x=>'GET /api/v5/'+x),
  ...['account/set-leverage','trade/order','trade/cancel-order','trade/order-algo','trade/cancel-algos'].map(x=>'POST /api/v5/'+x)
 ]
 type Config={symbol:string;live:boolean;api:string;pass:string;secret:Buffer;ctVal:string;lot:string;min:string;ipBound:boolean;lastUse:number}

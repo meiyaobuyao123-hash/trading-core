@@ -1,3 +1,4 @@
+import {parseFunding} from '../funding.js'
 import {sharedAllowance} from './allowance.js'
 import {readingWindow} from './read-window.js'
 import {trialJournal} from './trial-recovery.js'
@@ -102,6 +103,11 @@ async function publicData(wire:Wire,path:string,pair?:string){
  }
  const spot=spotChannel(input,account,db,wire,environment)
  const venue:Venue={
+  funding:async(g,from,to)=>{
+   const {client:c,info}=await client(g)
+   const rows=await c.request('GET','/fapi/v1/income',{incomeType:'FUNDING_FEE',symbol:info.symbol,startTime:String(from),endTime:String(to),limit:'500'})
+   return parseFunding(g.platform,g.symbol,rows)
+  },
   snapshot:async g=>g.market==='spot'?spot.api.snapshot(g):(await client(g)).client.snapshot(g),
   position:async g=>g.market==='spot'?spot.api.position(g):(await client(g)).client.position(g),
   isolate:async g=>(await client(g)).client.isolate(g),

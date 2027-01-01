@@ -7,7 +7,7 @@ import {type Grant,type Order,type Receipt,number,initial,resting} from '../type
 import {AccountUnavailable,BoundVenue,route,receipt,type Context,type Wire} from './transport.js'
 const endpoints=['POST /info','POST /exchange']
 const types=['order','cancel','cancelByCloid','updateLeverage','trailingStop','twapOrder','twapCancel']
-const infoTypes=['orderStatus','userRole','extraAgents','userFees','clearinghouseState','spotClearinghouseState','openOrders','userFillsByTime','metaAndAssetCtxs','spotMetaAndAssetCtxs','l2Book']
+const infoTypes=['orderStatus','userRole','extraAgents','userFees','userFunding','clearinghouseState','spotClearinghouseState','openOrders','userFillsByTime','metaAndAssetCtxs','spotMetaAndAssetCtxs','l2Book']
 const utf=(s:string)=>Buffer.from(s)
 const hex=(b:Uint8Array)=>'0x'+Buffer.from(b).toString('hex')
 const word=(v:number,len=32)=>{const buf=Buffer.alloc(len);buf.writeBigUInt64BE(BigInt(v),len-8);return buf}
@@ -41,6 +41,7 @@ export class Hyperliquid extends BoundVenue{
   ensure(r.status===200,'平台请求失败')
   return r.body
  }
+ fundingRows(startTime:number,endTime:number){return this.info('userFunding',{startTime,endTime})}
  private info(type:string,args={}){
   ensure(infoTypes.includes(type))
   return this.call('/info',{type,...args,user:this.owner})

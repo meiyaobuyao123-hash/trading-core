@@ -823,3 +823,10 @@ body,h1,h2,h3,p,ol{margin:0}
 .tc-shell .strip34.sp0 [data-level=买]{background:#1956ef}
 .tc-shell .strip34.sp0 [data-level=紧急]{background:#008355}
 .tc-shell .strip34.sp0 [data-level=普通]{background:#c4323f}
+
+.tc-shell .plan17{width:min(784px,90vw);max-height:86vh;overflow:auto;padding:26px;border:1px solid #dce2ea;border-radius:20px;margin:auto;line-height:1.7;color:#1d2838;background:white}
+.tc-shell .plan17::backdrop{background:#19263e42}
+.tc-shell .plan17 .c7{padding:18px;margin:14px 0;display:block}
+.tc-shell .plan17 h3{margin:10px 0}
+.tc-shell .plan17 input{border:1px solid #c9d2e1;border-radius:10px;padding:8px 10px;min-width:0}
+.tc-shell .plan17 .kv7{display:flex;justify-content:space-between}

@@ -80,6 +80,15 @@ function FundFields({code,buy,read}:{code:string,buy:boolean,read?:ReadFund}){
  <div><button type="button" className="b7 o" disabled={!read||loading} onClick={()=>void check()}>{loading?'正在查询':'核对基金资料'}</button></div>
  <p className="nt w" role="status">{data.reason} 基金没有模拟账户。请先核对全部协议，再逐笔确认。</p></>
 }
+async function askResume(call:StrategyControl,r:Row,show:(d:Decision)=>void,accept:()=>void){
+ try{
+  const p=await call({op:'resumePreview',id:r.id,rev:r.rev})
+  show({title:'恢复 '+r.fields.symbol,message:p.alert?'恢复盯盘，不产生交易。':'按现价 '+p.mark+' 核对，预计立即模拟成交 '+p.count+' 笔，共 '+p.qty+' '+r.fields.symbol+'。'+(p.conditional?'条件单将重新检查信号。':'')+'实际以恢复时的盘口为准。',cancelText:'暂不恢复',confirmText:'恢复',accept:()=>{
+    if(!p.alert&&(Date.now()-p.at>10000||Date.now()<p.at)){void askResume(call,r,show,accept);return}
+    accept()
+  }})
+ }catch{show({title:'暂不能恢复',message:'未核对到最新行情、持仓或成交记录，请检查后重试。',confirmText:'知道了',accept:()=>{}})}
+}
 export function Drafts({call,go,trade,visit,edit,readFund}:{readFund?:ReadFund;visit?:(id?:string)=>void;edit?:()=>void;call:StrategyControl,trade?:TradeClient,go?:(source:string)=>void}){
  const available=useBinance(call).perp
  const [cards,showCards]=useState<Row[]>([])
@@ -144,7 +153,7 @@ export function Drafts({call,go,trade,visit,edit,readFund}:{readFund?:ReadFund;v
    catch{hint('未完成，请核对最新策略状态。')}
    finally{active.current=false;lock(false)}
   }
-  return <div className="fx"><button className="b7" disabled={busy} onClick={()=>ask({title:(resume?'恢复':'暂停')+r.fields.symbol,message:resume?'核对行情后继续运行。':'暂停新开仓，已有持仓不变。',confirmText:resume?'恢复':'暂停',accept:()=>void act(resume?'resume':'pause')})}>{resume?'恢复':'暂停'}</button>
+  return <div className="fx"><button className="b7" disabled={busy} onClick={()=>resume?void askResume(call,r,ask,()=>void act('resume')):ask({title:'暂停 '+ r.fields.symbol,message:'暂停新增操作，已有持仓保留。',confirmText:'暂停',accept:()=>void act('pause')})}>{resume?'恢复':'暂停'}</button>
   <button className="b7 d" disabled={busy} onClick={()=>ask({title:'停止 '+r.fields.symbol+' '+show(r.kind),stop:position?'stop':undefined,spotPaper:r.fields.market==='spot',details:position?['持仓 '+r.paper.qty+' '+r.fields.symbol+'，预计盈亏 '+pnlText(r.paper.floating)]:[],message:position?'请选择如何处理模拟持仓。':'停止后不再检查信号。',danger:true,confirmText:'停止策略',accept:value=>void act(value==='close'?'flatten':'stop')})}>停止</button>
   <button className="b7 o" onClick={()=>visit?.(r.id)}>详情</button></div>
  }
@@ -488,7 +497,7 @@ export function WatchPanel({liveReady=false,restricted,call,go,focusId,tab:filte
  }catch{report('未执行，请检查行情、可用持仓和最新状态后重试')}}
  const pending=d?.pending,paused=['已暂停','需要你处理'].includes(d?.state)
  const controls=d&&!ended&&!pending&&!d.testData&&<div className="fx controls55">
- <button disabled={restricted&&paused} className="b7 g" onClick={()=>decide({title:(paused?'恢复 ':'暂停 ')+title(d),message:paused?'按最新行情重新核对，恢复后可能立即触发策略。':'暂停新增操作，已有持仓保留。',confirmText:paused?'恢复':'暂停',accept:()=>void act(paused?'resume':'pause',d)})}>{paused?'恢复':'暂停'}</button>
+ <button disabled={restricted&&paused} className="b7 g" onClick={()=>paused?void askResume(call,d,decide,()=>void act('resume',d)):decide({title:'暂停 '+ d.fields.symbol,message:'暂停新增操作，已有持仓保留。',confirmText:'暂停',accept:()=>void act('pause',d)})}>{paused?'恢复':'暂停'}</button>
  <button className="b7 d" onClick={()=>setReview(d.id)}>{showAlerts34?'停用':'停止'}</button></div>
  const fills=paper.fills??[],equity=paper.balance
  const retained=items.filter((r:Row)=>r.paper&&r.state==='已结束'&&Number(r.paper.qty)!==0&&!r.testData)

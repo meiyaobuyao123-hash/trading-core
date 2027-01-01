@@ -1,5 +1,5 @@
 // The supervisor owns stdin. Secrets arrive only from the native helper on a separate FIFO.
-import {fstatSync,writeSync} from 'node:fs'
+import {fstatSync,writeSync,existsSync} from 'node:fs'
 import {Socket} from 'node:net'
 import {OpenDDesktop} from '../packages/core/src/trade/opend-desktop.js'
 import {dirname} from 'node:path'
@@ -92,10 +92,24 @@ async function receive(desktop:DesktopTrading,restore:boolean){
  }finally{exchange=false}
 }
 emit({event:'ready',protocol:1})
+// Solely the private supervisor protocol may enter this barrier.
+let freezing=false
+const pausedForUpdate=()=>freezing||existsSync(dirname(process.argv[2])+'/install-pending')
+for(const connection of connections.values())connection.restoringUpdate=pausedForUpdate
+async function verifyIdle(){
+ ensure(!exchange&&pending.size<=1,'交易操作进行中，请稍后更新')
+ await tick
+ ensure(!db.active().length,'请先结束交易策略并核对持仓和止损')
+ ensure(!(db.get<{pending:boolean}[]>('fund/events')??[]).some(x=>x.pending),'请先核对未完成的基金订单')
+ for(const c of connections.values())ensure(!c.state()||c.state()?.phase==='ready','请先处理尚未完成的开通或停用')
+ ensure(!db.db.prepare("SELECT 1 FROM prefs WHERE id LIKE 'trial/%' AND json_extract(body,'$.phase') NOT IN ('done','start') LIMIT 1").get(),'请先核对试单结果')
+ ensure(await app.poll(true),'对账未完成，暂不能更新')
+ return true
+}
 let last=0
 let tick:Promise<void>|undefined
 const timer=setInterval(()=>{
- if(tick)return
+ if(tick||pausedForUpdate())return
  void funds?.poll().catch(()=>{})
  tick=app.poll().then(()=>{},()=>{if(Date.now()-last>30000){last=Date.now();emit({event:'unavailable'})}}).finally(()=>{tick=undefined})
 },1000)
@@ -108,12 +122,18 @@ async function dispatchOne(line:string){
   ensure(Number.isSafeInteger(x.seq)&&x.seq>0)
   seq=x.seq
   let data
-  if(x.op==='sleepStatus'){
+  if(x.op==='updateFreeze'){
+   freezing=true
+   try{data=await verifyIdle()}catch(e){freezing=false;throw e}
+  }else if(x.op==='updateResume'){freezing=false;data=true}
+  else if(x.op==='sleepStatus'){
    const running=db.active()
    data={hold:running.some(g=>!!g.local||g.kind!=='single'||!!db.get('local/'+g.strategy)),
     exposed:running.some(g=>g.environment==='live'),fills:running.filter(g=>g.environment==='live').flatMap(g=>db.rows(g.strategy)
      .filter(o=>Number(o.response.filled)>0).map(o=>({symbol:g.symbol,id:o.id,qty:o.response.filled}))).slice(-50)}
   }
+  else if(pausedForUpdate()&&!['status','orders','ticket'].includes(x.op)&&
+     !(x.op==='desktop'&&['binding','load'].includes(x.value?.op)))throw Error('正在核对更新，请稍候')
   else if(x.op==='fund'&&funds)data=await funds.action(x.value)
   else if(x.op==='stock'&&stock)data=await stock.action(x.value)
   else if(['status','orders','ticket','wake','programNext','programSend'].includes(x.op))data=await app.control({op:x.op,value:x.value})

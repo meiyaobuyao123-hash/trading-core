@@ -184,7 +184,11 @@ export class Adapter implements ReadAdapter {
     return { accountIdentity: identity ? createHash('sha256').update(this.input.venue + ':' + this.input.environment + ':' + this.input.kind + ':' + identity).digest('hex') : undefined,
       connectionId: this.id, balances, positions, orders,
       quoteTotals: balances.map(b => ({ currency: b.asset, amount: b.net })),
-      estimate: estimateUsdt(balances, prices, now), fetchedAt: now, partial, warnings };
+      planValues:Object.fromEntries(balances.flatMap(b=>{
+       if(b.asset==='USDC'&&this.input.venue==='hyperliquid')return []
+       const v=estimateUsdt([b],prices,now).valueUsdt
+       return v?[ [b.asset,v] ]:[]
+      })),estimate: estimateUsdt(balances, prices, now), fetchedAt: now, partial, warnings };
   }
   async close(): Promise<void> {
     if (this.exchange) { this.exchange.apiKey = ''; this.exchange.secret = ''; this.exchange.password = ''; await this.exchange.close(); }

@@ -24,6 +24,7 @@ export type Phase='recorded'|'sent'|'pending'|'partial'|'filled'|'rejected'|'can
 export type Receipt={state:Phase;filled:string;avg:string;fee:string;baseFee?:string;feeCurrency?:string;childId?:string;liquidated?:boolean;external?:string;reason?:'funds'|'auth'|'rate'|'rule'}
 export type Order={requestedQty?:string;id:string;cloid:string;intent:Intent;stamp:number;nonce:number;response:Receipt}
 export interface Venue {
+ funding?(g:Grant,from:number,to:number):Promise<{at:number;amount:string;id:string}[]>
  verifyFundExit?(g:Grant,i:Intent):void
  snapshot(g:Grant):Promise<Rules>
  place(g:Grant,row:Order,signal:AbortSignal):Promise<Receipt>

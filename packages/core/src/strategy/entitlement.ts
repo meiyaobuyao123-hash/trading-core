@@ -5,8 +5,8 @@ export type Ticket = {
  state:string; device:string; verifiedWall?:number; online?:boolean; deadline:number|null; offlineUntil:number; floor:number; features:string[];
 };
 const view=['ACTIVE','UNSAFE','CLOCK','STALE'];
-const protective=['strategy_status','strategy_stop','strategy_pause','journal_list','journal_close','draft_discard'];
-const safe=['defaultSource','events','seen','list','pause','pauseAll','stop','flatten','paper','cancelPending','discard'];
+const protective=['plan_status','strategy_status','strategy_stop','strategy_pause','journal_list','journal_close','draft_discard'];
+const safe=['planView','defaultSource','events','seen','list','pause','pauseAll','stop','flatten','paper','cancelPending','discard'];
 export function decide(p:{damaged:boolean;valid:boolean;same:boolean;status:string;exposure:boolean|null;now:number;expiresAt:number|null;clock:boolean;offlineDays:number;permanent:boolean;unsafe:boolean}){
  if(p.damaged)return 'DAMAGED';
  if(!p.valid)return 'UNACTIVATED';

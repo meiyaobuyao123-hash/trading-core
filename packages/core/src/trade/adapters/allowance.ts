@@ -31,12 +31,12 @@ export class TradeAllowance {
    let fills=false
    if(this.venue==='hyperliquid'){
     const type=path==='/info'?JSON.parse(r.body??'{}').type:'exchange'
-    fills=type==='userFillsByTime'
+    fills=type==='userFillsByTime'||type==='userFunding'
     this.charge('ip',type==='exchange'?1:type==='userRole'?60:
       ['l2Book','allMids','clearinghouseState','spotClearinghouseState','exchangeStatus','orderStatus'].includes(type)?2:20,600)
    }else if(this.venue==='binance'){
     const futures=path.startsWith('/fapi/')
-    const weight=futures?(/\/(account|positionRisk|userTrades)$/.test(path)?5:1):
+    const weight=path==='/fapi/v1/income'?30:futures?(/\/(account|positionRisk|userTrades)$/.test(path)?5:1):
      (/\/(time|orderList)$/.test(path)?4:/\/order$/.test(path)?4:20)
     this.charge(futures?'fapi':'spot',weight,futures?1200:3000)
    }else{

@@ -1,3 +1,4 @@
+import {parseFunding} from '../funding.js'
 import {sharedAllowance} from './allowance.js'
 import {exitSummary,ReversedPosition} from './exit.js'
 import {createHash} from 'node:crypto'
@@ -35,8 +36,8 @@ export function hyperliquidChannel(input:Record<string,string>,db:Ledger,transpo
   if(ans.status===401||ans.status===403)throw new AccountUnavailable()
   return ans
  }
- async function info(type:'spotMetaAndAssetCtxs'|'metaAndAssetCtxs'|'clearinghouseState'|'spotClearinghouseState'|'l2Book'|'userAbstraction'|'frontendOpenOrders'|'userFillsByTime',coin?:string,since=0){
-  const req=type==='l2Book'?{type,coin}:type==='userFillsByTime'?{type,user:owner,startTime:since}:type.endsWith('State')||type==='frontendOpenOrders'||type==='userAbstraction'?{type,user:owner}:{type}
+ async function info(type:'extraAgents'|'spotMetaAndAssetCtxs'|'metaAndAssetCtxs'|'clearinghouseState'|'spotClearinghouseState'|'l2Book'|'userAbstraction'|'frontendOpenOrders'|'userFillsByTime',coin?:string,since=0){
+  const req=type==='l2Book'?{type,coin}:type==='userFillsByTime'?{type,user:owner,startTime:since}:type==='extraAgents'||type.endsWith('State')||type==='frontendOpenOrders'||type==='userAbstraction'?{type,user:owner}:{type}
   const r=await wire({url:route(environment==='live'?'https://api.hyperliquid.xyz':'https://api.hyperliquid-testnet.xyz','/info','POST',['POST /info']),method:'POST',
    headers:{'Content-Type':'application/json'},body:JSON.stringify(req)},AbortSignal.timeout(5000))
   ensure(r.status===200,'平台请求失败')
@@ -128,6 +129,10 @@ export function hyperliquidChannel(input:Record<string,string>,db:Ledger,transpo
   db.set(k,v);return v
  }
  const api:Venue={
+  funding:async(g,from,to)=>{
+   const rows=await (await resolveVenue(g)).fundingRows(from,to)
+   return parseFunding(g.platform,g.symbol,rows)
+  },
   inventory:async g=>{
    const {coin}=await resolve(g)
    const rows=await info('frontendOpenOrders')
@@ -168,6 +173,12 @@ export function hyperliquidChannel(input:Record<string,string>,db:Ledger,transpo
   },
   leverage:async(g,n)=>(await resolveVenue(g)).leverage(g,n)
  }
- const channel:Channel={...identity,canSchedule:allowance.canSchedule,api,credentialDays:()=>expiry?Math.max(0,Math.floor((expiry-Date.now())/86400000)):undefined,destroy(){key.fill(0);for(const p of cache.values())void p.then(x=>x.c.destroy(),()=>{});cache.clear()}}
+ const channel:Channel={...identity,canSchedule:allowance.canSchedule,api,async refreshExpiry(){
+  const agent=address(key)
+  const result=await info('extraAgents')
+  const t=result?.find((x:any)=>x.address?.toLowerCase()===agent)?.validUntil
+  ensure(Number.isSafeInteger(t),'无法核对钱包授权期限')
+  expiry=t
+ },credentialDays:()=>expiry?Math.max(0,Math.floor((expiry-Date.now())/86400000)):undefined,destroy(){key.fill(0);for(const p of cache.values())void p.then(x=>x.c.destroy(),()=>{});cache.clear()}}
  return demoTrial(channel,trials,db,'USDC',nonce)
 }
