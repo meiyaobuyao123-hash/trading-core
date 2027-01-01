@@ -50,14 +50,18 @@ export class Scheduler{
   this.db.transaction(()=>{
    this.db.set(key(id),{...run,c:m.state})
    if(m.skipped==='funds'&&(m.state.shortfalls??0)>=3)this.db.set('paused/'+id,true)
-   if(m.order||m.tighten||m.exit)this.db.set('inflight/'+id,true)
+   if(m.order||m.tighten||m.exit||m.cancelLevel)this.db.set('inflight/'+id,true)
   })
   try{
    if(m.skipped){
     this.notify(id,m.skipped==='late'?'迟到超过三十分钟，跳过本次定投':(m.state.shortfalls??0)>=3?'连续三次余额不足，已暂停定投':'余额不足，已跳过本次定投')
     return true
    }
-   if(m.exit)await this.broker.manage(id,'close')
+   if(m.cancelLevel){
+    const stale=this.db.rows(id).find(r=>r.intent.level===m.cancelLevel&&r.intent.orderType==='limit'&&r.response.state==='pending')
+    ensure(stale&&g.kind==='grid','挂单已变化')
+    await this.broker.cancelGrid(id,stale.id)
+   }else if(m.exit)await this.broker.manage(id,'close')
    else if(m.tighten)await this.broker.manage(id,'changeStop',m.tighten)
    else if(m.order){
     const r=await this.broker.submit(m.order)
@@ -84,7 +88,11 @@ export class Scheduler{
     continue
    }
    const orders=this.db.rows(id)
-   if(orders.some(r=>blocksStep(r,p.kind)))continue
+   if(orders.some(r=>{
+    if(!p.resting)return blocksStep(r,p.kind)
+    if(r.intent.purpose==='protect')return blocksStep(r,p.kind)
+    return !closed(r.response.state)&&!['pending','partial'].includes(r.response.state)
+   }))continue
    const s=await this.venue(g)!.snapshot(g)
    ensure(s.tradable&&s.at<=Date.now()&&Date.now()-s.at<=10000&&s.platform===g.platform&&s.market===g.market&&s.account===g.account&&s.symbol===g.symbol&&s.environment===g.environment,'行情不可信')
    if(!this.can(g))continue
@@ -95,6 +103,8 @@ export class Scheduler{
    if(g.platform==='futu')t.limitOnly=true
    const first=orders.find(r=>r.intent.purpose==='open'&&+r.response.filled>0)
    if(first)t.first=first.response.avg
+   if(p.resting)t.working=orders.filter(r=>(r.intent.purpose==='open'||r.intent.purpose==='reduce'&&r.intent.orderType==='limit')&&
+    (p.kind==='dca'||!closed(r.response.state))).map(({intent:i,response:r})=>({side:i.side,level:i.level,price:i.price,qty:i.qty,purpose:i.purpose,state:r.state,filled:r.filled}))
    if(pos.qty.gt(0))t.mean=pos.cost.div(pos.qty).toFixed()
    // Send the decision bit only, never the balance, to the strategy worker.
    if(p.kind==='recurring'){

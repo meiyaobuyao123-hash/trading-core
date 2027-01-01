@@ -59,7 +59,7 @@ export class Funds{
    this.pending=undefined;
    ensure(await this.store('save',JSON.stringify(p!.value))==='ok','保存失败，请重新扫码')
  }
- cancel(){this.pending=undefined;this.gen++}
+ cancel(){this.redeem.clear();this.pending=undefined;this.gen++}
  async disconnect(){this.cancel();this.stale=undefined;ensure(await this.store('remove')==='ok','未断开，请重试')}
  private async obtainReadTicket(c:Row,gen:number){
    const timestamp=this.now(),nonce=randomUUID().replaceAll('-',''),accessKey=c.accessKey;
@@ -69,13 +69,41 @@ export class Funds{
    if(r.newRefreshToken){c.refreshToken=r.newRefreshToken;ensure(await this.store('save',JSON.stringify(c))==='ok','需要重新扫码')}
    return r.workToken
  }
+ async card(code:string,buy:boolean):Promise<Row>{
+   ensure(typeof code==='string'&&/^\d{6}$/.test(code)&&typeof buy==='boolean'&&!this.stopped,'请核对基金代码和连接')
+   const gen=this.gen,raw=await this.store('read')
+   if(!raw||gen!==this.gen)return {reason:'未连接，请在设置里扫码'}
+   const auth=await this.obtainReadTicket(JSON.parse(raw),gen)
+   const get=async(path:string,post=false,body?:Row)=>{
+    ensure(gen===this.gen&&!this.stopped,'已断开')
+    const res=await this.send(base+'/openapi/'+path,{method:post?'POST':'GET',headers:{Authorization:'Bearer '+auth,'Content-Type':'application/json'},signal:AbortSignal.timeout(8000),body:body?JSON.stringify(body):undefined,redirect:'error',credentials:'omit'})
+    if(res.status===403||res.status===451)this.stopped=true
+    if(!res.ok)return {}
+    const reply:any=await res.json()
+    if(reply?.status_code!=='0000'&&reply?.code!==0&&reply?.error?.id!==0)return {}
+    return reply?.data??{}
+   }
+   let init:Row={},fee:Row={},doc:Row={}
+   if(buy){
+    init=await get('ai/subscribe/init?fundCode='+code,true)
+    if(!this.stopped)fee=await get('interface/fund/tradeRule/'+code)
+    if(!this.stopped)doc=await get('interface/fund/detail/'+code+'_tradeInitTreaty')
+   }else{
+    const aid=this.redeem.get(code)
+    if(!aid)return {reason:'未取得唯一可用的持仓，请刷新后核对'}
+    init=await get('ai/redemption/v1/render',true,{fundCode:code,transactionAccountId:aid})
+   }
+   ensure(gen===this.gen&&!this.stopped,'已断开')
+   return fundCard(code,init,fee,doc)
+ }
+ private redeem=new Map<string,string>()
  async view():Promise<Row>{
    const gen=this.gen;
    try{
     const raw=await this.store('read');if(!raw)return {state:'未连接',items:[]};
     const c=JSON.parse(raw);
     let auth=await this.obtainReadTicket(c,gen),refreshed=false;
-    const map=new Map<string,Row>();
+    const map=new Map<string,Row>(),accounts=new Map<string,string>();this.redeem.clear()
     let missed=0;
     for(let i=1;i<=7;i++){
      ensure(this.gen===gen,'已断开');
@@ -86,6 +114,8 @@ export class Funds{
      });
      for(const v of data.fundPositonCombinedList){
        if(!/^\d{6}$/.test(v.fundCode)||!Number.isFinite(Number(v.totalAmount))){missed++;continue}
+       const a=String(v.transactionAccountId??v.transActionAccountId??'')
+       if(/^\d+$/.test(a))accounts.set(v.fundCode,accounts.has(v.fundCode)&&accounts.get(v.fundCode)!==a?'':a)
        const combined=['1','Y','true','True'].includes(String(v.combineFlag)),prev=map.get(v.fundCode);
        if(prev&&(prev.combined&&!combined||prev.combined===combined&&prev.value>=Number(v.totalAmount)))continue;
        map.set(v.fundCode,{symbol:v.fundCode,name:String(v.fundName??'').replace(/[^\p{L}\p{N} .-]/gu,'').slice(0,50),value:Number(v.totalAmount),
@@ -93,9 +123,35 @@ export class Funds{
      }
     }
     ensure(this.gen===gen,'已断开');
-    return this.stale={state:missed?'数据不完整':'已连接',items:[...map.values()],at:new Date(this.now()).toISOString(),missed}
+    if(!missed)this.redeem=accounts;return this.stale={state:missed?'数据不完整':'已连接',items:[...map.values()],at:new Date(this.now()).toISOString(),missed}
    }catch(e){
     return {...(this.stale??{items:[]}),stale:true,state:(e as Error).message==='需要重新扫码'?'需要重新扫码':'获取持仓失败'}
    }
  }
+}
+
+// Project only public product metadata. No account identifiers or links with access tokens.
+export function fundCard(code:string,init:Row,rule:Row,doc:Row){
+ const base=init.paramOpenFundAccBean??init.fundInfo??{}
+ if([init,base,rule,doc].some(x=>x.fundCode!=null&&x.fundCode!==code))return {reason:'基金代码不符'}
+ if(['0105','0107'].includes(String(base.productType)))return {reason:'暂不支持养老基金或黄金宝'}
+ const clean=(v:unknown,re:RegExp)=>typeof v==='string'||typeof v==='number'?re.test(String(v))?String(v):undefined:undefined
+ const n=(v:unknown)=>clean(v,/^\d{1,12}(?:\.\d{1,8})?$/)
+ const agreements:{title:string,url:string}[]=[]
+ if(Array.isArray(doc.tradeInitTreaty))for(const d of doc.tradeInitTreaty.slice(0,40)){
+  try{
+   const url=new URL(d.agreementUrl), title=clean(d.title??d.agreementName,/^[\p{L}\p{N}（）《》·() ._-]{2,96}$/u)
+   if(title&&url.protocol==='https:'&&!url.port&&!url.username&&!url.password&&!url.search&&!url.hash&&/(^|\.)5ifund\.com$/.test(url.hostname)&&url.href.length<=512)
+     agreements.push({title,url:url.href})
+  }catch{}
+ }
+ const tiers=rule.rateInfo?.sg?.qd??init.stepRates
+ const fees=Array.isArray(tiers)?tiers.slice(0,12).flatMap(r=>{
+  const rate=clean(r?.rate,/^\d{1,4}(?:\.\d{1,8})?[%％]?$/)
+  const range=clean(r?.money??r?.days,/^[\d万亿天元年以含上不下至小于大等月 .<>﹤﹥≤≥～~\-（），,]{1,48}$/u)
+  return rate&&(range||tiers.length===1)?[[range,rate].filter(Boolean).join(' · ')]:[]
+ }):[]
+ return {risk:clean(init.fundRiskLevel??base.fundRiskLevel,/^(?:[RC]?[1-5]|中?[高中低]风险)$/),minimum:n(init.minBuyAmount??base.minPurchaseAmount??base.minSubscribeAmount??rule.minBuyAmount),
+  expected:clean(init.confirmDate??base.confirmDate??init.expectedConfirmDate,/^\d{4}-?\d{2}-?\d{2}$/),
+  canRedeem:init.canRedeem===true?'可赎回':init.canRedeem===false?'暂不能赎回':undefined,available:n(base.maxRedemptionVol),fees,agreements}
 }

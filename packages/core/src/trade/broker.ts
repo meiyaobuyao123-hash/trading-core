@@ -105,7 +105,11 @@ export class TradeBroker{
   ensure(Number.isSafeInteger(s.serverTime)&&Math.abs(now-s.serverTime)<=10000,'时钟偏差超过十秒')
   if(Math.abs(now-s.serverTime)>2000)this.host.notify(g.strategy,'时钟偏差超过两秒')
   const px=number(i.price),qty=number(i.qty),notional=qty.mul(px)
-  ensure(px.div(number(s.price)).sub(1).abs().lte(g.deviation),'价格偏离过大')
+  // A passive, confirmed price away from market cannot cause an adverse fill beyond its limit.
+  const grid=this.db.get<{p:{resting?:boolean;kind:string}}>('program/'+g.strategy)?.p
+  const restingEntry=g.environment==='demo'&&grid?.resting&&grid.kind===g.kind&&['grid','dca'].includes(g.kind)&&i.orderType==='limit'&&i.tif==='GTC'
+  const worse=px.div(number(s.price)).sub(1).mul(g.side==='buy'?1:-1)
+  ensure((restingEntry?worse:worse.abs()).lte(g.deviation),'价格偏离过大')
   if(g.stop)ensure(g.side==='buy'?number(g.stop).lt(px):number(g.stop).gt(px),'止损价已穿过')
   if(g.stop)ensure(number(g.stop).mod(number(s.tick)).isZero(),'止损价精度错误')
   if(g.takeProfit)ensure(number(g.takeProfit).mod(number(s.tick)).isZero()&&(g.side==='buy'?new D(g.takeProfit).gt(px):new D(g.takeProfit).lt(px)),'止盈价精度或方向错误')
@@ -409,11 +413,25 @@ export class TradeBroker{
   if(uncovered.gt(0))await this.flatten(g,uncovered)
  }
  private async targets(g:Grant){
-  if(g.market!=='perp'||!g.takeProfit||g.platform==='okx')return
+  if(g.kind==='dca'&&g.market==='perp'&&g.environment==='demo'){
+   const p=this.db.get<{p:{resting?:boolean;take:number}}>('program/'+g.strategy)?.p
+   const q=this.position(g)
+   if(p?.resting&&p.take>0&&q.qty.gt(0)){
+    const {tick}=await this.host.venue(g).snapshot(g)
+    const target=q.cost.div(q.qty).mul(new D(p.take).div(100).mul(g.side==='buy'?1:-1).add(1)).div(tick).toDecimalPlaces(0,g.side==='buy'?D.ROUND_CEIL:D.ROUND_FLOOR).mul(tick).toFixed()
+    if(target!==g.takeProfit){
+     const next={...g,takeProfit:target}
+     this.db.db.prepare('UPDATE grants SET body=? WHERE id=? AND body=?').run(JSON.stringify(next),g.strategy,JSON.stringify(g))
+     if(this.db.getGrant(g.strategy).g.takeProfit!==target)return
+     g=next
+    }
+   }
+  }
+  if(g.market!=='perp'||!g.takeProfit||g.platform==='okx'&&g.kind!=='dca')return
   const position=this.position(g)
   const open=this.db.rows(g.strategy).filter(r=>r.intent.orderType==='takeProfit'&&!closed(r.response.state))
   if(open.some(uncertain))return
-  const same=open.find(r=>number(r.intent.qty).sub(r.response.filled).eq(position.qty))
+  const same=open.find(r=>r.intent.price===g.takeProfit&&number(r.intent.qty).sub(r.response.filled).eq(position.qty))
   for(const r of open)if(same!==r)await this.drop(g,r,this.host.time()+5000)
   if(same||position.qty.isZero()||this.db.getGrant(g.strategy).stopped)return
   if(!this.db.rows(g.strategy).some(r=>r.intent.purpose==='protect'&&r.response.state==='pending'))return
@@ -502,6 +520,14 @@ export class TradeBroker{
    return true
   })
  }
+ async cancelGrid(id:string,ref:string){
+  const g=this.db.getGrant(id).g
+  const r=this.db.find(ref)
+  ensure(g.kind==='grid'&&g.environment==='demo'&&r?.intent.strategy===id&&r.intent.orderType==='limit'&&r.response.state==='pending','网格单已变化')
+  if(r.intent.purpose==='open')return this.manage(id,'cancel',ref)
+  ensure(r.intent.purpose==='reduce','不能撤销保护')
+  return this.submit({...r.intent,side:g.side,purpose:'cancel',target:ref,orderType:undefined,tif:undefined,round:this.db.rows(id).length,attempt:0})
+ }
  async halt(){
   this.db.set('halt',true)
   const results=await Promise.allSettled(this.db.active().map(g=>this.manage(g.strategy,'stop')))
@@ -510,8 +536,8 @@ export class TradeBroker{
  }
  private async cancelOpening(g:Grant){
   for(const row of this.db.rows(g.strategy)){
-   if(row.intent.purpose!=='open'||closed(row.response.state)||uncertain(row))continue
-   await this.send({...row.intent,orderType:undefined,tif:undefined,purpose:'cancel',level:0,round:this.db.rows(g.strategy).length,attempt:0,target:row.id})
+   if((row.intent.purpose!=='open'&&!(g.kind==='grid'&&row.intent.purpose==='reduce'&&row.intent.orderType==='limit'))||closed(row.response.state)||uncertain(row))continue
+   await this.send({...row.intent,side:g.side,orderType:undefined,tif:undefined,purpose:'cancel',level:0,round:this.db.rows(g.strategy).length,attempt:0,target:row.id})
   }
  }
  // Daily loss = fees - realised P&L - change in open P&L since the last mark.
@@ -824,6 +850,12 @@ export class TradeBroker{
    this.db.set('mismatch/'+id,null)
    if(!this.db.get('local/'+id))await this.protect(g)
    await this.targets(g)
+   if(g.kind==='dca'&&this.position(g).qty.isZero()&&this.db.rows(id).some(r=>r.intent.orderType==='takeProfit'&&+r.response.filled>0)){
+    this.db.stop(id)
+    await this.cancelOpening(g)
+    this.finish(g)
+    return this.db.ended(id)
+   }
    if(this.db.get('local/'+id)&&g.stop){
     const s=await api.snapshot(g)
     ensure(s.platform===g.platform&&s.symbol===g.symbol&&s.environment===g.environment&&s.market===g.market&&s.account===g.account,'本地保护行情不匹配')

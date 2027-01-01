@@ -3,7 +3,7 @@ import {execFileSync} from 'node:child_process'
 import {strict as assert} from 'node:assert'
 import {createHash} from 'node:crypto'
 import {resolve,relative,dirname} from 'node:path'
-const baseline='4b33500c9914fc71fb8f5053b9ab8390f02b3874'
+const baseline='046922af02826cee11cfa7c5e60464159c4fba5a'
 async function simulate(before){
  const b=await build({stdin:{contents:"export {Book} from './book'; export {Strategy} from './engine';export {preview} from './preview'",resolveDir:resolve('packages/core/src/strategy')},platform:'node',format:'esm',write:false,bundle:true,plugins:before?[{name:'baseline',setup(b){
  b.onLoad({filter:/packages\/core\/src\/.*\.ts$/},({path})=>({contents:execFileSync('git',['show',baseline+':'+relative(process.cwd(),path)],{encoding:'utf8'}),loader:'ts',resolveDir:dirname(path)}))

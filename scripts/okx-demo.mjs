@@ -115,6 +115,10 @@ createInterface({input:process.stdin}).on('line',l=>{
  const p=JSON.parse(l)
  if(p.op==='fixture')return answer(fixture)
  if(p.op==='quote')last=p.px
+ if(p.op==='crossGrid'){
+  last=2480
+  for(const r of open())if(r.instId===perp&&r.side==='buy'&&r.state==='live'&&+r.px===last)fill(r,last)
+ }
  if(p.op==='advance')offset=p.ms
  if(p.op==='clock')skew=p.ms
  if(p.op==='stale')stale=true

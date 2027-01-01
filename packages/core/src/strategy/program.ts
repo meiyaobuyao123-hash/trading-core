@@ -3,14 +3,15 @@ import D from 'decimal.js'
 import {ensure} from '../market/metrics.js'
 import type {Intent} from '../trade/types.js'
 type Fields=Record<string,any>
-export type Program={kind:'grid'|'recurring'|'dca'|'twap'|'trailing'|'rule';size:string;total:string;cap:string;count:number;until:number;
+import {restingMove,type Working} from './resting.js'
+export type Program={resting?:boolean;kind:'grid'|'recurring'|'dca'|'twap'|'trailing'|'rule';size:string;total:string;cap:string;count:number;until:number;
  interval?:number;calendar?:{time:string;weekday?:number;monthDay?:number};maximum?:string;
  low?:string;high?:string;geo?:boolean;take?:number;step?:number;firstSize?:string;
  trail?:number;distance?:number;activation?:number;terms?:{above?:boolean;price?:number;time?:number}[];any?:boolean}
-export type Cursor={shortfalls?:number;index:number;next:number;lastPrice?:string;best?:string;latched?:boolean;level?:number;finished?:boolean}
-export type Tick={insufficient?:true;id:string;rev:number;limitOnly?:true;symbol:string;program:Program;cursor:Cursor;at:number;side:'buy'|'sell';
+export type Cursor={origin?:number;shortfalls?:number;index:number;next:number;lastPrice?:string;best?:string;latched?:boolean;level?:number;finished?:boolean}
+export type Tick={working?:Working[];insufficient?:true;id:string;rev:number;limitOnly?:true;symbol:string;program:Program;cursor:Cursor;at:number;side:'buy'|'sell';
  price:string;step:string;tick:string;minimum:string;qty:string;stop:string;first?:string;mean?:string;leverage:number;used:string}
-export type Move={skipped?:'late'|'funds';state:Cursor;order?:Intent;tighten?:string;exit?:boolean}
+export type Move={cancelLevel?:number;skipped?:'late'|'funds';state:Cursor;order?:Intent;tighten?:string;exit?:boolean}
 const positive=(n:number)=>{ensure(Number.isFinite(n)&&n>0,'需要明确的正数');return new D(n)}
 const count=(n:number,max:number)=>{ensure(Number.isInteger(n)&&n>=1&&n<=max,'次数超出允许范围');return n}
 const text=(n:D)=>n.toDP(14,D.ROUND_DOWN).toFixed()
@@ -79,6 +80,7 @@ export function advance(t:Tick):Move{
  const p=t.program,c={...t.cursor},now=t.at,px=new D(t.price),long=t.side==='buy',sign=long?1:-1
  const state={state:c}
  if(c.finished||p.until<=now||c.next>now)return state
+ if(p.resting&&['grid','dca'].includes(p.kind))return restingMove(t)
  const qty=new D(t.qty)
  let action:'open'|'reduce'='open',level=0
  if(p.kind==='trailing'){

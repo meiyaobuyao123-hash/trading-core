@@ -113,7 +113,7 @@ export function futuresChannel(input:Record<string,string>,db:Ledger,wire:Wire=d
     const oid=String(f.orderId)
     if(ids.has(oid))continue
     if(ids.size>=10||!/^\d+$/.test(oid))return
-    const order=await c.request('GET','/fapi/v1/order',{symbol,orderId:oid},undefined,true)
+    const order=await c.executedOrder(symbol,oid)
     ids.add(oid)
     for(const item of matches)if(String(item.orderId)===oid)item.exitRef=order?.clientOrderId
    }

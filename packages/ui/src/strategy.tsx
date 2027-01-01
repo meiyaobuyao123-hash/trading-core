@@ -58,7 +58,28 @@ export function PricePreferences({call}:{call:StrategyControl}){
 import {Code,Field,Ticket,Risk,PriceStrip,Pick,elapsed} from './ticket.js'
 import {Ladder,Schedule} from './ticket.js'
 import {PnlTrend,PlatformOrder,DecisionDialog,type Decision,type TradeClient} from './trade.js'
-export function Drafts({call,go,trade,visit,edit}:{visit?:(id?:string)=>void;edit?:()=>void;call:StrategyControl,trade?:TradeClient,go?:(source:string)=>void}){
+type ReadFund=(action:Row)=>Promise<Row>
+function FundFields({code,buy,read}:{code:string,buy:boolean,read?:ReadFund}){
+ const [data,set]=useState<Row>({}), [loading,load]=useState(false)
+ const check=async()=>{
+  if(!read||loading)return
+  load(true);set({})
+  try{set(await read({op:'fundCard',code,buy})??{})}catch{set({reason:'请在客户端核对基金连接'})}finally{load(false)}
+ }
+ const na='未取得'
+ return <><dl><Field label="基金" origin="你设定">{code}</Field>
+ {buy?<Field label="起购金额">{data.minimum?data.minimum+' 元':na}</Field>:<>
+ <Field label="可赎回份额">{data.available??na}</Field><Field label="持有期限制">{data.canRedeem??na}</Field></>}
+ <Field label="费率">{data.fees?.join('，')||na}</Field><Field label="风险等级">{data.risk??na}</Field>
+ <Field label="预计确认日">{data.expected??na}</Field>
+ {buy&&['基金合同','产品资料概要','风险揭示书'].map(label=>{
+   const a=data.agreements?.find((x:Row)=>x.title.includes(label.replace('基金','')))
+   return <Field key={label} label={label}>{a?<a target="_blank" rel="noreferrer" href={a.url}>阅读</a>:na}</Field>
+ })}</dl>
+ <div><button type="button" className="b7 o" disabled={!read||loading} onClick={()=>void check()}>{loading?'正在查询':'核对基金资料'}</button></div>
+ <p className="nt w" role="status">{data.reason} 基金没有模拟账户。此卡仅供核对，不能提交。</p></>
+}
+export function Drafts({call,go,trade,visit,edit,readFund}:{readFund?:ReadFund;visit?:(id?:string)=>void;edit?:()=>void;call:StrategyControl,trade?:TradeClient,go?:(source:string)=>void}){
  const available=useBinance(call).perp
  const [cards,showCards]=useState<Row[]>([])
  const [rows,set]=useState<Row[]>([]),[id,choose]=useState(''),[error,report]=useState(''),[note,hint]=useState(''),[busy,lock]=useState(false),[delayed,delay]=useState(false);
@@ -205,8 +226,7 @@ export function Drafts({call,go,trade,visit,edit}:{visit?:(id?:string)=>void;edi
      <div className="cfb">
       {fund?<Risk left={buy?'申购金额':'赎回份额'} right={buy?'币种':'单位'} a={buy?displayMoney(f.amount):show(f.amount)} b={buy?'CNY':f.unit} levels={[]}/>:
        <Risk left="止损时估算" right={'本金 · '+(curr??'待核对')} a={estimate?'−'+estimate:null} b={p?.amount!=null?displayMoney(p.amount):null} loss levels={[['止损',stop],['限价',f.limitPrice],['现价',p?.mark]]}/>}
-      {fund?<><dl><Field label="基金" origin="你设定">{f.symbol}</Field></dl>
-       <p className="nt w">基金没有模拟账户。{buy?'起购金额、风险等级和协议尚未核对。':'可赎回份额与持有期尚未核对。'}费率与确认日期以平台为准。</p></>:
+      {fund?<FundFields key={row.id+':'+row.rev} read={readFund} code={f.symbol} buy={buy}/>:
        <><dl><Field label="下单平台">富途</Field>{qty!=null&&<Field label="数量">{qty} 股</Field>}
         {f.limitPrice!=null&&<Field label="限价" origin={row.sources?.limitPrice}>{displayMoney(f.limitPrice)} {curr}</Field>}
         <Field label="止损" origin={row.sources?.stopLossPrice}>{stop}</Field>

@@ -521,7 +521,7 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
       {!online && <div className="tc-offline" role="status">当前离线。保留的数据可能已经过期，网络恢复后会重新校验。</div>}
       {guideText&&<button className="b7" onClick={()=>setGuideNotice34("")}>{guideText}　×</button>}
       <div className="tc-stage">
-        {page==='agent'&&options.portal?.strategy&&<Drafts visit={visitStrategy} edit={()=>{pane.current?.querySelector('iframe')?.focus();options.onAgentFocus?.()}} trade={options.trade} call={options.portal.strategy} go={k=>{setPicker(false);setPage("exchanges");if(k==="ths"||k==="ht"||k==="futu")choose(k)}}/>}
+        {page==='agent'&&options.portal?.strategy&&<Drafts readFund={extra} visit={visitStrategy} edit={()=>{pane.current?.querySelector('iframe')?.focus();options.onAgentFocus?.()}} trade={options.trade} call={options.portal.strategy} go={k=>{setPicker(false);setPage("exchanges");if(k==="ths"||k==="ht"||k==="futu")choose(k)}}/>}
         <div ref={pane} className="tc-agent" aria-hidden={page!=='agent' || modal}/>
         {page!=='agent' && <main className="tc-main" key={page}>
           {(page==='strategies'||page==='events')&&platformView&&options.trade&&<PlatformRecords key={protect||'normal'} restricted={!!protect} go={()=>setPage('agent')} client={options.trade} events={page==='events'}/>}

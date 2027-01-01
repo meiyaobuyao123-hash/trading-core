@@ -116,6 +116,10 @@ createInterface({input:process.stdin}).on('line',l=>{
  }
  if(p.op==='walletRotated')return answer({changed:!!retired&&!!wallet&&retired!==wallet})
  if(p.op==='quote')perpPrice=p.px
+ if(p.op==='crossGrid'){
+  perpPrice=2480
+  for(const r of live())if(r.order.coin===perp&&!r.order.isTrigger&&r.order.side==='B'&&+r.order.limitPx===perpPrice)fill(r,String(perpPrice))
+ }
  if(p.op==='advance')offset=p.ms
  if(p.op==='clock')skew=p.ms
  if(p.op==='stale')stale=true

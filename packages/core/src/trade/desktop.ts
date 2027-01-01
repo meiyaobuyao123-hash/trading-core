@@ -1,4 +1,5 @@
 // Private native-host protocol. The model and the browser have no transport to this class.
+import {addLines,lattice} from '../strategy/resting.js'
 import {createHash} from 'node:crypto'
 import {ensure} from '../market/metrics.js'
 import {defaults,ceilings,number,reviewLevels,validateGrant,shape,type Grant,type Intent} from './types.js'
@@ -178,10 +179,34 @@ export class DesktopTrading {
   ensure(spot||g.stop,'合约必须有止损')
   ensure(g.stop||!g.takeProfit,'现货单独止盈尚不支持，请同时设置止损')
   if(g.stop)Object.assign(g,reviewLevels(side,s.tick,g.stop,g.takeProfit))
+  if(p&&(p.kind==='dca'||p.kind==='grid')){
+   ensure(g.market==='perp','平台现货的止损锁币规则尚未验证，请使用本机模拟盘')
+   if(p.kind==='grid'){
+    const {lines,q}=lattice(p.low!,p.high!,p.count,p.total,g.leverage,s.step,s.tick,p.geo)
+    ensure(lines.every((n,i)=>!i||n.sub(lines[i-1]).gt(n.add(lines[i-1]).times('0.001'))),'格间收益不足以覆盖费用')
+    ensure(q.times(lines[0]).gte(s.minimum),'网格单笔金额不足')
+    ensure(side==='buy'?lines[0].gt(g.stop!):lines.at(-1)!.lt(g.stop!),'止损须在网格范围之外')
+   }else{
+    const orders=addLines(s.price,p.count-1,p.step!,p.size,g.leverage,side,s.step,s.tick)
+    ensure(orders.every(r=>r.qty.mul(r.price).gte(s.minimum)),'补仓金额低于平台下限')
+    ensure(orders.every(r=>side==='buy'?r.price.gt(g.stop!):r.price.lt(g.stop!)),'止损位于补仓区间内，请修改止损')
+   }
+   p.resting=true
+   // Source and order policy are bound to this exact reviewed program in the local ledger.
+   delete g.orderType;delete g.tif
+   if(p.kind==='grid'){
+    const {lines,q}=lattice(p.low!,p.high!,p.count,p.total,g.leverage,s.step,s.tick,p.geo)
+    const anchor=lines.reduce((best,x,i)=>x.sub(s.price).abs().lt(lines[best].sub(s.price).abs())?i:best,0)
+    const seed=side==='buy'?p.count-anchor:anchor
+    const initial=q.mul(seed).mul(s.price).mul('1.005')
+    ensure(initial.lte(number(g.capital).mul(g.leverage)),'底仓会超出本金，请调整网格')
+    g.single=initial.gt(g.single)?initial.toFixed():g.single
+   }
+  }
   validateGrant(g,Date.now())
   const price=x.orderType==='limit'?quantize(number(x.price).toFixed(),s.tick,side==='sell'):
    quantize(number(s.price).mul(side==='buy'?'1.005':'.995').toFixed(),s.tick,side==='buy')
-  const qty=number(g.single).div(number(price).mul(s.step)).floor().mul(s.step).toFixed()
+  const qty=number(p?.kind==='grid'?number(p.cap).mul(x.leverage).toFixed():g.single).div(number(price).mul(s.step)).floor().mul(s.step).toFixed()
   const cost=number(qty).mul(price)
   ensure(cost.gte(s.minimum),'金额太小，请提高委托额')
   ensure(number(s.available,true).gte(cost.div(x.leverage)),'余额不足，请减小委托额')
@@ -192,9 +217,9 @@ export class DesktopTrading {
   const hash=digest(p?{g,arm,p}:{g,intent})
   this.reviews.clear()
   const label=p?({grid:'单向网格',dca:'补仓',twap:'分批',recurring:'定投',rule:'自定义开仓',trailing:'移动止损'})[p.kind]:''
-  const note=p?label+' · 本金上限 '+p.total+' · 每次最多 '+p.cap+' · '+(p.kind==='grid'?p.count+' 格，每次跨格调一份':'最多 '+p.count+' 笔')+
+  const note=p?label+' · 本金上限 '+p.total+' · 每次最多 '+p.cap+' · '+(p.kind==='grid'?p.count+' 格，起始仓位后各档限价挂单，含底仓单次最高 '+g.single:'最多 '+p.count+' 笔')+
    (p.kind==='twap'?'，本机均分，每 '+p.interval!/60000+' 分钟一笔':'')+
-   ' · 截止 '+new Date(g.expires).toLocaleString()+' · 仅在软件运行时触发'+(x.stopPct?' · 按确认时行情设固定止损 '+x.stopPct+'%':''):''
+   ' · 截止 '+new Date(g.expires).toLocaleString()+(p.resting?' · 平台限价，睡眠时仍可能成交，补挂与保护更新需本机运行':' · 仅在软件运行时触发，睡眠时不执行')+(x.stopPct?' · 按确认时行情设固定止损 '+x.stopPct+'%':''):''
   this.reviews.set(hash,{grant:g,intent:p?arm:intent,...(p?{program:p,note}:{}),deadline:s.at+10000})
   const loss=g.stop?number(price).sub(g.stop).abs().times(qty):capital
   const limits=this.db.get<number[]>('limits/crypto')!

@@ -35,6 +35,7 @@ export class Binance extends BoundVenue{
   super(ctx,wire)
   ensure(/^[A-Z0-9]{2,22}USDT$/.test(c.pair)&&c.maxWeight>0&&c.maxOrders>0)
  }
+ executedOrder(symbol:string,orderId:string){return this.request('GET','/fapi/v1/order',{symbol,orderId},undefined,true)}
  async request(method:Request['method'],path:string,params:Params,signal=AbortSignal.timeout(8000),priority=false){
   const now=this.ctx.time()
   ensure(this.blockUntil<=now&&(priority||this.slowUntil<=now),'平台限流')

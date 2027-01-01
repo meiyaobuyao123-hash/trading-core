@@ -80,6 +80,9 @@ export class Holdings{
    }
    case 'cancelScan':this.clear();break;
    case 'accept':await this.funds.confirm();this.generation++;this.prefs.put('fund',true);void this.refresh();break;
+   case 'fundCard':
+     if(!this.prefs.get('fund'))return {reason:'尚未连接基金服务'}
+     try{return await this.funds.card(a.code,a.buy)}catch{return {reason:'未取得基金资料，请检查连接和扫码权限'}}
    case 'fundOff':
      if(await native('fund','confirm')==='confirmed'){
        this.clear();this.generation++;await this.funds.disconnect();this.prefs.put('fund',false);

@@ -132,6 +132,16 @@ server.listen(0,'127.0.0.1',()=>{
   if(p.op==='dropStop')for(const o of algos.values())if(conditional(o))o.algoStatus='CANCELED'
   if(p.op==='manualCancel')for(const o of orders.values())if(resting(o))o.status='CANCELED'
   if(p.op==='quote')price=p.px
+  if(p.op==='crossGrid'){
+   price=2480
+   for(const r of orders.values()){
+    if(r.status!=='NEW'||r.side!=='BUY'||Number(r.price)!==price||r.reduceOnly)continue
+    const n=+r.origQty
+    positions.set(r.symbol,Number(pack((positions.get(r.symbol)||0)+n)))
+    Object.assign(r,{status:'FILLED',avgPrice:pack(price),executedQty:r.origQty,updateTime:stamp()})
+    fills.set(r.orderId,[{orderId:r.orderId,id:serial++,symbol:r.symbol,side:r.side,qty:r.origQty,price:pack(price),commission:pack(n*price*.0004),commissionAsset:'USDT',time:stamp()}])
+   }
+  }
   if(p.op==='advance')offset=p.ms
   if(p.op==='clock')skew=p.ms
   if(p.op==='pressure')pressure=p.enabled

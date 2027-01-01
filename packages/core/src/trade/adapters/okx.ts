@@ -18,6 +18,7 @@ export class Okx extends BoundVenue{
  constructor(ctx:Context,private c:Config,wire?:Wire){
   super(ctx,wire);ensure(/^[A-Z0-9]{1,22}-USDT(-SWAP)?$/.test(c.symbol))
  }
+ executedOrder(instId:string,ordId:string){return this.request('GET','/api/v5/trade/order',{instId,ordId})}
  async request(method:'GET'|'POST',path:string,obj:any,signal=AbortSignal.timeout(8000),expires?:number,many=false){
   const base=route('https://www.okx.com',path,method,allowed)
   const now=this.ctx.time(),ts=new Date(now).toISOString()
