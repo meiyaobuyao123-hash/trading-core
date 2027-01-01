@@ -114,7 +114,7 @@ export function okxChannel(input:Record<string,string>,db:Ledger,transport:Wire,
   cancelOrphan:async(g,id)=>{
    const {instId,c}=await client(g)
    ensure(/^ma[a-f0-9]{28}$/.test(id)&&!db.find(id))
-   const res=await c.request('POST','/api/v5/trade/cancel-order',{instId,clOrdId:id})
+   const res=await c.cancelOrphan(instId,id)
    ensure(res?.sCode==='0','平台未确认撤销')
   },
   snapshot:async g=>(await client(g)).c.snapshot(g),
