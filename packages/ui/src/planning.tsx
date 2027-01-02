@@ -5,7 +5,7 @@ type Item=Record<string,any>
 const groups=['核心持仓','稳健资产','策略仓位']
 const today=()=>new Date(Date.now()+28800000).toISOString().slice(0,10)
 const date=(t:number)=>new Date(t).toLocaleDateString('zh-CN',{timeZone:'Asia/Shanghai'})
-function assets(view:View,other:Item,history:Item){
+function assets(view:View,other:Item,tradeHistory:Item){
  const items:Item[]=[]
  for(const c of view.connections){
   if(c.environment!=='live')continue
@@ -42,8 +42,8 @@ function assets(view:View,other:Item,history:Item){
  }
  for(const venue of ['opend','fund'])if((other[venue]?.stale||other.error&&other[venue]?.configured)&&!other[venue]?.items?.length)
   items.push({id:venue,symbol:venue==='opend'?'富途':'同花顺基金',environment:'live',kind:'cash',incomplete:true})
- if(history.unverified)items.push({id:'trading',symbol:'策略本金',kind:'strategy',environment:'live',incomplete:true})
- for(const h of history.strategies??[]){
+ if(tradeHistory.unverified)items.push({id:'trading',symbol:'策略本金',kind:'strategy',environment:'live',incomplete:true})
+ for(const h of tradeHistory.strategies??[]){
   if(h.environment!=='live'||h.state==='已结束'||!(Number(h.quantity)>0))continue
   const spot=h.market==='spot',symbol=spot?h.symbol:h.platform==='hyperliquid'?'USDC':'USDT'
   const options=items.filter(x=>x.platform===h.platform&&x.symbol===symbol&&(h.platform!=='binance'||x.account===(spot?'spot':'usdm')))
@@ -60,8 +60,8 @@ function assets(view:View,other:Item,history:Item){
 }
 type DataProps={view:View;other?:Item;call:StrategyControl;trade?:import('./trade.js').TradeClient;ready:boolean}
 async function readAssets({view,other,trade}:DataProps){
- const history=trade?await trade('history').catch(()=>({unverified:true})):{}
- return assets(view,other??{},history)
+ const tradeHistory=trade?await trade('history').catch(()=>({unverified:true})):{}
+ return assets(view,other??{},tradeHistory)
 }
 export function PlanMonitor(props:DataProps){
  const busy=useRef(false),last=useRef(0)
