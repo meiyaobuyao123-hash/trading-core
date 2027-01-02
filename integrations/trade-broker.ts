@@ -59,7 +59,7 @@ const connections=new Map<string,DesktopTrading>()
 for(const platform of ['binance','okx','hyperliquid'] as const)for(const env of ['demo','live'] as const)
  connections.set(platform+'/'+env,new DesktopTrading(app,db,wire,platform,env))
 let exchange=false
-async function receive(desktop:DesktopTrading,restore:boolean){
+async function receive(desktop:DesktopTrading,restore:boolean,rotate=false){
  ensure(vault&&!exchange,'正在处理凭证')
  exchange=true
  try{
@@ -77,12 +77,13 @@ async function receive(desktop:DesktopTrading,restore:boolean){
   })
   try{
    const value=JSON.parse(data.toString())
+   if(rotate&&value?.cancelRenewal===true&&Object.keys(value).length===1)return {cancelled:true}
    if(!restore&&desktop.platform==='hyperliquid'){
     const bytes=Buffer.from(value.seed,'base64')
     try{ensure(bytes.length===32);const publicId=address(bytes);ensure(writeSync(15,publicId)===42)}
     finally{bytes.fill(0)}
    }
-   const result=await desktop.credentials(value,restore)
+   const result=await (rotate?desktop.renew(value):desktop.credentials(value,restore))
    if(!restore)writeSync(15,Buffer.of(1))
    return result
   }catch(e){
@@ -97,21 +98,21 @@ let freezing=false
 const pausedForUpdate=()=>freezing||existsSync(dirname(process.argv[2])+'/install-pending')
 for(const connection of connections.values())connection.restoringUpdate=pausedForUpdate
 async function verifyIdle(){
+ for(let i=0;i<50&&(exchange||pending.size>1);i++)await new Promise(done=>setTimeout(done,100))
  ensure(!exchange&&pending.size<=1,'交易操作进行中，请稍后更新')
  await tick
- ensure(!db.active().length,'请先结束交易策略并核对持仓和止损')
+
  ensure(!(db.get<{pending:boolean}[]>('fund/events')??[]).some(x=>x.pending),'请先核对未完成的基金订单')
  for(const c of connections.values())ensure(!c.state()||c.state()?.phase==='ready','请先处理尚未完成的开通或停用')
  ensure(!db.db.prepare("SELECT 1 FROM prefs WHERE id LIKE 'trial/%' AND json_extract(body,'$.phase') NOT IN ('done','start') LIMIT 1").get(),'请先核对试单结果')
- ensure(await app.poll(true),'对账未完成，暂不能更新')
- return true
+ return app.freezeForUpdate()
 }
 let last=0
 let tick:Promise<void>|undefined
 const timer=setInterval(()=>{
  if(tick||pausedForUpdate())return
  void funds?.poll().catch(()=>{})
- tick=app.poll().then(()=>{},()=>{if(Date.now()-last>30000){last=Date.now();emit({event:'unavailable'})}}).finally(()=>{tick=undefined})
+ tick=(db.get('update/trades')?app.resumeAfterUpdate():app.poll()).then(()=>{},()=>{if(Date.now()-last>30000){last=Date.now();emit({event:'unavailable'})}}).finally(()=>{tick=undefined})
 },1000)
 function dispatch(line:string){return context.run({},()=>dispatchOne(line))}
 async function dispatchOne(line:string){
@@ -125,7 +126,7 @@ async function dispatchOne(line:string){
   if(x.op==='updateFreeze'){
    freezing=true
    try{data=await verifyIdle()}catch(e){freezing=false;throw e}
-  }else if(x.op==='updateResume'){freezing=false;data=true}
+  }else if(x.op==='updateResume'){try{data=await app.resumeAfterUpdate()}finally{freezing=false}}
   else if(x.op==='sleepStatus'){
    const running=db.active()
    data={hold:running.some(g=>!!g.local||g.kind!=='single'||!!db.get('local/'+g.strategy)),
@@ -133,7 +134,11 @@ async function dispatchOne(line:string){
      .filter(o=>Number(o.response.filled)>0).map(o=>({symbol:g.symbol,id:o.id,qty:o.response.filled}))).slice(-50)}
   }
   else if(pausedForUpdate()&&!['status','orders','ticket'].includes(x.op)&&
-     !(x.op==='desktop'&&['binding','load'].includes(x.value?.op)))throw Error('正在核对更新，请稍候')
+     !(x.op==='desktop'&&['binding','load','rotation'].includes(x.value?.op)))throw Error('正在核对更新，请稍候')
+  else if(x.op==='draftMarkets'){
+   const summary=stock?await stock.action({step:'state'}) as {markets:{market:string}[]}:undefined
+   data={fund:!!funds&&!!db.get('fund/caps'),futu:summary?.markets.map(m=>m.market)??[]}
+  }
   else if(x.op==='fund'&&funds)data=await funds.action(x.value)
   else if(x.op==='stock'&&stock)data=await stock.action(x.value)
   else if(['status','orders','ticket','wake','programNext','programSend'].includes(x.op))data=await app.control({op:x.op,value:x.value})
@@ -145,7 +150,7 @@ async function dispatchOne(line:string){
    const desktop=connections.get(platform+'/'+environment)
    ensure(desktop)
    if(op==='diagnostics')data=diagnostics.page(body?.before)
-   else if(op==='load'||op==='authorize')data=await receive(desktop,op==='load')
+   else if(op==='load'||op==='authorize'||op==='renew')data=await receive(desktop,op==='load',op==='renew')
    else{
     data=await desktop.action(op,body)
     if(op==='disable')writeSync(15,Buffer.of(2))

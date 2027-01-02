@@ -87,5 +87,10 @@ async function read(wire:Wire,name:string,pair?:string){
    return venue.place(g,r,s)
   }
  }
- return {api:apiPort,destroy(){api='';secret.fill(0);for(const p of entries.values())void p.then(v=>v.venue.destroy(),()=>{});entries.clear()}}
+ return {api:apiPort,async ownerProof(){
+  const {venue}=await get({account,platform:'binance',environment,symbol:'ETH',side:'buy',market:'spot'} as Grant)
+  const {uid}=await venue.request('GET','/api/v3/account',{},undefined,true)
+  ensure(Number.isSafeInteger(uid)&&uid>0||typeof uid==='string'&&/^[0-9]{1,32}$/.test(uid),'无法确认同一账户')
+  return String(uid)
+ },destroy(){api='';secret.fill(0);for(const p of entries.values())void p.then(v=>v.venue.destroy(),()=>{});entries.clear()}}
 }

@@ -6,6 +6,8 @@ import pb from '../.build/readonly/order.cjs'
 import qpb from '../.build/readonly/codec.cjs'
 let mark=100,regular=true,unlocked=false,beats=0,beatRequired=false,reverse=false
 const names={1004:'KeepAlive',2001:'Trd_GetAccList',2101:'Trd_GetFunds',2102:'Trd_GetPositionList',3203:'Qot_GetSecuritySnapshot',3223:'Qot_GetMarketState',2201:'Trd_GetOrderList',2202:'Trd_PlaceOrder',2205:'Trd_ModifyOrder'}
+let preOpen=false,gtcDenied=false,gtcCount=0,dayCount=0
+const hk=process.argv.includes('--hk')
 const clearDemo=process.argv.includes('--loopback-sim')
 const {privateKey,publicKey}=clearDemo?{}:generateKeyPairSync('rsa',{modulusLength:1024})
 const key=Buffer.from(randomBytes(8).toString('hex')),iv=Buffer.from(randomBytes(8).toString('hex'))
@@ -47,19 +49,21 @@ const server=createServer(socket=>{
     const {c2s:req}=type.toObject(type.decode(clear),{longs:String})
     const {header}=req
     if([2101,2102,2201,2202,2205].includes(op)){
-     assert.equal(header.trdMarket,2)
+     assert.equal(header.trdMarket,hk?1:2)
      assert.equal(header.accID,header.trdEnv===1?'56789':'123')
     }
     let state={header},retType=0
     if(op===1004){lastBeat=Date.now();beats++;state={time:req.time}}
-    else if(op===2001)state={accList:[{trdEnv:0,accID:'123',trdMarketAuthList:[2]},{trdEnv:1,accID:'56789',trdMarketAuthList:[2]}]}
+    else if(op===2001)state={accList:[{trdEnv:0,accID:'123',trdMarketAuthList:[hk?1:2]},{trdEnv:1,accID:'56789',trdMarketAuthList:[hk?1:2]}]}
     else if(op===2101)state.funds={power:cash,totalAssets:cash+inventory*100,cash,marketVal:inventory*100,frozenCash:0,debtCash:0,avlWithdrawalCash:0}
-    else if(op===2102)state.positionList=[{positionID:'5',positionSide:1,code:'AAPL',name:'Example',qty:inventory,canSellQty:inventory,price:100,val:inventory*100,plVal:0}]
+    else if(op===2102)state.positionList=[{positionID:'5',positionSide:1,code:hk?'00700':'AAPL',name:'Example',qty:inventory,canSellQty:inventory,price:100,val:inventory*100,plVal:0}]
     else if(op===3203)state={snapshotList:[{basic:{security:req.securityList[0],type:3,isSuspend:false,listTime:'2001-01-02',lotSize:1,priceSpread:.01,updateTime:'2027-01-01 11:17:00',updateTimestamp:Date.now()/1000,highPrice:102,openPrice:99,lowPrice:96,lastClosePrice:98,curPrice:mark,volume:71000,turnover:7100000,turnoverRate:2,askPrice:mark+.01,bidPrice:mark-.01}}]}
-    else if(op===3223)state={marketInfoList:[{security:req.securityList[0],name:'Example',marketState:regular?3:6}]}
+    else if(op===3223)state={marketInfoList:[{security:req.securityList[0],name:'Example',marketState:regular?3:preOpen?8:6}]}
     else if(op===2202&&header.trdEnv===1&&!unlocked)retType=-1
-    else if(op===2202&&!regular)retType=-1
+    else if(op===2202&&!regular&&req.orderType!==10)retType=-1
+    else if(op===2202&&req.orderType===10&&req.timeInForce===1&&gtcDenied){gtcCount++;retType=-2}
     else if(op===2202){
+     if(req.orderType===10&&req.timeInForce===0)dayCount++
      assert.equal(req.packetID.serialNo,seq)
      assert.equal(req.packetID.connID,'71')
      assert.ok(req.orderType===1||req.orderType===10&&header.trdEnv===1&&req.trdSide===2)
@@ -84,7 +88,7 @@ const server=createServer(socket=>{
      else{row.orderStatus=row.fillQty?14:15;Object.assign(state,{orderID:row.orderID,orderIDEx:row.orderID})}
     }else state.orderList=list
     const rt=codec.lookupType(names[op]+'.Response')
-    const body=rt.encode(rt.fromObject(retType?{retType,errCode:9001}:{retType,s2c:state})).finish()
+    const body=rt.encode(rt.fromObject(retType?{retType,errCode:9001,retMsg:retType===-2?'GTC not supported':'refused'}:{retType,s2c:state})).finish()
     const enc=clearDemo?null:createCipheriv('aes-128-cbc',key,iv)
     const out=clearDemo?body:Buffer.concat([enc.update(body),enc.final()])
     h.writeUInt32LE(out.length,12);createHash('sha1').update(body).digest().copy(h,16)
@@ -95,6 +99,9 @@ const server=createServer(socket=>{
 })
 server.listen(0,'127.0.0.1',()=>process.send({port:server.address().port,fixture:clearDemo?null:[...privateKey.export({type:'pkcs1',format:'der'})]}))
 process.on('message',message=>{
+ if(message?.preOpen)preOpen=true
+ if(message?.expireDay)for(const o of list)if(o.orderType===10&&o.orderStatus===5)o.orderStatus=22
+ if(message?.denyGtc)gtcDenied=true
  if(message?.mark)mark=Number(message.mark)
  if(message?.drop)nextDrop=message.drop
  if(message?.reverse&&list.length)list.at(-1).orderStatus=24
@@ -103,6 +110,6 @@ process.on('message',message=>{
  if(typeof message?.heartbeat==='boolean')beatRequired=message.heartbeat
  if(message?.unplug)for(const socket of clients)socket.destroy()
  if(message?.probe){process.send({beats});return}
- process.send({cash,inventory,count:list.length})
+ process.send({cash,inventory,count:list.length,...(gtcDenied?{dayCount,gtcCount}:{})})
 })
 process.on('disconnect',()=>{server.close();process.exit()})

@@ -18,5 +18,5 @@ export function fundDraft(action:string,input:Record<string,unknown>,lines:strin
  ensure(purchase||action==='draft_fund_redeem','交易类型不支持')
  ensure((purchase?/买入|申购|购买/:/赎回/).test(line)&&line.replace(code,'').match(/\d+(?:\.\d+)?/g)?.some(n=>+n===value),'请明确申购金额或赎回份额')
  return {draftId:randomUUID(),fundCode:code,action:purchase?'申购':'赎回',amount:value,unit:purchase?'人民币元':'份',
-  state:'草稿，未下单',next:'仅生成核对信息，仍需用户在客户端确认。当前未开放交易。'}
+  state:'草稿，未下单',next:'请在同花顺基金确认卡核对后提交。'}
 }

@@ -52,7 +52,7 @@ export function spotBook(stamp){
    if(name==='time')return send({serverTime:now+opt.skew})
    if(name==='exchangeInfo')return send({symbols:[data()],rateLimits:[{rateLimitType:'REQUEST_WEIGHT',intervalNum:1,interval:'MINUTE',limit:6000},{rateLimitType:'ORDERS',intervalNum:10,interval:'SECOND',limit:100}]})
    if(name==='ticker/24hr')return send({symbol,closeTime:now,lastPrice:String(mark),quoteVolume:'71234567'})
-   if(name==='account')return send({accountType:'SPOT',canTrade:true,balances:[
+   if(name==='account')return send({uid:opt.uid??12001,accountType:'SPOT',canTrade:true,balances:[
     {asset:'USDT',free:opt.fault==='low'?'0':stable.sub(cash()).toFixed(),locked:cash().toFixed()},
     {asset:'ETH',free:state().free,locked:state().locked}]})
    if(name==='myTrades')return send(fills.get(+q.orderId)??[])

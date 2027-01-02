@@ -126,7 +126,7 @@ export function validate(kind:string,raw:Fields,lines:string[],tick?:Tick,assign
   ensure(!(f.takeProfitPrice&&f.takeProfitPct),'止盈价和止盈百分比只填一项');
   ensure(!(f.stopLossPrice&&f.stopLossPct),'止损价和止损百分比只填一项');
   ensure(!(f.trailDiff&&f.trailPct),'回撤价差和百分比只填一项');
-  ensure(!spot||(!['short'].includes(f.direction)&&!['open_short','open_long','close'].includes(f.action)&&!(f.leverage>1)),'现货不支持做空或杠杆，请重新确认市场和方向');
+  ensure(!spot||(!['short'].includes(f.direction)&&!['open_short','open_long',...(kind==='rule'?[]:['close'])].includes(f.action)&&!(f.leverage>1)),'现货不支持做空或杠杆，请重新确认市场和方向');
   if(f.leverage>1&&['order','rule'].includes(kind)&&f.amount)need('amountType');
   if(f.expiresAt)ensure(/^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(f.expiresAt)&&Date.parse(f.expiresAt)>Date.now(),'请填写有效的未来本机时间');
   switch(kind){
@@ -165,11 +165,11 @@ export function validate(kind:string,raw:Fields,lines:string[],tick?:Tick,assign
       break;
   }
   if(!alert){
-    warnings.push('只用于模拟。滑点按 0.5% 估算，剧烈行情可能更大。');
+    if(!execution)warnings.push('只用于模拟。滑点按 0.5% 估算，剧烈行情可能更大。');
     if(spot&&tick?.asset)warnings.push(f.symbol+' 现货（链上代币 '+tick.asset+'）');
     if(kind==='order'&&f.orderType==='limit'&&(f.stopLossPrice||f.stopLossPct))
       warnings.push('Mac 睡眠期间，限价单若部分成交，止损可能无法立即生效。');
-    if(spot)warnings.push('本机休眠、断网或退出时现货止损失效，最多可能亏掉全部本金。');
+    if(spot&&(!execution||execution==='hyperliquid'))warnings.push('本机休眠、断网或退出时现货止损失效，最多可能亏掉全部本金。');
     if(!f.stopLossPrice&&!f.stopLossPct&&!f.lowerStop)warnings.push('未设置止损，最多可能亏掉全部本金。');
   }
   const absent=[...new Set(missing)];

@@ -16,12 +16,12 @@ export function hlTick(price:string,sz:number,spot:boolean){
  ensure(Number.isInteger(sz)&&sz>=0&&sz<=(spot?8:6))
  return new D(10).pow(-Math.max(0,Math.min((spot?8:6)-sz,4-p.e!))).toFixed()
 }
-export function hyperliquidChannel(input:Record<string,string>,db:Ledger,transport:Wire,environment:'demo'|'live'='demo'){
+export function hyperliquidChannel(input:Record<string,string>,db:Ledger,transport:Wire,environment:'demo'|'live'='demo',bound?:string){
  ensure(['demo','live'].includes(environment))
  shape(input,'owner seed')
  const owner=input.owner.toLowerCase(),key=Buffer.from(input.seed,'base64')
  ensure(key.length===32&&/^0x[\da-f]{40}$/.test(owner)&&address(key)!==owner,'仅允许独立的 API 钱包')
- const identity={platform:'hyperliquid',environment,account:createHash('sha256').update('hyperliquid/'+environment+'/'+owner+'/'+address(key)).digest('hex').slice(0,32)} as const
+ const identity={platform:'hyperliquid',environment,account:bound??createHash('sha256').update('hyperliquid/'+environment+'/'+owner+'/'+address(key)).digest('hex').slice(0,32)} as const
  const allowance=sharedAllowance('hyperliquid',environment)
  transport=allowance.observe(transport)
  let until=0,expiry=0
@@ -90,7 +90,7 @@ export function hyperliquidChannel(input:Record<string,string>,db:Ledger,transpo
    const p=data.assetPositions.find((v:any)=>v.position.coin===m.token)?.position
    const qty=new D(p?.szi??0)
    ensure(qty.isFinite()&&(!p||qty.isZero()||p.leverage?.type==='isolated'),'请先处理非逐仓持仓')
-   return {qty:qty.toFixed(),entry:p?.entryPx,available:mode==='unifiedAccount'?number(usdc?.total??'0',true).minus(number(usdc?.hold??'0',true)).toFixed():number(data.withdrawable,true).toFixed()}
+   return {qty:qty.toFixed(),liquidation:p?.liquidationPx,entry:p?.entryPx,available:mode==='unifiedAccount'?number(usdc?.total??'0',true).minus(number(usdc?.hold??'0',true)).toFixed():number(data.withdrawable,true).toFixed()}
   }
   const c=new Hyperliquid({time:Date.now,target:id=>{const r=trials.get(id)??db.find(id);ensure(r);return r},
    position:async h=>{
@@ -103,7 +103,7 @@ export function hyperliquidChannel(input:Record<string,string>,db:Ledger,transpo
     const bid=number(book.levels[0][0].px),ask=number(book.levels[1][0].px)
     ensure(bid.lte(ask),'盘口数据无效')
     const price=bid.plus(ask).div(2).toFixed()
-    return {...identity,market:h.market,symbol:h.symbol,volume:fresh.volume,price,at:Math.min(Date.now(),book.time),serverTime:book.time,
+    return {...identity,market:h.market,symbol:h.symbol,volume:fresh.volume,...("liquidation" in w?{liquidation:w.liquidation}:{}),price,at:Math.min(Date.now(),book.time),serverTime:book.time,
      rulesAt:at,tick:hlTick(price,m.szDecimals,spot),step:new D(10).pow(-fresh.szDecimals).toFixed(),available:w.available,tradable:true,minimum:'10',authorized:true}
    }
   },owner,Buffer.from(key),environment==='live',{asset:m.asset,szDecimals:m.szDecimals,symbol:g.symbol},wire)
@@ -155,6 +155,7 @@ export function hyperliquidChannel(input:Record<string,string>,db:Ledger,transpo
    try{await (await resolveVenue(g)).cancelRef(g,cloid,nonce())}finally{readings.delete('frontendOpenOrders/')}
    orphan.delete(id)
   },
+  liquidationPrice:async g=>((await (await resolveVenue(g)).snapshot(g)) as {liquidation?:string}).liquidation,
   snapshot:async g=>(await resolveVenue(g)).snapshot(g),position:async g=>(await resolveVenue(g)).position(g),
   place:async(g,r,s)=>{
    if(r.intent.purpose!=='cancel')db.trackRef(g,r.cloid,true)
@@ -174,7 +175,13 @@ export function hyperliquidChannel(input:Record<string,string>,db:Ledger,transpo
   },
   leverage:async(g,n)=>(await resolveVenue(g)).leverage(g,n)
  }
- const channel:Channel={...identity,canSchedule:allowance.canSchedule,api,async refreshExpiry(){
+ const channel:Channel={...identity,canSchedule:allowance.canSchedule,api,async ownerProof(){
+  const agent=address(key),r=await info('extraAgents')
+  const t=r?.find((x:any)=>x.address?.toLowerCase()===agent)?.validUntil
+  ensure(Number.isSafeInteger(t)&&t>Date.now()+86400000,'钱包没有获得该账户的授权')
+  expiry=t
+  return owner
+ },async refreshExpiry(){
   const agent=address(key)
   const result=await info('extraAgents')
   const t=result?.find((x:any)=>x.address?.toLowerCase()===agent)?.validUntil

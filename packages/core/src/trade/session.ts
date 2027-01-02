@@ -14,7 +14,7 @@ import {type Venue,type Grant,type Intent,type Group,day,group,venues,closed,sha
 type Platform=Grant['platform']
 type Environment=Grant['environment']
 export type Identity={platform:Platform;environment:Environment;account:string}
-export type Channel=Identity & {api:Venue;canSchedule?():boolean;refreshExpiry?():Promise<void>;credentialDays?():number|undefined;destroy():void}
+export type Channel=Identity & {ownerProof?():Promise<string>;api:Venue;canSchedule?():boolean;refreshExpiry?():Promise<void>;credentialDays?():number|undefined;destroy():void}
 const binding=(x:Identity)=>[x.platform,x.environment,x.account].join('/')
 export const draftDigest=(g:Omit<Grant,'hash'>)=>{
  const fields=Object.entries(g).filter(([k])=>k!=='hash').sort(([a],[b])=>a<b?-1:a>b?1:0)
@@ -31,6 +31,7 @@ export class Session{
  private shutdown=new AbortController()
  private recovering=new Set<Promise<void>>()
  private checked=0
+ private checkpointLock=false
  private stale=true // clock / restore only, never the result of another venue's reconciliation
  private failed=new Set<string>()
  private scope(g:Grant){return [binding(g),g.market,g.symbol].join('/')}
@@ -65,12 +66,18 @@ export class Session{
  constructor(private db:Ledger,private live:boolean,private notify:(ref:string,message:string)=>void,private demo=false){
   this.funding=new Funding(db)
   this.broker=new TradeBroker(db,{
-   time:Date.now,active:()=>this.licence.state()==='ACTIVE'&&!this.stale,
+   time:Date.now,active:()=>!this.checkpointLock&&this.licence.state()==='ACTIVE'&&!this.stale,
    enabled:g=>this.ready(g),
    venue:g=>{const c=this.channels.get(binding(g));ensure(c,'尚未开通');return c.api},
    notify,wait:ms=>sleep(ms,undefined,{signal:this.shutdown.signal})
   },live)
-  this.scheduler=new Scheduler(db,this.broker,g=>this.channels.get(binding(g))?.api,g=>this.valid(g.platform)&&!this.stale&&!this.failed.has(this.scope(g))&&!db.get('stop/'+binding(g)),notify,id=>{this.lastFull.delete(id);this.next=0})
+  this.scheduler=new Scheduler(db,this.broker,g=>this.channels.get(binding(g))?.api,g=>!this.checkpointLock&&this.valid(g.platform)&&!this.stale&&!this.failed.has(this.scope(g))&&!db.get('stop/'+binding(g)),notify,id=>{this.lastFull.delete(id);this.next=0},async g=>{
+   const v=this.channels.get(binding(g))?.api
+   if(!v)return undefined
+   await this.funding.refresh(g,v,Date.now())
+   const f=this.funding.view(g)
+   return f.fundingPending?undefined:f.funding??'0'
+  })
  }
  // Only a verified adapter on the separate credential pipe can install a binding.
  begin(channel:Channel,port:TrialPort){
@@ -91,6 +98,60 @@ export class Session{
   ensure(!this.channels.has(k),'重复绑定')
   this.trials.delete(k);this.channels.set(k,channel);this.stale=true
   void channel.refreshExpiry?.().catch(()=>this.notify("license","无法核对平台授权到期时间，请检查连接"))
+ }
+ // Persist only a trading checkpoint. Both executables keep the newest execution ledger.
+ private checkpoint(){
+  return this.db.active().map(g=>{
+   const id=g.strategy,rows=this.db.rows(id),pos=this.owned(g)
+   ensure(this.channels.has(binding(g))&&!this.db.get('inflight/'+id)&&!this.db.get('mismatch/'+id)&&
+    !this.db.get('review/'+this.scope(g))&&!this.db.get('blocked/'+id)&&
+    rows.every(r=>closed(r.response.state)||['pending','partial'].includes(r.response.state)&&!!r.response.external),
+    '持仓、保护或在途订单未核对，不能更新')
+   return {id,version:g.version,qty:pos.signed.toFixed(),paused:!!this.db.get('paused/'+id),stopped:this.db.getGrant(id).stopped,
+    orders:rows.map(r=>[r.id,r.response.state,r.response.filled,r.response.external??''])}
+  }).sort((a,b)=>a.id.localeCompare(b.id))
+ }
+ async freezeForUpdate(){
+  this.checkpointLock=true
+  try{
+   ensure(await this.poll(true),'对账未完成，不能更新')
+   const before=this.db.get<ReturnType<Session['checkpoint']>|null>('update/trades')
+   if(!before){
+    const checkpoint=this.checkpoint()
+    this.db.transaction(()=>{
+     this.db.set('update/trades',checkpoint)
+     for(const r of checkpoint)this.db.set('paused/'+r.id,true)
+    })
+   }else this.checkpoint()
+   return true
+  }catch(e){this.checkpointLock=false;throw e}
+ }
+ async resumeAfterUpdate(){
+  const before=this.db.get<ReturnType<Session['checkpoint']>|null>('update/trades')
+  if(!before){this.checkpointLock=false;return true}
+  this.checkpointLock=true
+  try{
+   if(before.some(r=>!this.channels.has(binding(this.db.getGrant(r.id).g))))return false
+   ensure(await this.poll(true),'平台未完成对账')
+   const now=this.checkpoint()
+   const match=now.length===before.length&&before.every((r,i)=>now[i].paused&&
+    JSON.stringify({...r,paused:true})===JSON.stringify(now[i]))
+   ensure(match,'订单或持仓已发生变化')
+   this.db.transaction(()=>{
+    for(const r of before)if(!r.paused&&!r.stopped)this.db.set('paused/'+r.id,false)
+    this.db.set('update/trades',null)
+    this.db.event(Date.now(),'update','reconciled')
+   })
+   return true
+  }catch{
+   this.db.transaction(()=>{
+    for(const g of this.db.active())this.db.set('paused/'+g.strategy,true)
+    this.db.set('update/trades',null)
+    this.db.event(Date.now(),'update','paused')
+   })
+   this.notify('license','更新前后订单或持仓未核对一致，策略保持暂停。请逐个平台核对。')
+   return false
+  }finally{this.checkpointLock=false}
  }
  async verifyFor(g:Grant){
   if(this.polling)throw Error('正在核对订单，请稍后确认')
@@ -262,12 +323,12 @@ export class Session{
    }
    case 'manage':{
     const m=x.value as any
-    if(this.reducing())ensure(['pause','stop','close','changeStop','cancel','adopt'].includes(m.op),'授权失效，只能减仓')
+    if(this.reducing())ensure(['pause','stop','close','reduce','changeStop','cancel','adopt'].includes(m.op),'授权失效，只能减仓')
     if(m.op==='pause'||m.op==='continue'){
      shape(m,'op strategy')
      return this.scheduler.manage(m.strategy,m.op)
     }
-    const p=x.value as {op:'stop'|'close'|'cancel'|'changeStop'|'adopt'|'retry';strategy:string;value?:string}
+    const p=x.value as {op:'stop'|'reduce'|'close'|'cancel'|'changeStop'|'adopt'|'retry';strategy:string;value?:string}
     shape(p,'op strategy value')
     return this.broker.manage(p.strategy,p.op,p.value)
    }
@@ -277,11 +338,11 @@ export class Session{
     const days=c.credentialDays?.()
     return days===undefined?[]:[{platform:c.platform,environment:c.environment,days}]
    }),budget:this.demoBudget(),...(this.live?{liveBudget:this.demoBudget('0','live')}:{}),unverified:this.unavailable.size>0,halt:this.db.get('halt')===true,strategies:this.db.grants().reverse().map(g=>({
-    ...this.funding.view(g),id:g.strategy,platform:g.platform,kind:g.kind,side:g.upperGuard&&this.owned(g).signed.lt(0)?'sell':g.side,leverage:g.leverage,market:g.market,local:!!this.db.get('local/'+g.strategy),remainder:this.db.get('dust/'+g.strategy),environment:g.environment,symbol:g.symbol,stop:g.stop,takeProfit:g.takeProfit,
+    ...this.funding.view(g),id:g.strategy,version:g.version,platform:g.platform,kind:g.kind,side:g.upperGuard&&this.owned(g).signed.lt(0)?'sell':g.side,leverage:g.leverage,market:g.market,local:!!this.db.get('local/'+g.strategy),remainder:this.db.get('dust/'+g.strategy),environment:g.environment,symbol:g.symbol,stop:g.stop,takeProfit:g.takeProfit,
     planMargin:this.owned(g).cost.div(g.leverage).toFixed(8),quantity:this.owned(g).qty.toFixed(),mark:this.db.get('mark/'+g.strategy),floating:this.db.get('floating/'+g.strategy),
     protections:this.db.rows(g.strategy).filter(r=>r.intent.purpose==='protect'&&['pending','partial'].includes(r.response.state)).length,
     mismatch:this.db.get('mismatch/'+g.strategy),exit:this.db.get('exit/'+g.strategy),blocked:!!this.db.get('blocked/'+g.strategy),
-    program:this.scheduler.read(g.strategy)?.note,steps:this.scheduler.read(g.strategy)?.c.index,
+    guard:this.scheduler.guard(g.strategy)?.op,signals:this.db.get("signals/"+g.strategy),program:this.scheduler.read(g.strategy)?.note,steps:this.scheduler.read(g.strategy)?.c.index,
     state:this.db.ended(g.strategy)?'已结束':this.db.getGrant(g.strategy).stopped?'已停止':this.db.get('paused/'+g.strategy)?'已暂停':this.scheduler.read(g.strategy)?.c.finished?'守护持仓':'运行中',orders:this.orders(g.strategy)
    }))}
    case 'wake':this.stale=true;return this.poll(true)

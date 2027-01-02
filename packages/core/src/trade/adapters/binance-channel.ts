@@ -34,7 +34,7 @@ function minimumQty(c:Contract,price:string){
  return D.max(c.minQty,lots.mul(c.step)).toFixed()
 }
 type Step=Parameters<TrialPort['run']>[0]
-export function futuresChannel(input:Record<string,string>,db:Ledger,wire:Wire=direct,environment:'demo'|'live'='demo'){
+export function futuresChannel(input:Record<string,string>,db:Ledger,wire:Wire=direct,environment:'demo'|'live'='demo',bound?:string){
  ensure(['demo','live'].includes(environment))
  const allowance=sharedAllowance('binance',environment)
  wire=readingWindow(allowance.observe(wire))
@@ -49,7 +49,7 @@ async function publicData(wire:Wire,path:string,pair?:string){
 
  shape(input,environment==='demo'?'api secret':'api seed')
  for(const v of [input.api,environment==='demo'?input.secret:input.seed])ensure(typeof v==='string'&&/^[!-~]{8,4096}$/.test(v),'请检查模拟账户凭证')
- const account=createHash('sha256').update('binance/'+environment+'/'+input.api).digest('hex').slice(0,32)
+ const account=bound??createHash('sha256').update('binance/'+environment+'/'+input.api).digest('hex').slice(0,32)
  const identity={platform:'binance',environment,account} as const
  const secret=environment==='live'?Buffer.from(input.seed,'base64'):Buffer.from(input.secret)
  ensure(environment==='demo'||secret.length===32,'签名材料格式错误')
@@ -109,6 +109,11 @@ async function publicData(wire:Wire,path:string,pair?:string){
    return parseFunding(g.platform,g.symbol,rows)
   },
   snapshot:async g=>g.market==='spot'?spot.api.snapshot(g):(await client(g)).client.snapshot(g),
+  liquidationPrice:async g=>{
+   const {client:c}=await client(g),symbol=g.symbol+'USDT'
+   const rows=await c.request('GET','/fapi/v3/positionRisk',{symbol},undefined,true)
+   if(rows.length===1&&rows[0].symbol===symbol&&rows[0].positionSide==='BOTH')return rows[0].liquidationPrice
+  },
   position:async g=>g.market==='spot'?spot.api.position(g):(await client(g)).client.position(g),
   isolate:async g=>(await client(g)).client.isolate(g),
   place:async(g,row,s)=>{
@@ -152,7 +157,10 @@ async function publicData(wire:Wire,path:string,pair?:string){
    await c.cancelByReference(id)
   }
  }
- const channel:Channel={...identity,canSchedule:allowance.canSchedule,api:venue,destroy(){spot.destroy();secret.fill(0);api='';for(const v of venues.values())v.client.destroy();venues.clear()}}
+ const channel:Channel={...identity,canSchedule:allowance.canSchedule,api:venue,async ownerProof(){
+  await client(g)
+  return spot.ownerProof()
+ },destroy(){spot.destroy();secret.fill(0);api='';for(const v of venues.values())v.client.destroy();venues.clear()}}
  const g:Grant={...identity,market:'perp',strategy:'trial',side:'buy',version:1,hash:'0'.repeat(64),symbol:'ETH',
   leverage:1,kind:'single',capital:'0',single:'0',deviation:'0',purpose:['open','reduce','cancel','protect'],expires:0}
  let sample:{qty:string;entry:string;stop:string;away:string}|undefined,held='0'

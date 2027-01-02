@@ -8,6 +8,9 @@ import {secp256k1} from '@noble/curves/secp256k1.js'
 import D from 'decimal.js'
 const fixture={owner:'0x'+randomBytes(20).toString('hex'),seed:randomBytes(32).toString('base64')}
 const digest=(...chunks)=>Buffer.from(keccak_256(Buffer.concat(chunks.map(v=>typeof v==='string'?Buffer.from(v):v))))
+const alt={owner:fixture.owner,seed:randomBytes(32).toString('base64')}
+const alternate='0x'+digest(secp256k1.getPublicKey(Buffer.from(alt.seed,'base64'),false).subarray(1)).subarray(-20).toString('hex')
+let replaced=false
 const u=(n,len=32)=>Buffer.from(BigInt(n).toString(16).padStart(len*2,'0'),'hex')
 const domain=digest(digest('EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)'),digest('Exchange'),digest('1'),u(1337),u(0))
 function signer({signature:s,action,nonce,expiresAfter}){
@@ -61,7 +64,7 @@ const server=createServer(async(req,res)=>{
    if(q.type==='userRole'){
     if(retired&&q.user===retired)return send({role:'missing'})
     if(!wallet)wallet=q.user
-    if(q.user!==wallet)return send({role:'missing'})
+    if(q.user!==wallet&&(!replaced||q.user!==alternate))return send({role:'missing'})
     return send({role:'agent',data:{user:fixture.owner}})
    }
    if(q.type==='l2Book')return send({coin:q.coin,time:ts+skew,levels:[[{px:String(q.coin===token?spotPrice:perpPrice)}],[{px:String(q.coin===token?spotPrice:perpPrice)}]]})
@@ -69,7 +72,7 @@ const server=createServer(async(req,res)=>{
    if(q.type==='spotMetaAndAssetCtxs')return send([{tokens:[{name:'USDC',index:0,szDecimals:2},{name:'UETH',index:221,szDecimals:5}],
     universe:[{index:151,name:token,tokens:[221,0]}]},[{coin:token,markPx:String(spotPrice),dayNtlVlm:'34000000'}]])
    if(q.user!==fixture.owner)return send({},401)
-   if(q.type==='extraAgents')return send([{address:wallet,validUntil:ts+864000000}])
+   if(q.type==='extraAgents')return send([wallet,...(replaced?[alternate]:[])].map(address=>({address,validUntil:ts+864000000})))
    if(q.type==='userFees')return send({userCrossRate:'0.001'})
    const usd=fault==='low'?'0':cash.toFixed()
    if(q.type==='clearinghouseState')return send({withdrawable:usd,assetPositions:pos.eq(0)?[]:[{position:{coin:perp,szi:pos.toFixed(),leverage:{type:'isolated',value:1}}}]})
@@ -82,10 +85,11 @@ const server=createServer(async(req,res)=>{
    }
    if(q.type==='userAbstraction')return send('disabled')
    if(q.type==='frontendOpenOrders')return send(live().map(x=>x.order))
+   if(q.type==='userFunding')return send([])
    if(q.type==='userFills'||q.type==='userFillsByTime')return send([...fills].reverse())
    return send({},400)
   }
-  if(path!=='/exchange'||!wallet||signer(q)!==wallet||q.nonce<=nonce||q.expiresAfter!==q.nonce+15000||q.expiresAfter<=ts)return send({status:'err',response:'Invalid signature or nonce'})
+  if(path!=='/exchange'||!wallet||signer(q)!==wallet&&(!replaced||signer(q)!==alternate)||q.nonce<=nonce||q.expiresAfter!==q.nonce+15000||q.expiresAfter<=ts)return send({status:'err',response:'Invalid signature or nonce'})
   nonce=q.nonce
   if(type==='updateLeverage'&&a.asset===0&&!a.isCross)return send({status:'ok',response:{type:'default'}})
   if(type==='cancelByCloid'){
@@ -118,6 +122,7 @@ const answer=x=>process.stdout.write(JSON.stringify(x)+'\n')
 server.listen(0,'127.0.0.1',()=>answer({port:server.address().port}))
 createInterface({input:process.stdin}).on('line',l=>{
  const p=JSON.parse(l)
+ if(p.op==='replacement'){replaced=true;return answer(alt)}
  if(p.op==='fixture')return answer(fixture)
  // The demo user authorizes a fresh API wallet only after disabling the prior one.
  if(p.op==='rotateTestWallet'){
@@ -131,6 +136,9 @@ createInterface({input:process.stdin}).on('line',l=>{
    const side=p.side==='sell'?'sell':'buy',dir=side==='buy'?1:-1
    for(const x of live().filter(x=>!x.order.isTrigger&&x.order.coin===perp&&x.order.side===side[0].toUpperCase()).sort((a,b)=>dir*(b.order.limitPx-a.order.limitPx)).slice(0,3))fill(x,x.order.limitPx)
    if(p.op==='sleepThree')p.op='trigger'
+ }
+ if(p.op==='fillTarget'){
+  for(const r of live())if(r.order.coin===perp&&!r.order.isTrigger&&r.order.side==='A'&&+r.order.limitPx>perpPrice&&Number(pos)>=+r.order.sz){perpPrice=+r.order.limitPx;fill(r,String(perpPrice))}
  }
  if(p.op==='crossGrid'){
   perpPrice=2480

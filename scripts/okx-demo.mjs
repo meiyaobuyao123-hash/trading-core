@@ -5,6 +5,7 @@ import {randomBytes,createHmac} from 'node:crypto'
 import D from 'decimal.js'
 const key=()=>randomBytes(24).toString('hex')
 const fixture={api:key(),passphrase:key(),secret:key()}
+const replacement={api:key(),passphrase:key(),secret:key()},foreign={api:key(),passphrase:key(),secret:key()}
 const events=[],orders=new Map(),algos=new Map(),allOrders=()=>Array.from(orders.values())
 const live=x=>['live','partially_filled'].includes(x.state)
 const open=()=>allOrders().filter(live),guards=()=>[...algos.values()].filter(live)
@@ -59,9 +60,10 @@ const server=createServer(async(req,res)=>{
   events.push({path,method:m,type:q.ordType,side:q.side,when:now,reduce:q.reduceOnly===true,spot:q.instId===spot})
   if((mainnet?h['x-simulated-trading']!==undefined:h['x-simulated-trading']!=='1')||pub&&h['ok-access-key'])return send([],'50101',401)
   if(!pub){
+   const selected=[fixture,replacement,foreign].find(x=>x.api===h['ok-access-key'])??fixture
    const stamp=h['ok-access-timestamp']
-   const sig=createHmac('sha256',fixture.secret).update(stamp+m+req.url+raw).digest('base64')
-   if(fault==='auth'||sig!==h['ok-access-sign']||h['ok-access-key']!==fixture.api||h['ok-access-passphrase']!==fixture.passphrase||Math.abs(Date.parse(stamp)-now)>5000)return send([],'50113',401)
+   const sig=createHmac('sha256',selected.secret).update(stamp+m+req.url+raw).digest('base64')
+   if(fault==='auth'||sig!==h['ok-access-sign']||h['ok-access-key']!==selected.api||h['ok-access-passphrase']!==selected.passphrase||Math.abs(Date.parse(stamp)-now)>5000)return send([],'50113',401)
   }
   if(fault==='rate'){fault='';return send([],'50011',429)}
   if(m==='POST'&&(fault==='dropProtect'&&area==='trade/order-algo'||
@@ -74,8 +76,9 @@ const server=createServer(async(req,res)=>{
    if(area==='public/time')return send({ts:String(now+skew)})
    if(area==='public/instruments')return send({instId:q.instId,instType:q.instType,ctType:'linear',ctValCcy:'ETH',settleCcy:'USDT',baseCcy:'ETH',quoteCcy:'USDT',state:'live',ctVal:'0.1',lotSz:q.instId===perp?'0.001':'0.00001',minSz:q.instId===perp?'0.01':'0.001',tickSz:'0.1'})
    if(area==='market/tickers')return send({instId:q.instType==='SWAP'?perp:spot,last:String(last),volCcy24h:'50000000',ts:String(now)})
-   if(area==='account/config')return send({perm:'read_only,trade',posMode:'net_mode',acctLv:'2'})
+   if(area==='account/config')return send({uid:h['ok-access-key']===foreign.api?'20203':'12002',perm:'read_only,trade',posMode:'net_mode',acctLv:'2'})
    if(area==='account/trade-fee')return send({taker:'-0.001'})
+   if(area==='account/bills'&&q.type==='8')return send([])
    if(area==='account/balance')return send({totalEq:cash.toFixed(),details:[{ccy:'USDT',availBal:fault==='low'?'0':cash.toFixed()},{ccy:'ETH',availBal:eth.sub(locked()).toFixed(),cashBal:eth.toFixed(),frozenBal:locked().toFixed()}]})
    if(area==='trade/orders-pending')return send(open().filter(r=>r.instId===q.instId))
    if(area==='trade/orders-algo-pending')return send(guards().filter(r=>r.instId===q.instId))
@@ -125,12 +128,17 @@ const answer=x=>process.stdout.write(JSON.stringify(x)+'\n')
 server.listen(0,'127.0.0.1',()=>answer({port:server.address().port}))
 createInterface({input:process.stdin}).on('line',l=>{
  const p=JSON.parse(l)
+ if(p.op==='replacement')return answer(replacement)
+ if(p.op==='foreign')return answer(foreign)
  if(p.op==='fixture')return answer(fixture)
  if(p.op==='quote')last=p.px
  if(p.op==='sleepThree'||p.op==='crossThree'){
    const side=p.side==='sell'?'sell':'buy',dir=side==='buy'?1:-1
    for(const r of open().filter(r=>r.instId===perp&&r.side===side&&!r.reduceOnly).sort((a,b)=>dir*(b.px-a.px)).slice(0,3))fill(r,r.px)
    if(p.op==='sleepThree')trigger(false)
+ }
+ if(p.op==='fillTarget'){
+  for(const r of open())if(r.instId===perp&&r.side==='sell'&&r.state==='live'&&r.ordType==='limit'&&+r.px>last){last=+r.px;fill(r,last)}
  }
  if(p.op==='crossGrid'){
   last=2480

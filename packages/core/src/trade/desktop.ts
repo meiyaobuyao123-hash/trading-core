@@ -16,21 +16,65 @@ type Connection=ReturnType<typeof futuresChannel>
 const digest=(x:object)=>createHash('sha256').update(JSON.stringify(Object.entries(x).sort(([a],[b])=>a.localeCompare(b)))).digest('hex')
 import type {Program} from '../strategy/program.js'
 type Arm={arm:string;strategy:string;version:number;symbol:string}
-type Plan={schedule?:Program;stopPct?:number;takePct?:number;executionPlatform?:string;market?:'spot'|'perp';draft:string;rev:number;symbol:string;action:'open_long'|'open_short'|'buy';amount:string;leverage:number;stop:string;takeProfit?:string;orderType:'market'|'limit';price?:string}
+type Exit={op:'pause'|'reduce'|'close';pct:number;qty:string;side:'buy'|'sell'}
+type Plan={pct?:number;target?:string;selection?:string;schedule?:Program;stopPct?:number;takePct?:number;executionPlatform?:string;market?:'spot'|'perp';draft:string;rev:number;symbol:string;action:'open_long'|'open_short'|'buy'|'pause'|'close'|'reduce';amount:string;leverage:number;stop:string;takeProfit?:string;orderType:'market'|'limit';price?:string}
 export class DesktopTrading {
  private link?:Connection
+ private prepared?:Connection
  private flow?:Activation
- private reviews=new Map<string,{grant:Grant;intent:Intent|Arm;program?:Program;note?:string;deadline:number;approved?:boolean}>()
+ private reviews=new Map<string,{grant:Grant;intent:Intent|Arm;exit?:Exit;program?:Program;note?:string;deadline:number;approved?:boolean}>()
  constructor(private app:Session,private db:Ledger,private wire:Wire,readonly platform:keyof typeof adapters='binance',readonly environment:'demo'|'live'='demo'){ensure(['demo','live'].includes(environment))}
  private get slot(){return 'connection/'+this.platform+'/'+this.environment}
  restoringUpdate=()=>false
- state(){return this.db.get<{account:string;phase:'verified'|'ready'|'deleting'}>(this.slot)}
+ state(){return this.db.get<{account:string;rotation?:number;proof?:string;phase:'verified'|'ready'|'deleting'}>(this.slot)}
+ private async proof(c:Connection){
+  const id=await c.channel.ownerProof?.()
+  ensure(id,'无法核对账户')
+  return digest({id,platform:this.platform,env:this.environment})
+ }
+ async renew(input:Record<string,string>){
+  const state=this.state(),old=this.link
+  ensure(old&&state?.phase==='ready'&&this.app.valid(this.platform)&&!this.prepared,'请先完成账户开通')
+  const c=adapters[this.platform](input,this.db,this.wire,this.environment,state.account)
+  try{
+   const proof=await this.proof(old)
+   const until=Date.now()+50000
+   for(;;){
+    try{ensure(await this.proof(c)===proof,'新凭证与原账户不同，已保留旧凭证');break}
+    catch(e){
+     if(this.platform!=='hyperliquid'||!(e instanceof Error)||e.message!=='钱包没有获得该账户的授权'||Date.now()>=until)throw e
+     await new Promise(done=>setTimeout(done,2000))
+    }
+   }
+   ensure(this.link===old&&this.state()?.phase==='ready','账户状态已变化')
+   this.prepared=c
+   return {ok:true}
+  }catch(e){c.channel.destroy();throw e}
+ }
+ async commitRenewal(){
+  const state=this.state(),old=this.link,c=this.prepared
+  ensure(old&&c&&state?.phase==='ready'&&c.channel.account===state.account,'凭证尚未核对')
+  try{
+   const proof=await this.proof(c)
+   ensure(this.link===old&&proof===await this.proof(old)&&this.state()?.phase==='ready','账户核对失败，保留原凭证')
+   this.db.transaction(()=>{
+    this.db.set(this.slot,{...state,proof,rotation:state.rotation===1?2:1})
+    this.db.event(Date.now(),this.platform,'credential-replaced')
+    this.app.restore(c.channel)
+   })
+   this.link=c;this.flow=undefined;this.reviews.clear()
+   const clean=setTimeout(()=>old.channel.destroy(),60000);clean.unref()
+   return {ok:true}
+  }catch(e){c.channel.destroy();throw e}finally{this.prepared=undefined}
+ }
  async credentials(input:Record<string,string>,restore:boolean){
-  const c=adapters[this.platform](input,this.db,this.wire,this.environment)
+  const saved=this.state()
+  const c=adapters[this.platform](input,this.db,this.wire,this.environment,restore&&saved?.rotation?saved.account:undefined)
   try{
    ensure(!this.link,'平台已连接')
    const old=this.state()
    ensure(restore?old?.account===c.channel.account:!old,'请核对原有绑定')
+   if(restore&&old?.rotation)ensure(await this.proof(c)===old.proof,'账户核对失败，禁止加载')
    if(!restore){
     ensure(this.app.valid(this.platform),'软件授权未生效')
     const until=Date.now()+55000
@@ -70,6 +114,9 @@ export class DesktopTrading {
    }
    return {values:read(),ceilings:ceilings.crypto}
   }
+  if(op==='rotation')return this.state()?.rotation??0
+  if(op==='commitRenewal')return this.commitRenewal()
+  if(op==='cancelRenewal'){this.prepared?.channel.destroy();this.prepared=undefined;return true}
   if(op==='binding')return this.state()?.phase??'none'
   if(op==='forgotten'||op==='unsaved'){
    const state=this.state()
@@ -104,6 +151,18 @@ export class DesktopTrading {
    ensure(review.approved&&digest(review.intent)===digest(x.intent),'意图与本次授权不符')
    this.reviews.delete(x.hash)
    const id=review.grant.strategy
+   if(review.exit){
+    const {grant:g,exit:e,program:p,intent}=review
+    const pos=this.app.owned(g)
+    ensure(this.db.getGrant(id).g.hash===g.hash&&!this.db.ended(id)&&pos.qty.eq(e.qty)&&
+      e.side===(pos.signed.lt(0)?'sell':'buy'),'持仓数量或方向已变化，请重新确认')
+    if(p){
+     this.app.scheduler.link(g,{target:id,version:g.version,op:e.op,side:e.side,pct:e.pct,id:intent.strategy,program:p,cursor:{index:0,next:Date.now()}})
+     return {state:'scheduled'}
+    }
+    await this.app.control({op:'manage',value:{strategy:id,op:e.op,...(e.op==='reduce'?{value:e.pct+'|'+e.qty+'|'+g.version}:{})}})
+    return {state:e.op==='close'?this.app.owned(g).qty.eq(0)?'filled':'recorded':this.app.owned(g).qty.lt(e.qty)?'filled':'recorded'}
+   }
    if(review.program){
     const g=review.grant,p=review.program
     if(p.kind==='trailing'){
@@ -149,6 +208,35 @@ export class DesktopTrading {
  }
  private async preview(x:Plan){
   ensure(!x.executionPlatform||x.executionPlatform===this.platform,'与指定平台不符')
+  if(x.action==='close'||x.action==='reduce'||x.action==='pause'){
+   shape(x,'executionPlatform market draft rev symbol action pct schedule target selection')
+   const channel=this.link!.channel,op=x.action,p=x.schedule,pct=x.pct!
+   ensure(Number.isFinite(pct)&&pct>0&&(op==='reduce'?pct<100:pct===100)&&(!p||p.kind==='rule'&&p.guardOnly&&p.terms?.length&&p.terms.length<=3)&&
+    (op!=='pause'||p),'请检查减仓比例或触发条件')
+   const candidates=this.db.active().filter(g=>g.platform===this.platform&&g.environment===this.environment&&g.market===x.market&&g.account===channel.account&&g.symbol===x.symbol&&
+     (!x.target||x.target===g.strategy)&&!this.db.getGrant(g.strategy).stopped&&
+     (op==='pause'?this.app.scheduler.read(g.strategy):this.app.owned(g).qty.gt(0)))
+   ensure(candidates.length,'没有本软件买入的对应持仓，请到平台操作原有资产')
+   const options=candidates.map(g=>({id:g.strategy,summary:g.symbol+' · '+g.strategy.slice(-8)+' · '+this.app.owned(g).qty.toFixed()}))
+   if(!x.selection&&options.length>1)return {options}
+   const g=candidates.find(g=>!x.selection||g.strategy===x.selection)
+   ensure(g&&(!p||!this.app.scheduler.guard(g.strategy)),'请选择对应策略，或先处理现有信号')
+   const s=await channel.api.snapshot(g),pos=this.app.owned(g),price=number(s.price),lot=number(s.step)
+   ensure(s.tradable&&s.at+10000>Date.now()&&s.symbol===g.symbol&&s.account===g.account,'平台或报价已变化')
+   const sold=op==='pause'?pos.qty.mul(0):pct===100?pos.qty:pos.qty.mul(pct).div(100).div(lot).floor().mul(lot)
+   const left=pos.qty.minus(sold),side=pos.signed.lt(0)?'sell':'buy'
+   ensure(op!=='reduce'||left.mul(price).gte(s.minimum),'剩余不足最小金额，请选择全部平仓')
+   ensure(op!=='reduce'||sold.mul(price).gte(s.minimum),'减仓金额过小')
+   const pnl=pos.qty.gt(0)?price.sub(pos.cost.div(pos.qty)).mul(sold).mul(side==='buy'?1:-1).toFixed(6):'0'
+   const exit:Exit={op,pct,qty:pos.qty.toFixed(),side}
+   const arm:Arm={arm:p?.kind??op,strategy:x.draft,version:x.rev,symbol:g.symbol}
+   const hash=digest({g,arm,p,exit,price:s.price})
+   this.reviews.clear()
+   this.reviews.set(hash,{grant:g,intent:arm,program:p,exit,deadline:s.at+10000})
+   return {options,hash,platform:g.platform,environment:g.environment,symbol:g.symbol,price:s.price,quoteUntil:s.at+10000,
+    target:g.strategy,held:exit.qty,left:left.toFixed(),pnl,quantity:sold.toFixed(),summary:op==='pause'?'暂停策略':op==='close'?'全部平仓':'减仓 '+pct+'%',
+    note:(p?'触发时按本策略当时持仓计算，最多 '+p.count+' 次。':'')+(op==='reduce'?'减仓后暂停加仓，按剩余数量恢复保护。':'')+'预计盈亏未扣费。'}
+  }
   shape(x,'executionPlatform market draft rev symbol action amount leverage stop takeProfit orderType price schedule stopPct takePct')
   const spot=x.market==='spot'
   ensure((spot?x.action==='buy'&&x.leverage===1:(!x.market||x.market==='perp')&&['open_long','open_short'].includes(x.action))&&['market','limit'].includes(x.orderType),'请检查单笔委托市场、方向和杠杆')
@@ -183,7 +271,10 @@ export class DesktopTrading {
   if(!g.stop&&x.stopPct!=null)g.stop=level(x.stopPct,side==='buy'?-1:1)
   if(!g.takeProfit&&x.takePct!=null)g.takeProfit=level(x.takePct,side==='buy'?1:-1)
   ensure(spot||g.stop,'合约必须有止损')
-  ensure(g.stop||!g.takeProfit,'现货单独止盈尚不支持，请同时设置止损')
+  if(!g.stop&&g.takeProfit){
+   ensure(spot&&!p,'无止损的止盈限价仅用于单笔现货')
+   g.takeProfit=quantize(g.takeProfit,s.tick,true)
+  }
   if(g.stop)Object.assign(g,reviewLevels(side,s.tick,g.stop,g.takeProfit))
   if(p&&(p.kind==='dca'||p.kind==='grid')){
    ensure(!spot||g.stop&&side==='buy'&&!p.upperGuard,'现货策略需设置买入方向和止损')
@@ -235,6 +326,8 @@ export class DesktopTrading {
   this.reviews.clear()
   const label=p?({grid:g.upperGuard?'中性网格 · 会双向开仓，按净持仓开仓或减仓 · 下止损 '+g.stop+' · 上止损 '+g.upperGuard:'单向网格',dca:'补仓',twap:'分批',recurring:'定投',rule:'自定义开仓',trailing:'移动止损'})[p.kind]:''
   const note=p?label+' · 本金上限 '+p.total+' · 每次最多 '+p.cap+' · '+(p.kind==='grid'?p.count+(g.local?(g.upperGuard?' 格，初始空仓，双向开仓、双向止损':' 格')+'，单笔最高 '+g.single:g.upperGuard?' 格，初始空仓，上下两侧限价挂单':' 格，起始仓位后各档限价挂单，含底仓单次最高 '+g.single):'最多 '+p.count+' 笔')+
+   (p.rounds?' · 最多 '+p.rounds+' 轮，止盈后按新价格开始，止损即结束 · 全部轮次本金损失上限 '+number(p.total).mul(p.rounds).toFixed()+'（另计滑点及费用）':'')+
+   (p.targetNet?' · 扣手续费和资金费后净盈利达到 '+p.targetNet+' 即平仓结束':'')+
    (p.kind==='twap'?'，本机均分，每 '+p.interval!/60000+' 分钟一笔':'')+
    ' · 截止 '+new Date(g.expires).toLocaleString()+(g.local?' · 由本机按价格触发，睡眠时不执行':p.resting?' · 平台限价，止损按触发时整个仓位执行。睡眠时会成交，补挂和撤余单须等唤醒':' · 仅在软件运行时触发，睡眠时不执行')+(x.stopPct?' · 按确认时行情设固定止损 '+x.stopPct+'%':''):''
   this.reviews.set(hash,{grant:g,intent:p?arm:intent,...(p?{program:p,note}:{}),deadline:s.at+10000})

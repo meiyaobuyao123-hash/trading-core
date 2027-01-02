@@ -17,13 +17,14 @@ export type Intent=Pick<Grant,'strategy'|'version'|'symbol'|'side'> & Terms & {
 }
 export type Rules={
  platform:Platform;environment:Environment;account:string;market:Market;symbol:string;
- price:string;at:number;serverTime:number;rulesAt:number;tradable:boolean;tick:string;step:string;
+ price:string;at:number;serverTime:number;rulesAt:number;preOpen?:boolean;tradable:boolean;tick:string;step:string;
  minimum:string;available:string;volume?:string;authorized:boolean;expires?:number;reserved?:boolean
 }
 export type Phase='recorded'|'sent'|'pending'|'partial'|'filled'|'rejected'|'cancelled'|'expired'|'unknown'
 export type Receipt={state:Phase;filled:string;avg:string;fee:string;baseFee?:string;feeCurrency?:string;childId?:string;liquidated?:boolean;external?:string;reason?:'funds'|'auth'|'rate'|'rule'}
 export type Order={requestedQty?:string;id:string;cloid:string;intent:Intent;stamp:number;nonce:number;response:Receipt}
 export interface Venue {
+ liquidationPrice?(g:Grant):Promise<string|undefined>
  funding?(g:Grant,from:number,to:number):Promise<{at:number;amount:string;id:string}[]>
  verifyFundExit?(g:Grant,i:Intent):void
  snapshot(g:Grant):Promise<Rules>

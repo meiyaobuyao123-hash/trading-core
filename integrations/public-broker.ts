@@ -145,8 +145,14 @@ if(process.argv[2]){
         process.stdout.write(JSON.stringify({seq,result:{values}})+'\n');return
       }
       if(message.input.op==='programTick'){
-        const {advance}=await import('../packages/core/src/strategy/program.js')
-        const result=advance(message.input.tick)
+        const {advance,guardTick}=await import('../packages/core/src/strategy/program.js')
+        const tick=message.input.tick
+        if(tick.program.kind==='rule'&&engine){
+          const {observe}=await import('../packages/core/src/strategy/signal.js')
+          tick.readings=await observe(tick,engine)
+        }
+        const extra=tick.guard&&engine?await (await import('../packages/core/src/strategy/signal.js')).observe(guardTick(tick),engine):null
+        const result=advance(tick,extra)
         process.stdout.write(JSON.stringify({seq,result})+'\n');return
       }
       if(message.input.op==='tradeDraft'||message.input.op==='issueTrade'){
@@ -242,7 +248,16 @@ async function handle(row:Buffer){
       const service=engine;
       ensure(service,'策略数据库不可用');
       shape(item.args,['session','lines','args']);
-      return active.add(id,async signal=>{signal.throwIfAborted();return service.request(item.method,item.args)},r=>send(id,r));
+      return active.add(id,async signal=>{signal.throwIfAborted()
+        const response=await service.request(item.method,item.args)
+        if(response.ok&&item.method.startsWith('draft_')&&['fund','futu'].includes(response.executionPlatform)&&!response.missing?.length){
+          const caps:any=await Promise.resolve(summary('trade_draft_status')).catch(()=>null)
+          const fund=response.executionPlatform==='fund'
+          const ready=fund?caps?.fund===true:caps?.futu?.includes(response.fields?.market==='hk_stock'?'HK':'US')
+          response.source=fund?'同花顺基金':'富途'
+          response.next=ready?'请本人在客户端核对确认卡，尚未下单':caps?.futu?'请到设置，交易，开通'+response.source:'交易状态暂时无法核对，请先在客户端检查连接'
+        }
+        return response},r=>send(id,r));
     }
     const named=['market.search','market.session','market.positioning','market.options','market.rank'].includes(item.method);
     // Preserve exactly the previous ten pairs on the original GET whitelist.

@@ -1,8 +1,9 @@
+import {compare} from '../strategy/signal.js'
 import D from 'decimal.js'
 import {randomUUID} from 'node:crypto'
 import {isDeepStrictEqual} from 'node:util'
 import {ensure} from '../market/metrics.js'
-import {advance,calendarAfter,type Cursor,type Tick,type Program,type Move} from '../strategy/program.js'
+import {advance,guardTick,calendarAfter,type Guard,type Cursor,type Tick,type Program,type Move} from '../strategy/program.js'
 import {type Grant,type Venue,closed} from './types.js'
 import type {Ledger} from './ledger.js'
 import type {TradeBroker} from './broker.js'
@@ -20,7 +21,7 @@ export class Scheduler{
  private failures=new Map<string,number>()
  private rotating=0
  constructor(private db:Ledger,private broker:TradeBroker,private venue:(g:Grant)=>Venue|undefined,
-  private active:(g:Grant)=>boolean,private notify:(id:string,message:string)=>void,private changed:(id:string)=>void=()=>{}){}
+  private active:(g:Grant)=>boolean,private notify:(id:string,message:string)=>void,private changed:(id:string)=>void=()=>{},private funding?:(g:Grant)=>Promise<string|undefined>){}
  read(id:string){return this.db.get<Scheduled>(key(id))}
  attach(g:Grant,p:Program,note:string){
   const id=g.strategy
@@ -29,6 +30,22 @@ export class Scheduler{
   const c={index:0,next:p.calendar?calendarAfter(p,now):now}
   this.db.set(key(id),{p,c,note})
   this.db.event(now,id,'scheduled')
+ }
+ guard(id:string){
+  const item=this.db.get<Guard>('guard/'+id)
+  return item&&!item.cursor.finished&&item.program.until>Date.now()?item:undefined
+ }
+ link(g:Grant,guard:Guard){
+  const id=g.strategy
+  ensure(!this.guard(id)&&this.can(g)&&guard.program.guardOnly&&guard.version===g.version&&guard.target===id,'原策略或信号已变化')
+  this.db.set('guard/'+id,guard)
+  this.db.event(Date.now(),id,'guard-armed')
+ }
+ private scheduled(g:Grant){
+  const run=this.read(g.strategy)
+  if(run)return run
+  const guard=this.guard(g.strategy)
+  if(guard)return {p:{...guard.program,terms:[]},c:{index:0,next:0,finished:true},note:''}
  }
  private can(g:Grant){
   const id=g.strategy,now=Date.now()
@@ -50,13 +67,43 @@ export class Scheduler{
   const id=g.strategy
   ensure(this.can(g),'已暂停')
   this.db.transaction(()=>{
-   this.db.set(key(id),{...run,c:m.state})
+   if(this.read(id))this.db.set(key(id),{...run,c:m.state})
+   if(run.p.kind==='rule'){
+    if(!run.c.gap&&m.state.gap)this.db.event(Date.now(),id,'signal-data-gap')
+    if(run.c.gap&&!m.state.gap||run.c.observed!=null&&(m.state.observed??0)-run.c.observed>60000){
+      this.db.event(Date.now(),id,'signal-resumed')
+      this.notify(id,'行情中断后重新建立判断基准，没有补发中断期间的委托。')
+    }
+    if(m.order&&m.readings){
+     const values=this.db.get<unknown[]>('signals/'+id)??[]
+     this.db.set('signals/'+id,[...values,{at:Date.now(),terms:run.p.terms,values:m.readings}])
+     this.db.event(Date.now(),id,'signal-trigger')
+    }
+   }
    if(m.skipped==='funds'&&(m.state.shortfalls??0)>=3)this.db.set('paused/'+id,true)
+   if(m.guard){
+    const guard=this.guard(id)!
+    this.db.set('guard/'+id,{...guard,cursor:m.guard.state})
+    if(m.guard.fire){
+     const values=this.db.get<unknown[]>('signals/'+id)??[]
+     this.db.set('signals/'+id,[...values.slice(-99),{at:Date.now(),terms:guard.program.terms,values:m.guard.readings}])
+     this.db.event(Date.now(),id,'signal-'+guard.op)
+    }
+    if(m.guard.state.gap&&!guard.cursor.gap)this.db.event(Date.now(),id,'signal-data-gap')
+    if(guard.cursor.gap&&!m.guard.state.gap)this.db.event(Date.now(),id,'signal-resumed')
+   }
    if(m.order||m.tighten||m.exit||m.cancelLevel)this.db.set('inflight/'+id,true)
   })
   try{
+   if(m.guard?.fire){
+    const guard=this.db.get<Guard>('guard/'+id)!,pos=this.broker.position(g)
+    ensure(guard.version===g.version&&guard.target===id&&(guard.op==='pause'||pos.qty.gt(0)&&guard.side===(pos.signed.lt(0)?'sell':'buy')),'目标持仓已变化')
+    await this.broker.manage(id,guard.op,guard.op==='reduce'?guard.pct+'|'+pos.qty.toFixed()+'|'+g.version:undefined)
+    this.changed(id)
+    return true
+   }
    if(m.skipped){
-    this.notify(id,m.skipped==='late'?'迟到超过三十分钟，跳过本次定投':(m.state.shortfalls??0)>=3?'连续三次余额不足，已暂停定投':'余额不足，已跳过本次定投')
+    this.notify(id,m.skipped==='lot'?'本次金额不足一手，已跳过':m.skipped==='late'?'迟到超过三十分钟，跳过本次定投':(m.state.shortfalls??0)>=3?'连续三次余额不足，已暂停定投':'余额不足，已跳过本次定投')
     return true
    }
    if(m.cancelLevel){
@@ -79,11 +126,11 @@ export class Scheduler{
  async next(visited:string[]=[]){
   const now=Date.now()
   for(const [k,q] of this.offered)if(now>=q.until)this.offered.delete(k)
-  const list=this.db.active().filter(g=>!visited.includes(g.strategy)&&this.can(g)&&this.read(g.strategy))
+  const list=this.db.active().filter(g=>!visited.includes(g.strategy)&&this.can(g)&&this.scheduled(g))
   for(let j=0;j<list.length;j++){
    const g=list[this.rotating++%list.length],id=g.strategy
-   const {p,c}=this.read(id)!
-   if(c.next>now||c.finished||p.until<=now||[...this.offered.values()].some(v=>v.t.id===id))continue
+   const {p,c}=this.scheduled(g)!,guard=this.guard(id)
+   if(!guard&&(c.next>now||c.finished||p.until<=now)||[...this.offered.values()].some(v=>v.t.id===id))continue
    if(this.db.get('inflight/'+id)){
     this.db.set('paused/'+id,true)
     this.notify(id,'上次运行中断，请核对后停止策略')
@@ -99,16 +146,36 @@ export class Scheduler{
    ensure(s.tradable&&s.at<=Date.now()&&Date.now()-s.at<=10000&&s.platform===g.platform&&s.market===g.market&&s.account===g.account&&s.symbol===g.symbol&&s.environment===g.environment,'行情不可信')
    if(!this.can(g))continue
    const pos=this.broker.position(g)
-   const t:Tick={id,single:g.single,rev:g.version,program:p,cursor:c,at:now,price:s.price,step:s.step,minimum:s.minimum,tick:s.tick,symbol:g.symbol,
+   const t:Tick={id,market:g.market,platform:g.platform,single:g.single,rev:g.version,program:p,cursor:c,at:now,price:s.price,step:s.step,minimum:s.minimum,tick:s.tick,symbol:g.symbol,
     leverage:g.leverage,stop:g.stop??'',qty:(p.upperGuard?pos.signed:pos.qty).toFixed(),used:pos.cost.add(pos.reserved).toFixed(),side:g.side}
    // OpenD simulation supports regular limits only. The broker verifies the same order terms.
    if(g.platform==='futu')t.limitOnly=true
-   const first=orders.find(r=>r.intent.purpose==='open'&&+r.response.filled>0)
+   if(p.kind==='grid'&&p.targetNet){
+    const funding=g.market==='spot'?'0':await this.funding?.(g)
+    if(funding!=null&&!this.db.get('adjust/'+id)){
+     let net=pos.signed.mul(s.price).plus(funding)
+     for(const {intent:i,response:r} of orders){
+      if(i.purpose==='cancel')continue
+      net=net.add(new D(r.avg).mul(r.filled).mul(i.side==='buy'?-1:1))
+      if(!r.baseFee)net=net.minus(r.fee)
+     }
+     t.net=net.toFixed()
+    }
+   }
+   const first=orders.slice(c.from??0).find(r=>r.intent.purpose==='open'&&+r.response.filled>0)
    if(first)t.first=first.response.avg
-   if(p.resting)t.working=orders.filter(r=>(r.intent.purpose==='open'||r.intent.purpose==='reduce'&&r.intent.orderType==='limit')&&
+   if(p.resting)t.working=orders.slice(c.from??0).filter(r=>(r.intent.purpose==='open'||r.intent.purpose==='reduce'&&r.intent.orderType==='limit')&&
     (p.kind==='dca'||!closed(r.response.state))).map(({intent:i,response:r})=>({side:i.side,level:i.level,price:i.price,qty:i.qty,purpose:i.purpose,state:r.state,filled:r.filled}))
    if(pos.qty.gt(0))t.mean=pos.cost.div(pos.qty).toFixed()
    // Send the decision bit only, never the balance, to the strategy worker.
+   if(guard)t.guard=guard
+   if((p.kind==='rule'||guard)&&pos.qty.gt(0)){
+    t.positionPnl=pos.qty.mul(s.price).sub(pos.cost).mul(pos.signed.lt(0)?-1:1).toFixed()
+    if([...p.terms??[],...guard?.program.terms??[]].some(v=>v.metric==='liquidation_distance')){
+     const price=await this.venue(g)?.liquidationPrice?.(g)
+     if(price&&new D(price).gt(0))t.distance=new D(price).minus(s.price).abs().div(s.price).mul(100).toFixed()
+    }
+   }
    if(p.kind==='recurring'){
     const intent=advance(t).order
     if(intent&&new D(s.available).mul(t.leverage).lt(new D(intent.qty).mul(intent.price)))t.insufficient=true
@@ -139,9 +206,12 @@ export class Scheduler{
   const q=this.offered.get(ref)
   this.offered.delete(ref)
   ensure(q&&q.until>=Date.now(),'已过期')
-  const id=q.t.id,{g}=this.db.getGrant(id),run=this.read(id)
-  ensure(run&&g.version===q.t.rev&&(g.stop??'')===q.t.stop&&isDeepStrictEqual(run.c,q.t.cursor)&&
-   this.db.rows(id).length===q.rowCount&&isDeepStrictEqual(advance(q.t),move),'意图和授权不符')
+  const id=q.t.id,{g}=this.db.getGrant(id),run=this.scheduled(g)
+  if(q.t.program.kind==='rule'&&move.readings!=null)compare(q.t,move.readings,Date.now())
+  if(q.t.guard&&move.guard?.readings!=null)compare(guardTick(q.t),move.guard.readings,Date.now())
+  const checked=q.t.program.kind==='rule'?{...q.t,readings:move.readings}:q.t
+  ensure(run&&isDeepStrictEqual(run.p,q.t.program)&&g.version===q.t.rev&&(g.stop??'')===q.t.stop&&isDeepStrictEqual(run.c,q.t.cursor)&&
+   isDeepStrictEqual(this.guard(id),q.t.guard)&&this.db.rows(id).length===q.rowCount&&isDeepStrictEqual(advance(checked,move.guard?.readings),move),'意图和授权不符')
   this.failures.delete(id)
   if(isDeepStrictEqual(move,{state:run.c}))return true
   return this.perform(g,run,move)

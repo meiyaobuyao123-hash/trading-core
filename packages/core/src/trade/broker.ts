@@ -343,16 +343,41 @@ export class TradeBroker{
   }
   return row.response
  }
+ // Only a confirmed, fully settled take-profit can restart the scheduled program.
+ private afterProfit(g:Grant){
+  if(g.kind!=='dca')return false
+  const key='program/'+g.strategy,run=this.db.get<import('./scheduler.js').Scheduled>(key)
+  if(!run||!run.p.rounds||run.p.rounds<=1)return false
+  const i=run.c.cycle??0,rows=this.db.rows(g.strategy)
+  if(i+1>=run.p.rounds||this.db.ended(g.strategy)||this.db.getGrant(g.strategy).stopped||
+   this.host.time()>=g.expires||this.db.get('paused/'+g.strategy)||rows.some(r=>!closed(r.response.state)||r.response.liquidated||r.intent.purpose==='protect'&&+r.response.filled>0))return false
+  const fills=rows.slice(run.c.from??0).filter(r=>r.intent.purpose!=='cancel'&&+r.response.filled>0)
+  const last=fills.at(-1)
+  if(!last||!this.position(g).qty.eq(0))return false
+  if(g.market==='spot'){
+   if(last.intent.purpose!=='reduce'||last.intent.level!==20001||last.response.state!=='filled'||!number(last.response.filled).eq(last.intent.qty))return false
+  }else if(last.intent.orderType!=='takeProfit')return false
+  this.db.transaction(()=>{
+   const next={...g};delete next.takeProfit
+   ensure(this.db.db.prepare('UPDATE grants SET body=? WHERE id=? AND body=?').run(JSON.stringify(next),g.strategy,JSON.stringify(g)).changes===1,'策略已经变化')
+   this.db.set(key,{...run,c:{index:0,next:this.host.time(),from:rows.length,cycle:i+1}})
+   this.db.event(this.host.time(),g.strategy,'round-complete')
+  })
+  return true
+ }
  private finish(g:Grant){
   const rows=this.db.rows(g.strategy)
   if(!rows.length&&this.db.getGrant(g.strategy).stopped){this.db.end(g.strategy,this.host.time());return}
   if(!rows.length||rows.some(x=>!closed(x.response.state))||!this.position(g).qty.isZero())return
+  if(this.afterProfit(g))return
+  const from=g.kind==='dca'?this.db.get<import('./scheduler.js').Scheduled>('program/'+g.strategy)?.c.from??0:0
+  if(from&&from===rows.length&&!this.db.getGrant(g.strategy).stopped)return
   const rejected=g.kind==='single'&&rows.every(r=>r.intent.purpose==='open'&&r.response.state==='rejected')
   const emptyIoc=g.kind==='single'&&rows.some(r=>r.intent.purpose==='open'&&r.intent.tif==='IOC'&&
     !this.db.get('absent/'+r.id)&&['expired','cancelled'].includes(r.response.state)&&+r.response.filled===0)
   if(emptyIoc&&!this.db.ended(g.strategy))this.host.notify(g.strategy,'本次未成交，单笔委托已结束')
   if(emptyIoc||rejected||this.db.getGrant(g.strategy).stopped||rows.some(x=>x.intent.purpose==='protect'&&+x.response.filled>0)||
-    rows.some(x=>x.intent.purpose==='reduce'&&+x.response.filled>0&&((g.kind!=='grid'&&!resting(g,x.intent))||x.intent.orderType==='takeProfit'))){
+    rows.slice(from).some(x=>x.intent.purpose==='reduce'&&+x.response.filled>0&&((g.kind!=='grid'&&!resting(g,x.intent))||x.intent.orderType==='takeProfit'))){
    this.db.end(g.strategy,this.host.time())
   }
  }
@@ -367,6 +392,12 @@ export class TradeBroker{
   if(!qty.gt(0)||qty.gte(step)||!rows.every(r=>closed(r.response.state))||
     !rows.some(r=>['protect','reduce'].includes(r.intent.purpose)&&number(r.response.filled,true).gt(0)))return false
   if(g.kind==='grid'&&!this.db.getGrant(g.strategy).stopped&&!rows.some(r=>r.intent.purpose==='protect'&&+r.response.filled>0))return true
+  if(g.kind==='dca'&&rows.at(-1)?.intent.level===20001&&rows.at(-1)?.response.state==='filled'&&!this.db.ended(g.strategy)){
+   this.db.set('dust/'+g.strategy,qty.plus(this.db.get<string>('dust/'+g.strategy)??'0').toFixed())
+   this.resetPosition(g,new D(0))
+   this.host.notify(g.strategy,'剩余数量不足一手，记录为零头，不计入下一轮')
+   return true
+  }
   if(!this.db.ended(g.strategy)){
    this.db.set('dust/'+g.strategy,qty.toFixed())
    this.db.end(g.strategy,this.host.time())
@@ -435,6 +466,17 @@ export class TradeBroker{
   if(g.platform==='hyperliquid'&&g.market==='spot'||g.platform==='futu'&&g.environment==='demo'){
    this.db.set('local/'+g.strategy,true);return
   }
+  // DAY orders expire overnight. Leave a pending renewal until the platform
+  // reports an eligible pre-open session. Never send an opening order early.
+  if(g.platform==='futu'&&g.environment==='live'&&!s.tradable&&
+     !open.length&&rows.some(r=>r.intent.purpose==='protect'&&r.response.state==='expired')){
+   const quote=await api.snapshot(g)
+   if(!quote.preOpen&&!quote.tradable){
+    if(!this.db.get('day-renew/'+g.strategy))this.host.notify(g.strategy,'紧急：当日止损已过期，保持 Mac 运行，盘前将尝试续挂，请核对持仓')
+    this.db.set('day-renew/'+g.strategy,true)
+    return
+   }
+  }
   const stopSide=g.upperGuard&&own.signed.lt(0)?'buy':g.side==='buy'?'sell':'buy'
   const stopPrice=g.upperGuard&&stopSide==='buy'?g.upperGuard:g.stop
   if(g.upperGuard){
@@ -465,6 +507,7 @@ export class TradeBroker{
    let r:Receipt
    try{r=await put(qty,attempt,removed.gt(0)?1000:1500)}catch{break}
    if(['pending','filled'].includes(r.state)){
+    if(g.platform==='futu')this.db.set('day-renew/'+g.strategy,false)
     // A failed cleanup must never turn an already protected add into a market exit.
     if(!replace)for(const old of open){
      try{await this.drop(g,old,deadline)}
@@ -506,6 +549,22 @@ export class TradeBroker{
     }
    }
   }
+  if(g.market==='spot'&&g.takeProfit&&!g.stop&&g.kind==='single'){
+   const qty=this.position(g).qty,rows=this.db.rows(g.strategy)
+   if(this.db.getGrant(g.strategy).stopped||rows.some(r=>uncertain(r)))return
+   const s=await this.host.venue(g).snapshot(g)
+   const q=floor(qty,s.step),open=rows.filter(r=>r.intent.orderType==='takeProfit'&&!closed(r.response.state))
+   if(open.length===1&&open[0].intent.price===g.takeProfit&&number(open[0].intent.qty).minus(open[0].response.filled).eq(q))return
+   for(const old of open)await this.drop(g,old,this.host.time()+5000)
+   if(!this.position(g).qty.eq(qty)||q.eq(0)||q.times(g.takeProfit).lt(s.minimum))return
+   const reply=await this.send({strategy:g.strategy,version:g.version,symbol:g.symbol,purpose:'reduce',orderType:'takeProfit',tif:'GTC',
+    price:g.takeProfit,qty:q.toFixed(),side:'sell',round:this.db.rows(g.strategy).length,level:1,attempt:0},false)
+   if(!['filled','pending','partial'].includes(reply.state)){
+    this.db.set('paused/'+g.strategy,true)
+    this.host.notify(g.strategy,'止盈限价单未确认，请核对平台挂单和持仓')
+   }
+   return
+  }
   if(g.market!=='perp'||!g.takeProfit||g.platform==='okx'&&g.kind!=='dca')return
   const position=this.position(g)
   const open=this.db.rows(g.strategy).filter(r=>r.intent.orderType==='takeProfit'&&!closed(r.response.state))
@@ -517,7 +576,7 @@ export class TradeBroker{
   await this.send({strategy:g.strategy,version:g.version,symbol:g.symbol,purpose:'reduce',orderType:'takeProfit',tif:'GTC',
    price:g.takeProfit,qty:position.qty.toFixed(),side:g.side==='buy'?'sell':'buy',round:this.db.rows(g.strategy).length,level:1,attempt:0},false)
  }
- async manage(id:string,op:'close'|'cancel'|'stop'|'changeStop'|'pause'|'retry'|'adopt',value?:string){
+ async manage(id:string,op:'reduce'|'close'|'cancel'|'stop'|'changeStop'|'pause'|'retry'|'adopt',value?:string){
   const {g}=this.db.getGrant(id)
   if(op==='stop'||op==='close')this.db.stop(id)
   if(op==='pause')this.db.set('paused/'+id,true)
@@ -566,6 +625,35 @@ export class TradeBroker{
      return true
     }
     return this.adopt(g,value)
+   }
+   if(op==='reduce'){
+    ensure((['perp','spot'].includes(g.market)||g.platform==='futu')&&!this.db.get('review/'+exposure(g))&&!this.db.get('inflight/'+id),'请先核对策略和持仓')
+    const [v,base,rev,...rest]=(value??'').split('|')
+    const pct=number(v)
+    ensure(!rest.length&&pct.lt(100)&&pct.gt(0)&&String(g.version)===rev,'减仓比例或策略版本错误')
+    const venue=this.host.venue(g),s=await venue.snapshot(g),position=this.position(g)
+    ensure(position.qty.eq(number(base))&&!this.db.rows(id).some(uncertain),'持仓或订单已变化，请重新确认')
+    const qty=floor(position.qty.mul(pct).div(100),s.step)
+    ensure(qty.mul(s.price).gte(s.minimum)&&qty.gt(0),'本次减仓不足最小金额')
+    ensure(position.qty.minus(qty).mul(s.price).gte(s.minimum),'剩余不足最小金额，请选择全部平仓')
+    ensure(number(await venue.position(this.oriented(g)),true).gte(position.qty),'平台数量有变，请核对')
+    // Prevent a grid from buying back the same level immediately after a user reduction.
+    this.db.set('paused/'+id,true)
+    await this.cancelOpening(g)
+    try{
+     for(const row of this.db.rows(id).filter(x=>x.intent.purpose==='reduce'&&!closed(x.response.state)))await this.drop(g,row,this.host.time()+5000)
+     ensure(this.position(g).qty.eq(position.qty)&&!this.db.rows(id).some(uncertain),'持仓已变化，请重新确认')
+     const intent:Intent={strategy:id,version:g.version,symbol:g.symbol,side:position.signed.lt(0)?'buy':'sell',
+      purpose:'reduce',orderType:g.platform==='futu'?'limit':'market',tif:g.platform==='futu'?'GTC':'IOC',level:0,round:this.db.rows(id).length,attempt:0,
+      price:number(s.price).div(s.tick).round().mul(s.tick).toFixed(),qty:qty.toFixed()}
+     const answer=await this.send(intent)
+     ensure(answer.state==='filled'&&qty.eq(answer.filled),'减仓未全部成交，请核对持仓')
+    }finally{
+     await this.protect(g)
+     if(!this.db.rows(id).some(uncertain))await this.targets(g)
+    }
+    this.db.event(this.host.time(),id,'user-reduced')
+    return true
    }
    if(op==='changeStop'){
     ensure(!g.upperGuard,'双向网格不能单独更改一侧止损，请停止后重新确认')
@@ -967,9 +1055,10 @@ export class TradeBroker{
    this.db.set('mismatch/'+id,null)
    if(!this.db.get('local/'+id))await this.protect(g)
    await this.targets(g)
-   if(g.kind==='dca'&&this.position(g).qty.isZero()&&this.db.rows(id).some(r=>r.intent.orderType==='takeProfit'&&+r.response.filled>0)){
-    this.db.stop(id)
+   if(g.kind==='dca'&&this.position(g).qty.isZero()&&this.db.rows(id).slice(this.db.get<import('./scheduler.js').Scheduled>('program/'+id)?.c.from??0).some(r=>r.intent.orderType==='takeProfit'&&+r.response.filled>0)){
     await this.cancelOpening(g)
+    if(this.afterProfit(g)){this.db.set(key,false);return true}
+    this.db.stop(id)
     this.finish(g)
     return this.db.ended(id)
    }

@@ -80,7 +80,7 @@ export class Strategy{
     const checked=tick?validate(kind,raw,lines,tick,chosen,executionPlatform):parameters;
     checked.sources.source=sourceChoice;
     if(!tick&&!parameters.missing.length&&chosen==='binance')checked.warnings.push('当前网络无法访问或该平台没有此标的，请检查来源。');
-    if(tick&&chosen==='binance'&&kind!=='alert')checked.warnings.push('仅模拟，费率沿用默认估算值。不可用此来源实盘执行。');
+    if(tick&&chosen==='binance'&&kind!=='alert'&&!executionPlatform)checked.warnings.push('模拟盘费率沿用默认估算值。');
     const state=checked.missing.length?'缺少信息':tick?'待确认':'行情中断';
     const clean={...checked.fields};
     for(const field of Object.keys(checked.sources))if(checked.sources[field]==='默认值')delete clean[field];
@@ -89,7 +89,7 @@ export class Strategy{
     if(expiry&&!alert)checked.warnings.push(expiry);
     if(alert&&tick&&current(checked.fields,tick))checked.warnings.push('条件已经满足。默认等下一次，也可以选择现在就提醒。');
     const item={...(executionPlatform?{executionPlatform}:{}),journal:this.journal.linked(session,checked.fields),...checked,...(old?.replaces?{replaces:old.replaces,previousRev:old.previousRev}:{}),id:old?.id??randomUUID(),session,kind,rev:(old?.rev??0)+1,raw:clean,state,
-      changed:Date.now(),next:checked.question??(tick&&stock&&executionPlatform==='futu'?'请核对富途草稿，未开通前不能提交':tick?alert?'请用户在卡片上确认后开始盯盘':'请用户核对后在卡片上确认启动模拟盘':'等行情恢复，用户刷新预估')};
+      changed:Date.now(),next:checked.question??(tick&&stock&&executionPlatform==='futu'?'请核对富途连接和确认卡':tick?alert?'请用户在卡片上确认后开始盯盘':'请用户核对后在卡片上选择环境并确认':'等行情恢复，用户刷新预估')};
     this.paper.warning(item);
     this.book.tx(()=>this.book.save(item));
     return this.response(item);
@@ -109,7 +109,7 @@ export class Strategy{
       if(name==='draft_fund_subscribe'||name==='draft_fund_redeem'){
         const draft=fundDraft(name,a,lines)
         const fields={symbol:draft.fundCode,amount:draft.amount,unit:draft.unit,action:draft.action,source:'同花顺基金',market:'fund'}
-        const row={id:draft.draftId,fields,kind:'fund',session,changed:Date.now(),rev:1,state:'待确认',executionPlatform:'fund',next:'完成代码复查后开放，当前仅保留草稿。'}
+        const row={id:draft.draftId,fields,kind:'fund',session,changed:Date.now(),rev:1,state:'待确认',executionPlatform:'fund',next:'请在同花顺基金确认卡核对后提交。'}
         this.book.tx(()=>this.book.save(row))
         return this.response({...row,...draft})
       }
@@ -154,7 +154,17 @@ export class Strategy{
     this.access?.require('create')
     const d=this.book.get(id),f=d.fields
     const kind=d.kind==='order'?f.kind:d.kind
-    const schedule=kind!=='single'?compile(kind,f,Date.now()):undefined
+    const exit=kind==='single'&&['sell','close'].includes(f.action)||kind==='rule'&&['reduce','close','pause_strategy'].includes(f.action)
+    const schedule=kind!=='single'?compile(kind,exit?{...f,action:'open',amount:1}:f,Date.now()):undefined
+    if(exit){
+     ensure(liveDraft(d)&&d.rev===rev&&Date.now()-d.changed<86400000&&!d.missing?.length&&!d.replaces&&
+      ['spot','perp'].includes(f.market)&&(!f.orderType||f.orderType==='market'),'请核对原策略，减仓仅支持市价')
+     const pct=kind==='single'?f.closePct:f.action==='reduce'?f.reducePct:100
+     ensure(Number.isFinite(pct)&&pct>0&&pct<=100,'请指定减仓百分比')
+     return {draft:id,rev,market:f.market,symbol:f.symbol,action:f.action==='pause_strategy'?'pause':pct===100?'close':'reduce',pct,
+      ...(f.strategyId?{target:f.strategyId}:{}),...(schedule?{schedule:{...schedule,guardOnly:true as const}}:{}),
+      ...(d.executionPlatform?{executionPlatform:d.executionPlatform}:{})}
+    }
     const trail=kind==='trailing'
     const action=kind==='single'||kind==='twap'?f.action:f.market==='spot'?'buy':f.direction==='short'?'open_short':'open_long'
     ensure(liveDraft(d)&&d.rev===rev&&Date.now()-d.changed<86400000&&!d.missing?.length&&
@@ -178,6 +188,11 @@ export class Strategy{
   }
   async issueTrade(id:string,rev:number,proposal:import('../trade/types.js').Intent,chosen?:number){
     const d=this.tradeDraft(id,rev,chosen),row=this.book.get(id)
+    if('pct' in d&&!d.schedule){
+      const arm=proposal as unknown as {arm:string;strategy:string;version:number;symbol:string}
+      ensure(arm.arm===d.action&&arm.strategy===id&&arm.version===rev&&arm.symbol===d.symbol,'减仓委托与草稿不符')
+      row.state='平台委托待核对';row.rev++;row.next='请在策略中核对平台状态';this.book.tx(()=>this.book.save(row));return proposal
+    }
     if(d.schedule){
       const plan=proposal as unknown as {arm:string;strategy:string;version:number;symbol:string}
       ensure(plan.arm===d.schedule.kind&&plan.strategy===id&&plan.version===rev&&plan.symbol===d.symbol,'策略确认单不匹配')
@@ -185,7 +200,7 @@ export class Strategy{
       this.book.tx(()=>this.book.save(row))
       return proposal
     }
-    ensure(proposal.symbol===d.symbol&&proposal.strategy===id&&proposal.version===rev&&proposal.purpose==='open'&&
+    ensure('orderType' in d&&proposal.symbol===d.symbol&&proposal.strategy===id&&proposal.version===rev&&proposal.purpose==='open'&&
      proposal.orderType===d.orderType&&proposal.side===(d.action==='open_short'?'sell':'buy'),'策略与草稿不匹配')
     const {LivePort}=await import('./ports.js')
     let sent
@@ -271,7 +286,7 @@ export class Strategy{
     const d=this.book.get(id);
     ensure(liveDraft(d)&&d.rev===rev&&Date.now()-d.changed<86400000,'草稿已更新或失效，请重新核对');
     if(op==='discard')return this.discard(d);
-    ensure(d.kind!=='fund','基金提交将在完成代码复查后开放')
+    ensure(d.kind!=='fund','请到同花顺基金确认卡复查协议并逐笔确认')
     if(op==='confirm'&&d.executionPlatform==='futu')throw Error('请选择已开通的富途交易账户');
     ensure(!this.access||this.access.permitsSource(d.fields),'该行情模块未开通');
     if(['toggleSource','selectOKX','selectHL','selectBinance'].includes(op)){

@@ -1,17 +1,18 @@
 // Deterministic part of platform strategies. No transport, storage, clock or account access.
+import {clause,compare,type Clause,type Reading} from './signal.js'
 import D from 'decimal.js'
 import {ensure} from '../market/metrics.js'
 import type {Intent} from '../trade/types.js'
 type Fields=Record<string,any>
 import {lattice,nearest,restingMove,type Working} from './resting.js'
-export type Program={local?:true;upperGuard?:string;resting?:boolean;kind:'grid'|'recurring'|'dca'|'twap'|'trailing'|'rule';size:string;total:string;cap:string;count:number;until:number;
+export type Program={guardOnly?:true;rounds?:number;targetNet?:string;local?:true;upperGuard?:string;resting?:boolean;kind:'grid'|'recurring'|'dca'|'twap'|'trailing'|'rule';size:string;total:string;cap:string;count:number;until:number;
  interval?:number;calendar?:{time:string;weekday?:number;monthDay?:number};maximum?:string;
  low?:string;high?:string;geo?:boolean;take?:number;step?:number;firstSize?:string;
- trail?:number;distance?:number;activation?:number;terms?:{above?:boolean;price?:number;time?:number}[];any?:boolean}
-export type Cursor={origin?:number;shortfalls?:number;index:number;next:number;lastPrice?:string;best?:string;latched?:boolean;level?:number;finished?:boolean}
-export type Tick={single?:string;working?:Working[];insufficient?:true;id:string;rev:number;limitOnly?:true;symbol:string;program:Program;cursor:Cursor;at:number;side:'buy'|'sell';
+ trail?:number;distance?:number;activation?:number;terms?:Clause[];any?:boolean}
+export type Cursor={gap?:boolean;observed?:number;cycle?:number;from?:number;origin?:number;shortfalls?:number;index:number;next:number;lastPrice?:string;best?:string;latched?:boolean;level?:number;finished?:boolean}
+export type Tick={guard?:Guard;platform?:string;market?:string;positionPnl?:string;distance?:string;readings?:Reading[]|null;net?:string;single?:string;working?:Working[];insufficient?:true;id:string;rev:number;limitOnly?:true;symbol:string;program:Program;cursor:Cursor;at:number;side:'buy'|'sell';
  price:string;step:string;tick:string;minimum:string;qty:string;stop:string;first?:string;mean?:string;leverage:number;used:string}
-export type Move={cancelLevel?:number;skipped?:'late'|'funds';state:Cursor;order?:Intent;tighten?:string;exit?:boolean}
+export type Move={guardHit?:true;guard?:{state:Cursor;readings:Reading[]|null;fire:boolean};readings?:Reading[]|null;cancelLevel?:number;skipped?:'late'|'funds'|'lot';state:Cursor;order?:Intent;tighten?:string;exit?:boolean}
 const positive=(n:number)=>{ensure(Number.isFinite(n)&&n>0,'需要明确的正数');return new D(n)}
 const count=(n:number,max:number)=>{ensure(Number.isInteger(n)&&n>=1&&n<=max,'次数超出允许范围');return n}
 const text=(n:D)=>n.toDP(14,D.ROUND_DOWN).toFixed()
@@ -37,16 +38,16 @@ export function compile(kind:string,f:Fields,now:number):Program {
   return {...p('twap',total.div(n),n,total),interval:Math.ceil(m*60000/n),until:Math.min(until,now+m*60000)}
  }
  case 'dca':{
-  ensure((f.rounds??1)===1,'平台模拟一次确认只执行一轮')
+  const rounds=count(f.rounds??1,10)
   const first=positive(f.firstAmount),add=positive(f.addAmount??f.firstAmount),n=count(f.maxAdds,20)
   ensure(positive(f.stepPct).mul(n).lt(100)&&positive(f.takeProfitPct).lt(100),'补仓或止盈比例无效')
-  return {...p('dca',add,n+1,first.add(add.mul(n)),D.max(first,add)),firstSize:text(first),step:f.stepPct,take:f.takeProfitPct}
+  return {...p('dca',add,n+1,first.add(add.mul(n)),D.max(first,add)),rounds,firstSize:text(first),step:f.stepPct,take:f.takeProfitPct}
  }
  case 'grid':{
   const lo=positive(f.lower),hi=positive(f.upper),n=count(f.grids,200),total=positive(f.amount)
-  ensure(hi.gt(lo)&&n>1&&['short','long','neutral'].includes(f.direction)&&!f.takeProfitAmount,'网格参数无效或设置了额外止盈金额')
+  ensure(hi.gt(lo)&&n>1&&['short','long','neutral'].includes(f.direction) ,'网格参数无效')
   if(f.direction==='neutral')ensure(f.market!=='spot'&&positive(f.lowerStop).lt(lo)&&positive(f.upperStop).gt(hi),'中性网格需要下限外和上限外两个止损价')
-  return {...p('grid',total.div(n),n,total),low:lo.toFixed(),high:hi.toFixed(),...(f.direction==='neutral'?{upperGuard:text(positive(f.upperStop))}:{}),geo:f.spacing==='geometric'}
+  return {...p('grid',total.div(n),n,total),...(f.takeProfitAmount!=null?{targetNet:positive(f.takeProfitAmount).toFixed()}:{}),low:lo.toFixed(),high:hi.toFixed(),...(f.direction==='neutral'?{upperGuard:text(positive(f.upperStop))}:{}),geo:f.spacing==='geometric'}
  }
  case 'trailing':{
   ensure(!!f.trailDiff!==!!f.trailPct,'请指定一种回撤条件')
@@ -56,12 +57,8 @@ export function compile(kind:string,f:Fields,now:number):Program {
   return {...p('trailing',new D(1),1),...(f.trailDiff?{distance:f.trailDiff}:{trail:f.trailPct}),...(f.activationPrice?{activation:f.activationPrice}:{})}
  }
  case 'rule':{
-  ensure(f.action==='open'&&Array.isArray(f.conditions)&&f.conditions.length>0&&f.conditions.length<=6,'仅限本标的条件开仓')
-  const terms=f.conditions.map((c:Fields)=>{
-   if(c.metric==='time'){const time=Date.parse(c.time);ensure(Number.isFinite(time),'时间无效');return {time}}
-   ensure(c.metric==='price'&&(!c.symbol||c.symbol===f.symbol)&&(!c.market||c.market===f.market)&&!c.source&&['above','below'].includes(c.compare),'平台条件仅支持本标的价格和时间')
-   positive(c.value);return {price:c.value,above:c.compare==='above'}
-  })
+  ensure(f.action==='open'&&Array.isArray(f.conditions)&&f.conditions.length>0&&f.conditions.length<=3,'需要一到三个条件')
+  const terms=f.conditions.map((c:Fields)=>clause(c,f))
   return {...p('rule',positive(f.amount),count(f.times??1,20)),terms,any:f.join==='any'}
  }
  default:throw Error('策略暂不支持')
@@ -77,10 +74,23 @@ export function calendarAfter(p:Program,at:number){
  }
  throw Error('无法计算下一次日期')
 }
-export function advance(t:Tick):Move{
+export type Guard={target:string;version:number;side:'buy'|'sell';op:'reduce'|'close'|'pause';pct:number;id:string;program:Program;cursor:Cursor}
+export function guardTick(t:Tick):Tick{
+ const {program,cursor}=t.guard!
+ const {guard,readings,...base}=t
+ return {...base,program,cursor}
+}
+export function advance(t:Tick,second?:Reading[]|null):Move{
+ if(!t.guard)return primary(t)
+ const g=guardTick(t),result=primary({...g,readings:second??null})
+ const fire=result.guardHit===true
+ return {...(fire?{state:t.cursor}:primary(t)),guard:{state:result.state,readings:second??null,fire}}
+}
+function primary(t:Tick):Move{
  const p=t.program,c={...t.cursor},now=t.at,px=new D(t.price),long=t.side==='buy',sign=long?1:-1
  const state={state:c}
  if(c.finished||p.until<=now||c.next>now)return state
+ if(p.kind==='grid'&&p.targetNet&&t.net!=null&&new D(t.net).gte(p.targetNet))return {state:{...c,finished:true},exit:true}
  if(p.resting&&['grid','dca'].includes(p.kind))return restingMove(t)
  const qty=new D(t.qty)
  if(p.local&&p.kind==='grid'){
@@ -119,13 +129,30 @@ export function advance(t:Tick):Move{
   return {...state,tighten:stop.toFixed()}
  }
  if(p.kind==='dca'){
-  if(qty.gt(0)&&t.mean&&px.div(t.mean).sub(1).mul(100*sign).gte(p.take!))return {state:{...c,finished:true},exit:true}
+  // Spot cannot reserve the same coins for independent exit orders. An IOC
+  // sale uses the existing guarded reduce path; only its settled fill can rearm.
+  if(t.market==='spot'&&(p.rounds??1)>1&&qty.gt(0)&&t.mean&&px.div(t.mean).minus(1).times(100).gte(p.take!)){
+   const sell=qty.div(t.step).floor().mul(t.step)
+   const price=px.mul('0.995').div(t.tick).floor().mul(t.tick)
+   if(sell.lte(0)||sell.times(price).lt(t.minimum))return state
+   return {...state,order:{strategy:t.id,version:t.rev,symbol:t.symbol,side:'sell',purpose:'reduce',round:(c.cycle??0)*100000+c.index++,level:20001,attempt:0,orderType:'limit',tif:'IOC',qty:sell.toFixed(),price:price.toFixed()}}
+  }
+  if((p.rounds??1)===1&&qty.gt(0)&&t.mean&&px.div(t.mean).sub(1).mul(100*sign).gte(p.take!))return {state:{...c,finished:true},exit:true}
   if(c.index>=p.count||c.index>0&&(!t.first||px.div(t.first).sub(1).mul(-100*sign).lt(p.step!*c.index)))return state
  }else if(p.kind==='rule'){
-  const hits=p.terms!.map(v=>v.time!=null?now>=v.time:v.above?px.gte(v.price!):px.lte(v.price!))
-  const hit=p.any?hits.some(Boolean):hits.every(Boolean)
-  const prior=c.latched;c.latched=hit
-  if(!hit||prior||c.index>=p.count)return state
+  const extra=p.terms!.some(v=>v.metric)
+  if(extra&&t.readings===undefined||t.readings===null)return {state:{...c,gap:true},readings:null}
+  const values=t.readings??p.terms!.map(v=>({at:now,value:v.time!=null?String(now):t.price}))
+  const hit=compare(t,values,Math.max(now,...values.map(r=>r.at)))
+  const prior=c.latched,recover=c.gap||c.observed!=null&&now-c.observed>60000
+  c.observed=now;delete c.gap;c.latched=hit
+  if(t.readings)Object.assign(state,{readings:t.readings})
+  if(!hit||prior||recover||c.index>=p.count)return state
+  if(p.guardOnly){
+   c.index++;c.finished=c.index>=p.count
+   // This decision is internal to advance(). No order leaves the worker for a guard.
+   return {...state,guardHit:true}
+  }
  }else if(p.kind==='grid'){
   const low=new D(p.low!),high=new D(p.high!)
   if(px.lt(low)||px.gt(high))return state
@@ -149,8 +176,9 @@ export function advance(t:Tick):Move{
  const size=new D(c.index===0&&p.firstSize?p.firstSize:p.size).mul(t.leverage)
  const cap=new D(p.total).mul(t.leverage).sub(t.used)
  const units=(action==='open'?D.min(cap,size).div(price):D.min(qty,size.div(price))).div(t.step).floor().mul(t.step)
+ if(units.lte(0)&&t.limitOnly&&p.kind==='recurring')return {...state,skipped:'lot'}
  if(units.lte(0)||units.mul(price).lt(t.minimum))return state
- const order:Intent={strategy:t.id,version:t.rev,symbol:t.symbol,side:buy?'buy':'sell',purpose:action,round:c.index,attempt:0,level,
+ const order:Intent={strategy:t.id,version:t.rev,symbol:t.symbol,side:buy?'buy':'sell',purpose:action,round:(c.cycle??0)*100000+c.index,attempt:0,level,
   orderType:t.limitOnly||p.local?'limit':'market',tif:t.limitOnly?'GTC':'IOC',qty:units.toFixed(),price:price.toFixed()}
  if(p.kind==='recurring'){
   if(t.insufficient){
@@ -161,5 +189,5 @@ export function advance(t:Tick):Move{
  }
  c.index++
  if((p.kind==='recurring'||p.kind==='twap'||p.kind==='rule')&&c.index>=p.count)c.finished=true
- return {state:c,order}
+ return {...state,order}
 }

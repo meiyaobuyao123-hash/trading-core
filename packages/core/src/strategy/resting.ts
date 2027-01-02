@@ -37,7 +37,7 @@ export function restingMove(t:Tick):Move{
  const state={...c},buy=side==='buy'
  const send=(purpose:'open'|'reduce',price:Decimal,qty:Decimal,level:number,market=false):Move=>{
   ensure(qty.gt(0)&&qty.mul(price).gte(t.minimum),'该档委托低于平台最小金额')
-  const order:Intent={strategy:t.id,version:t.rev,symbol:t.symbol,level,round:c.index,attempt:0,price:price.toFixed(),qty:qty.toFixed(),
+  const order:Intent={strategy:t.id,version:t.rev,symbol:t.symbol,level,round:(c.cycle??0)*100000+c.index,attempt:0,price:price.toFixed(),qty:qty.toFixed(),
    side:purpose==='open'?side:buy?'sell':'buy',purpose,orderType:market?'market':'limit',tif:market?'IOC':'GTC'}
   return {state:{...state,index:c.index+1},order}
  }

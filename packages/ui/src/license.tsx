@@ -46,7 +46,8 @@ export function LicensePanel({call,header=false,web=false}:{call:LicenseClient;h
 
 }
 
-export function UpdatePanel({call,strategy}:{call:LicenseClient;strategy?:import('./strategy.js').StrategyControl}){
+export function UpdatePanel({call,strategy,trade}:{trade?:import('./trade.js').TradeClient;call:LicenseClient;strategy?:import('./strategy.js').StrategyControl}){
+ const [held,positions]=useState<any[]>([])
  const [notice,note]=useState(''),[busy,lock]=useState(false),[release,offer]=useState<Release>(),[install,ready]=useState(false),[rows,show]=useState<string[]>([])
  async function check(){
   lock(true);offer(undefined);ready(false)
@@ -59,11 +60,25 @@ export function UpdatePanel({call,strategy}:{call:LicenseClient;strategy?:import
    offer(r);note(r?'':'当前已是最新版本')
   }catch{note('检查更新失败，请核对网络和授权。')}finally{lock(false)}
  }
- async function update(){
+ const localRisk=(s:any)=>s.state!=='已结束'&&Number(s.quantity)>0&&(s.local||!s.protections)
+ const summary=(s:any)=>[s.id,s.version,s.state,s.quantity,s.protections,s.stop,s.local]
+ async function update(closeFirst=false){
   if(!release)return
   lock(true)
   try{
    if(install){
+    if(trade){
+     const current=(await trade('history')).strategies.filter((s:any)=>!['已结束'].includes(s.state))
+     if(JSON.stringify(current.map(summary))!==JSON.stringify(held.map(summary))){
+      positions(current);note('交易状态有变化，请核对后重新选择。');return
+     }
+     if(closeFirst){
+      for(const s of current.filter(localRisk)){
+       await trade('manage',{op:'close',strategy:s.id,platform:s.platform,environment:s.environment})
+      }
+      if((await trade('history')).strategies.some(localRisk)){note('仍有本机保护的持仓，请核对后再更新。');return}
+     }
+    }
     await call('installUpdate',release.version);note('正在退出，更新程序将接管安装。');return
    }
    note('正在下载并验证更新，当前策略继续运行。')
@@ -71,6 +86,7 @@ export function UpdatePanel({call,strategy}:{call:LicenseClient;strategy?:import
    if(!got||got.sha!==release.sha||got.version!==release.version)throw Error()
    const running=await strategy?.({op:'list'})
    if(!Array.isArray(running?.items))throw Error()
+   if(trade)positions((await trade('history')).strategies.filter((s:any)=>s.state!=='已结束'))
    show(running.items.filter((r:any)=>['运行中','等待触发'].includes(r.state)).map((r:any)=>[r.fields?.symbol,r.kind].join(' ')))
    note('更新期间本机触发、移动止损、定投和本机止损会暂停。请先确认平台已保护持仓，更新后系统可能再次询问交易凭证权限。')
    ready(true)
@@ -78,9 +94,11 @@ export function UpdatePanel({call,strategy}:{call:LicenseClient;strategy?:import
  }
  return <section className="c7 block34"><button className="b7 o" disabled={busy} onClick={()=>void check()}>检查更新</button>
  {release&&<><h3>{release.version} {release.security?'必须更新':'可用更新'}</h3><p>{release.notes} · {Math.ceil(release.size/1048576)} MB</p>
+ {install&&held.map(s=><p key={s.id}>{s.environment==='live'?'实盘':'平台模拟'} · {s.platform} · {s.symbol}　{s.quantity} · {s.state} · {localRisk(s)?'更新期间没有平台止损保护':s.protections?'已有平台保护':'本机触发暂停'}</p>)}
+ {install&&held.some(localRisk)&&<div className="nt w">以下操作只平掉上面标出的无平台止损持仓，实盘会真实成交。<button className="b7 d" disabled={busy} onClick={()=>void update(true)}>平仓后更新</button></div>}
  {install&&<p>运行中　{rows.join('、')||'无'}</p>}
- <div className="fx" style={{gap:10}}><button className="b7 p" disabled={busy} onClick={()=>void update()}>{install?'确认暂停并安装':'下载更新'}</button>
- <button className="b7 o" disabled={busy} onClick={()=>{offer(undefined);note('')}}>稍后</button>
+ <div className="fx" style={{gap:10}}><button className="b7 p" disabled={busy} onClick={()=>void update()}>{install?held.some(localRisk)?'继续更新':'确认暂停并安装':'下载更新'}</button>
+ <button className="b7 o" disabled={busy} onClick={()=>{offer(undefined);note('')}}>{install?'取消':'稍后'}</button>
  {!release.security&&<button className="b7 o" disabled={busy} onClick={()=>{localStorage.setItem('skip-update',release.version);offer(undefined);note('已跳过该版本')}}>跳过此版</button>}</div></>}
  <p role="status">{notice}</p></section>
 }

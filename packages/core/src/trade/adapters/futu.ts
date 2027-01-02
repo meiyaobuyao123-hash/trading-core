@@ -26,15 +26,15 @@ import {verifiedLocalDemo,type OrderStream} from './opend-orders.js'
 export type OpenD={
  localStream?:OrderStream;
  encrypted:boolean;plainRefused:boolean;unlocked:boolean;live:boolean;account:string;market:'HK'|'US';lot:number;
- instrument:'equity'|'etf';regular():boolean;packet():{connID:string;serialNo:number}
- rpc(code:2202|2205|2201,request:object,signal:AbortSignal):Promise<{retType:number;s2c?:any;errCode?:number}>
+ instrument:'equity'|'etf';regular():boolean;preOpen?():boolean;packet():{connID:string;serialNo:number}
+ rpc(code:2202|2205|2201,request:object,signal:AbortSignal):Promise<{retType:number;s2c?:any;errCode?:number;retMsg?:string}>
 }
 export class FillReversed extends Error{}
 export class Futu implements Venue{
  private header
  constructor(private ctx:Context,private d:OpenD){
   if(d.localStream){
-   ensure(!d.encrypted&&verifiedLocalDemo(d.localStream)&&(!d.live||d.localStream.allows(1,d.account,d.market==='HK'?1:2)),'仅支持本机富途模拟账户')
+   ensure(!d.encrypted&&verifiedLocalDemo(d.localStream)&&(!d.live||d.localStream.allows(1,d.account,d.market==='HK'?1:2)),'请确认 OpenD 只在本机监听、连接未加密，且选定账户有相应市场权限')
    const stream=d.localStream
    this.d={...d,packet:()=>stream.packet(),rpc:stream.rpc.bind(stream)}
   }else ensure(d.encrypted&&(!d.live||d.plainRefused),'未能确认加密连接')
@@ -79,12 +79,17 @@ export class Futu implements Venue{
    const r=await this.d.rpc(2205,{...base,orderID:t.response.external,modifyOrderOp:2,forAll:false},signal)
    ensure(r.retType===0,'请在平台确认委托状态')
   }else{
-   ensure(this.d.regular()&&number(i.qty).mod(this.d.lot).eq(0),'非盘中或数量不符合整手要求')
+   ensure((this.d.regular()||i.purpose==='protect'&&this.d.live&&this.d.preOpen?.())&&number(i.qty).mod(this.d.lot).eq(0),'非盘中或数量不符合整手要求')
    const sl=i.purpose==='protect'
    ensure(!sl||this.d.live,'模拟账户使用本机保护')
-   const r=await this.d.rpc(2202,{...base,trdSide:i.side==='buy'?1:2,code:g.symbol.split('.')[1],qty:+i.qty,
-    orderType:sl?10:1,price:+i.price,...(sl?{auxPrice:+i.price}:{}),timeInForce:sl?1:0,
+   const submit=(timeInForce:number,retry=false)=>this.d.rpc(2202,{...base,...(retry?{packetID:this.d.packet()}:{}),trdSide:i.side==='buy'?1:2,code:g.symbol.split('.')[1],qty:+i.qty,
+    orderType:sl?10:1,price:+i.price,...(sl?{auxPrice:+i.price}:{}),timeInForce,
     adjustPrice:true,adjustSideAndLimit:i.side==='buy'?-0.01:0.01,remark:row.id,fillOutsideRTH:false},signal)
+   let r=await submit(sl?1:0)
+   // Retry with DAY only after an explicit unsupported TIF. No retry on timeout or lock.
+   if(sl&&r.retType!==0&&/((GTC|撤单前有效|有效期).{0,20}(不支持|not supported)|不支持.{0,10}撤单前有效)/i.test(String(r.retMsg))){
+    r=await submit(0,true)
+   }
    if(r.retType!==0)return {...initial('rejected'),reason:this.d.live?'auth':'rule'}
   }
   return await this.lookup(g,row)??initial('unknown')

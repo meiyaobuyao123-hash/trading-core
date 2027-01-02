@@ -68,7 +68,7 @@ import {ensure} from '../../market/metrics.js'
 import quoteCodec from '../../../../../.build/readonly/codec.cjs'
 const rpc={1004:'KeepAlive',2001:'Trd_GetAccList',2101:'Trd_GetFunds',2102:'Trd_GetPositionList',3203:'Qot_GetSecuritySnapshot',3223:'Qot_GetMarketState',2201:'Trd_GetOrderList',2202:'Trd_PlaceOrder',2205:'Trd_ModifyOrder'} as const
 type Op=keyof typeof rpc
-type Reply={retType:number;s2c?:any;errCode?:number}
+type Reply={retType:number;s2c?:any;errCode?:number;retMsg?:string}
 type Pending={op:Op;fail:(err:Error)=>void;done:(r:Reply)=>void}
 const max=8*1024*1024
 
@@ -129,7 +129,7 @@ export class OrderStream{
   const regular=[3,5].includes(m.marketState)&&!q.isSuspend
   const pos=positions.s2c?.positionList?.filter((x:any)=>x.code===code)
   ensure(Array.isArray(pos)&&pos.length<=1&&Number.isFinite(balance.s2c?.funds?.cash)&&q.priceSpread>0&&q.lotSize>0&&Number.isInteger(q.lotSize))
-  return {regular,lot:q.lotSize,step:q.priceSpread,at:Number(q.updateTimestamp)*1000,bid:q.bidPrice,ask:q.askPrice,price:q.curPrice,type:q.type,cash:balance.s2c.funds.cash,qty:pos[0]?.qty??0,canSell:pos[0]?.canSellQty??0}
+  return {regular,preOpen:!q.isSuspend&&([1,2].includes(m.marketState)||header.trdMarket===2&&m.marketState===8),lot:q.lotSize,step:q.priceSpread,at:Number(q.updateTimestamp)*1000,bid:q.bidPrice,ask:q.askPrice,price:q.curPrice,type:q.type,cash:balance.s2c.funds.cash,qty:pos[0]?.qty??0,canSell:pos[0]?.canSellQty??0}
  }
  constructor(private peer:Socket,private conn:string,private key:Buffer,private iv:Buffer){
   ensure(peer.remoteAddress==='127.0.0.1'&&/^\d+$/.test(conn)&&key.length===iv.length&&[0,16].includes(key.length))

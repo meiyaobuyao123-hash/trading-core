@@ -609,7 +609,7 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
             {section==='授权'&&options.authorization&&<LicensePanel call={options.authorization} web={!!options.portal?.handoff}/>}
 
             {section==='关于'&&options.authorization&&<section id="pref-关于" className="g7">
-            <div className="k7 about34 fx"><img width="64" height="64" src={appLogo} alt=""/><div><h2>MoneyAgent</h2><p>版本 {options.version??'见应用程序信息'}</p></div></div>{!options.portal?.handoff&&<UpdatePanel call={options.authorization} strategy={options.portal?.strategy}/>}
+            <div className="k7 about34 fx"><img width="64" height="64" src={appLogo} alt=""/><div><h2>MoneyAgent</h2><p>版本 {options.version??'见应用程序信息'}</p></div></div>{!options.portal?.handoff&&<UpdatePanel trade={options.trade} call={options.authorization} strategy={options.portal?.strategy}/>}
             <div className="g7 g2s"><div className="c7 block34"><h3>运行信息</h3><p className="kv7">本机服务 <b>{webState==='ready'?'可用':'等待连接'}</b></p><p className="kv7">实盘交易 <b>{liveReady?'已开通':'需本人开通'}</b></p></div>
             <div className="c7 block34"><h3>支持</h3>{options.trade&&<div className="fx"><DiagnosticExport client={options.trade}/><DiagnosticExport client={options.trade} copy/></div>}<p>操作遇到问题时可保留诊断记录。</p></div></div>
             <div className="fx foot34">{[['用户协议','terms'],['隐私政策','privacy'],['退款规则','refund'],['风险说明','risk'],['开源许可','licenses']].map(([title,path])=><button className="b7 g" key={path} onClick={()=>path==='licenses'?setGuideNotice34('本机开源组件包括 Tauri（MIT 或 Apache-2.0）、React（MIT）、Node.js（MIT）。'):options.openGuide?.('https://www.ai100trading.cn/moneyagent/'+path)}>{title}</button>)}</div>

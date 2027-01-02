@@ -21,11 +21,11 @@ async function publicRows(wire:Wire,kind:'time'|'instruments'|'tickers',instType
  ensure(r.status===200&&r.body?.code==='0'&&Array.isArray(r.body.data),'未取得平台行情')
  return r.body.data as any[]
 }
-export function okxChannel(input:Record<string,string>,db:Ledger,transport:Wire,environment:'demo'|'live'='demo'){
+export function okxChannel(input:Record<string,string>,db:Ledger,transport:Wire,environment:'demo'|'live'='demo',bound?:string){
  ensure(['demo','live'].includes(environment))
  shape(input,'api secret passphrase')
  for(const v of [input.api,input.secret,input.passphrase])ensure(typeof v==='string'&&/^[!-~]{8,4096}$/.test(v),'请检查模拟账户凭证')
- const identity={platform:'okx',environment,account:createHash('sha256').update('okx/'+environment+'/'+input.api).digest('hex').slice(0,32)} as const
+ const identity={platform:'okx',environment,account:bound??createHash('sha256').update('okx/'+environment+'/'+input.api).digest('hex').slice(0,32)} as const
  const allowance=sharedAllowance('okx',environment)
  transport=readingWindow(allowance.observe(transport))
  const last='last-auth/'+environment+'/'+identity.account
@@ -124,6 +124,11 @@ export function okxChannel(input:Record<string,string>,db:Ledger,transport:Wire,
    ensure(res?.sCode==='0','平台未确认撤销')
   },
   snapshot:async g=>(await client(g)).c.snapshot(g),
+  liquidationPrice:async g=>{
+   const {c,instId}=await client(g)
+   const rows=await c.request('GET','/api/v5/account/positions',{instId},undefined,undefined,true)
+   if(rows.length===1&&rows[0].instId===instId&&rows[0].posSide==='net')return rows[0].liqPx
+  },
   position:async g=>(await client(g)).c.position(g),
   recentExit:async(g,qty,since)=>{
    const {c,ct,instId}=await client(g)
@@ -147,7 +152,12 @@ export function okxChannel(input:Record<string,string>,db:Ledger,transport:Wire,
    return c.place(g,r,s)
   }
  }
- const channel:Channel={...identity,canSchedule:allowance.canSchedule,api:venue,credentialDays(){
+ const channel:Channel={...identity,canSchedule:allowance.canSchedule,api:venue,async ownerProof(){
+  const {c}=await client({...identity,symbol:'ETH',side:'buy',market:'spot'} as Grant)
+  const x=await c.request('GET','/api/v5/account/config',{})
+  ensure(typeof x.uid==='string'&&/^[0-9]{1,32}$/.test(x.uid),'无法确认同一账户')
+  return x.uid
+ },credentialDays(){
   const t=db.get<number>(last)
   return t&&Date.now()>=t?Math.floor((Date.now()-t)/86400000):undefined
  },destroy(){api=pass='';seed.fill(0);for(const p of cache.values())void p.then(x=>x.c.destroy(),()=>{});cache.clear()}}

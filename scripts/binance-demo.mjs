@@ -40,6 +40,7 @@ import {windowBudget} from './mock-rate.mjs'
 const charge=windowBudget()
 const mainnet=process.argv.includes('--simulate-production')
 const signing=generateKeyPairSync('ed25519')
+const rotation=['replacement','foreign'].map(name=>({name,api:randomBytes(24).toString('hex'),pair:generateKeyPairSync('ed25519')}))
 const server=createServer((req,res)=>{
  function end(x,status=200,extra={}){
   res.writeHead(status,{'Content-Type':'application/json','X-MBX-ORDER-COUNT-10S':pressure?'999':'3','X-MBX-ORDER-COUNT-1D':'80',...extra})
@@ -54,8 +55,9 @@ const server=createServer((req,res)=>{
   const pub=['time','premiumIndex','ticker/24hr','exchangeInfo'].includes(path.slice(path.startsWith('/api/v3/')?8:9))
   if(!pub){
    const content=u.search.slice(1).split('&signature=')[0]
-   const valid=mainnet?verify(null,Buffer.from(content),signing.publicKey,Buffer.from(q.signature??'','base64')):q.signature===createHmac('sha256',secret).update(content).digest('hex')
-   if(req.headers['x-mbx-apikey']!==key||!valid||Math.abs(now-Number(q.timestamp))>5000||q.recvWindow!=='5000')return end({code:-1022},400)
+   const pair=rotation.find(x=>x.api===req.headers['x-mbx-apikey'])?.pair??signing
+   const valid=mainnet?verify(null,Buffer.from(content),pair.publicKey,Buffer.from(q.signature??'','base64')):q.signature===createHmac('sha256',secret).update(content).digest('hex')
+   if(req.headers['x-mbx-apikey']!==key&&(!mainnet||pair===signing)||!valid||Math.abs(now-Number(q.timestamp))>5000||q.recvWindow!=='5000')return end({code:-1022},400)
   }else if(req.headers['x-mbx-apikey']||q.signature)return end({code:-2015},401)
   events.push({path,method,type:q.type,side:q.side,when:now,reduce:q.reduceOnly==='true'})
   if(fault==='rate'){fault='';return end({code:-1003},429,{'Retry-After':'1'})}
@@ -68,9 +70,10 @@ const server=createServer((req,res)=>{
   if(fault==='holdCancel'&&method==='DELETE')return end({code:-1003},429,{'Retry-After':'1'})
   if(fault==='offline')return req.socket.destroy()
   if(mainnet&&path==='/sapi/v1/account/apiRestrictions'&&method==='GET')return end({enableReading:true,enableSpotAndMarginTrading:true,enableFutures:true,enableWithdrawals:false,enableInternalTransfer:false,permitsUniversalTransfer:false,enableMargin:false})
-  if(path.startsWith('/api/v3/'))return spot.handle(path.slice(8),method,q,{skew,stale,fault,clear:()=>fault='',resetStale:()=>stale=false,drop:()=>req.socket.destroy()},end)
+  if(path.startsWith('/api/v3/'))return spot.handle(path.slice(8),method,q,{uid:rotation[1].api===req.headers['x-mbx-apikey']?20202:12001,skew,stale,fault,clear:()=>fault='',resetStale:()=>stale=false,drop:()=>req.socket.destroy()},end)
   if(method==='GET'){
    if(path==='/fapi/v1/time')return end({serverTime:now+skew})
+   if(path==='/fapi/v1/income'&&q.incomeType==='FUNDING_FEE')return end([])
    if(path==='/fapi/v1/exchangeInfo')return end({timezone:'UTC',serverTime:now+skew,rateLimits:[
       {rateLimitType:'REQUEST_WEIGHT',interval:'MINUTE',intervalNum:1,limit:2400},
       {rateLimitType:'ORDERS',interval:'SECOND',intervalNum:10,limit:100},
@@ -137,6 +140,10 @@ server.listen(0,'127.0.0.1',()=>{
  // Auth material is random per process and handed to the synthetic native helper via pipe only.
  createInterface({input:process.stdin}).on('line',line=>{
   const p=JSON.parse(line)
+  if(mainnet&&['replacement','foreign'].includes(p.op)){
+   const alt=rotation.find(x=>x.name===p.op)
+   return answer({api:alt.api,seed:alt.pair.privateKey.export({format:'der',type:'pkcs8'}).subarray(-32).toString('base64')})
+  }
   if(p.op==='fixture')return answer(mainnet?{api:key,seed:signing.privateKey.export({format:'der',type:'pkcs8'}).subarray(-32).toString('base64')}:{api:key,secret})
   spot.control(p.op,p.px)
   if(p.op==='trigger')trigger()
@@ -153,6 +160,18 @@ server.listen(0,'127.0.0.1',()=>{
     fills.set(r.orderId,[{orderId:r.orderId,id:serial++,symbol:r.symbol,side:r.side,qty:r.origQty,price:r.price,commission:pack(n*r.price*.0004),commissionAsset:'USDT',time:stamp()}])
    }
    if(p.op==='sleepThree')trigger()
+ }
+ if(p.op==='fillTarget'){
+  for(const r of orders.values()){
+   if(!resting(r)||!r.reduceOnly||r.type!=='LIMIT'||r.side!=='SELL')continue
+   const qty=Math.min(+(positions.get(r.symbol)||0),+r.origQty-Number(r.executedQty))
+   if(qty<=0)continue
+   const stampMs=stamp()
+   price=Number(r.price)
+   positions.set(r.symbol,Number(pack(positions.get(r.symbol)-qty)))
+   Object.assign(r,{status:'FILLED',avgPrice:r.price,executedQty:pack(qty),updateTime:stampMs})
+   fills.set(r.orderId,[{orderId:r.orderId,id:serial++,symbol:r.symbol,side:r.side,qty:pack(qty),price:r.price,commission:pack(qty*price*.0004),commissionAsset:'USDT',time:stampMs}])
+  }
  }
  if(p.op==='crossGrid'){
    price=2480
