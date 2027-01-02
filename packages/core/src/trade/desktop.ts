@@ -234,9 +234,9 @@ export class DesktopTrading {
   const hash=digest(p?{g,arm,p}:{g,intent})
   this.reviews.clear()
   const label=p?({grid:g.upperGuard?'中性网格 · 会双向开仓，按净持仓开仓或减仓 · 下止损 '+g.stop+' · 上止损 '+g.upperGuard:'单向网格',dca:'补仓',twap:'分批',recurring:'定投',rule:'自定义开仓',trailing:'移动止损'})[p.kind]:''
-  const note=p?label+' · 本金上限 '+p.total+' · 每次最多 '+p.cap+' · '+(p.kind==='grid'?p.count+(g.upperGuard?' 格，初始空仓，上下两侧限价挂单':' 格，起始仓位后各档限价挂单，含底仓单次最高 '+g.single):'最多 '+p.count+' 笔')+
+  const note=p?label+' · 本金上限 '+p.total+' · 每次最多 '+p.cap+' · '+(p.kind==='grid'?p.count+(g.local?(g.upperGuard?' 格，初始空仓，双向开仓、双向止损':' 格')+'，单笔最高 '+g.single:g.upperGuard?' 格，初始空仓，上下两侧限价挂单':' 格，起始仓位后各档限价挂单，含底仓单次最高 '+g.single):'最多 '+p.count+' 笔')+
    (p.kind==='twap'?'，本机均分，每 '+p.interval!/60000+' 分钟一笔':'')+
-   ' · 截止 '+new Date(g.expires).toLocaleString()+(p.resting?' · 平台限价，止损按触发时整个仓位执行。睡眠时会成交，补挂和撤余单须等唤醒':' · 仅在软件运行时触发，睡眠时不执行')+(x.stopPct?' · 按确认时行情设固定止损 '+x.stopPct+'%':''):''
+   ' · 截止 '+new Date(g.expires).toLocaleString()+(g.local?' · 由本机按价格触发，睡眠时不执行':p.resting?' · 平台限价，止损按触发时整个仓位执行。睡眠时会成交，补挂和撤余单须等唤醒':' · 仅在软件运行时触发，睡眠时不执行')+(x.stopPct?' · 按确认时行情设固定止损 '+x.stopPct+'%':''):''
   this.reviews.set(hash,{grant:g,intent:p?arm:intent,...(p?{program:p,note}:{}),deadline:s.at+10000})
   const loss=g.stop?number(price).sub(g.stop).abs().times(qty):capital
   const limits=this.db.get<number[]>('limits/crypto')!

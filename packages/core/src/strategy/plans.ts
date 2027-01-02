@@ -89,8 +89,57 @@ export class Plans{
   const p=this.read('current'),d=this.read('draft')
   return {current:p,draft:d&&this.now()-d.created>=0&&this.now()-d.created<day?d:null,manual:this.read('manual')??[],rates:this.read('rates')??{},overrides:this.read('classes')??{},reviews:p?this.recent(p.id):[]}
  }
+ // No account identifiers or sizes go to data providers. Only symbols enter public price requests.
+ async prepare(items:Obj[],market:Pick<import('../market/index.js').Markets,'query'|'okx'>,signal:AbortSignal){
+  ensure(Array.isArray(items)&&items.length<=250)
+  if(items.some(a=>a.currency==='USDC')){
+   const quotes=await market.query('market.overview',{coins:['USDC'],source:'okx',market:'spot'},signal).catch(()=>null)
+   const price=quotes?.items?.[0]?.lastPrice
+   for(const a of items)if(a.currency==='USDC'){
+    delete a.rate
+    if(price&&Number(price)>0)a.rate=String(price)
+   }
+  }
+  const {current,draft,overrides,manual}=this.view()
+  const plan=draft??current
+  if(!plan||plan.estimatedDay===date(this.now()))return
+  const input=[...items.filter(a=>a.environment==='live'),...manual.map((a:Obj)=>({...a,kind:'manual',symbol:a.name}))]
+  const cash=Array(1096).fill(1),half=cash.slice()
+  half[1095]=0.5
+  const series:Array<number[]|null>=[half],weights:number[]=[plan.targets[2]]
+  for(const i of [0,1]){
+   if(!plan.targets[i])continue
+   const rows=input.filter(a=>(overrides[a.id]??(a.kind==='manual'?a.category:category(a)))===i)
+   if(!rows.length){series.push(i===1?cash:null);weights.push(plan.targets[i]);continue}
+   const histories=await Promise.all(rows.map(async a=>{
+    if(a.kind==='cash'||a.kind==='fund-money'||['USDT','USDC'].includes(a.symbol))return cash
+    if(a.kind!=='spot'||a.incomplete||!/^[A-Z0-9]{1,16}$/.test(a.symbol))return null
+    return market.okx.planDays(a.symbol,signal).catch(()=>null)
+   }))
+   // Within each class use current values where all are priced, equal weights otherwise.
+   const amounts=rows.map(a=>Number(a.amount)*Number(a.rate??1)-Number(a.strategy??0))
+   const sized=amounts.every(x=>Number.isFinite(x)&&x>0)
+   const sum=sized?amounts.reduce((a,b)=>a+b,0):rows.length
+   const unit=1e6,total=Math.round(plan.targets[i]*unit)
+   let left=total
+   histories.forEach((history,j)=>{
+    const n=j+1===rows.length?left:Math.floor(total*(sized?amounts[j]:1)/sum)
+    series.push(history);weights.push(n/unit);left-=n
+   })
+  }
+  const key=draft?'draft':'current',latest=this.read(key)
+  if(latest?.id!==plan.id)return
+  const estimated=lossEstimate(series,weights)
+  this.set(key,{...latest,estimated,estimatedDay:estimated==null?null:date(this.now())})
+ }
  control(x:Obj){
   const t=this.now(),p=this.read('current'),d=this.view().draft
+  if(x.op==='planManual'){
+    ensure(Array.isArray(x.values)&&x.values.length===5&&x.values.every(Number.isFinite),'请核对输入')
+    const [months,drawdown,core,stable,strategies]=x.values
+    this.draft({months,drawdown,core,stable,strategies},[months+'个月 回撤'+drawdown+'% '+core+'% '+stable+'% '+strategies+'%'],'manual')
+    return this.view()
+  }
   if(x.op==='planView')return this.view()
   if(x.op==='planReview'){
     ensure(Array.isArray(x.items)&&x.items.length<=250&&Array.isArray(x.ignored)&&x.ignored.every((k:any)=>typeof k==='string'))

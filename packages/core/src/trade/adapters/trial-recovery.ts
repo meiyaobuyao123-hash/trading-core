@@ -27,12 +27,24 @@ export function trialJournal(db:Ledger,g:Grant,api:Venue,orders:Map<string,Order
    }
    return row
   }
-  const buy=load(2),stop=load(3)
-  ensure(buy?.intent.purpose==='open'&&buy.intent.side==='buy','未找到已记录的试单')
+  const post=load(1),entry=load(2),stop=load(3)
+  // No journal means no request crossed the write-ahead boundary.
+  const buy=entry??post
+  if(!buy){ensure(!stop&&!load(4),'试单记录不完整');return}
+  ensure(buy.intent.purpose==='open'&&buy.intent.side==='buy','未找到已记录的试单')
+  const elapsed=(r:Order)=>Date.now()-Math.max(r.stamp,r.nonce)>=16000
+  const absent=new Map<string,Order>()
   const query=async(r:Order)=>{
    const answer=await api.lookup(grant,r)
-   if(answer){r.response=answer;save(r)}
-   return answer
+   if(answer){r.response=answer;save(r);absent.delete(r.id);return answer}
+   // Missing is not terminal during the validity interval. Never forget a known fill.
+   if(!r.response.external&&number(r.response.filled,true).isZero()&&elapsed(r)){
+    if(number(await api.position(grant),true).isZero()){
+     r.response=initial('expired');save(r);return r.response
+    }
+    absent.set(r.id,r)
+   }
+   return null
   }
   const send=async(i:Partial<Intent>,level:number)=>{
    const intent={...buy.intent,...i,level,attempt:level-10}
@@ -46,7 +58,8 @@ export function trialJournal(db:Ledger,g:Grant,api:Venue,orders:Map<string,Order
    ensure(check&&closed(check.state),'试单撤单未确认')
   }
   await api.snapshot(grant)
-  await cancel(buy,10)
+  if(!closed(buy.response.state))await cancel(buy,10)
+  ensure(closed(buy.response.state),'试挂或买入尚待核对')
   const prior=load(4)
   const bought=number(buy.response.filled,true)
   ensure(bought.lte(buy.intent.qty))
@@ -55,7 +68,7 @@ export function trialJournal(db:Ledger,g:Grant,api:Venue,orders:Map<string,Order
    for(const r of [prior,load(12),load(13),load(14),stop]){
     if(!r)continue
     if(!closed(r.response.state))await query(r)
-    if(r.intent.purpose==='reduce')ensure(closed(r.response.state),'试单平仓回执未确认')
+    if(r.intent.purpose==='reduce')ensure(closed(r.response.state)||absent.has(r.id),'试单平仓回执未确认')
     sold=sold.plus(number(r.response.filled,true))
    }
    const qty=number(await api.position(grant),true)
@@ -63,7 +76,8 @@ export function trialJournal(db:Ledger,g:Grant,api:Venue,orders:Map<string,Order
    return qty
   }
   await checkSize()
-  if(stop)await cancel(stop,11)
+  // Never delay closing an unprotected trial position for the absence timer.
+  if(stop&&!closed(stop.response.state))await cancel(stop,11)
   for(let level=12;level<=14;level++){
    const qty=await checkSize()
    if(qty.isZero())break
@@ -74,10 +88,21 @@ export function trialJournal(db:Ledger,g:Grant,api:Venue,orders:Map<string,Order
    catch{const r=load(level);ensure(r&&await query(r),'请核对试单平仓结果')}
   }
   ensure((await checkSize()).isZero(),'试单仍有持仓')
+  for(const r of [...absent.values()]){
+   const receipt=await query(r)
+   ensure(receipt&&closed(receipt.state),'试单平仓回执未确认')
+  }
   ensure(closed(buy.response.state),'试单买入结果不明')
   if(stop&&!closed(stop.response.state)){
-   const check=await query(stop)
-   ensure(check?closed(check.state):!stop.response.external,'试单止损状态不明')
+   // Flat first, then recheck a possibly delayed stop after its submission window closes.
+   let check=await query(stop)
+   if(!check&&!stop.response.external&&!elapsed(stop)){
+    const ms=Math.max(stop.stamp,stop.nonce)+16001-Date.now()
+    ensure(ms>0&&ms<=17000,'试单请求时间异常')
+    await new Promise(resolve=>setTimeout(resolve,ms))
+    check=await query(stop)
+   }
+   ensure(check&&closed(check.state),'试单止损状态不明')
   }
  }
  return {recover,submit}

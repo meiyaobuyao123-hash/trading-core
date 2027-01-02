@@ -72,7 +72,7 @@ export class Activation{
   }
  }
  private async recover(p:Progress){
-  if(!this.port.recover||!p.step||!['buy','protection','inspectProtection','cancelProtection','sell','flat'].includes(p.step))return false
+  if(!this.port.recover||!p.step||!['post','inspect','cancel','cancelled','buy','protection','inspectProtection','cancelProtection','sell','flat'].includes(p.step))return false
   this.review=undefined
   this.checkBinding()
   try{await this.port.recover(p.ref)}

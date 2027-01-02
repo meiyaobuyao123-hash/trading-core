@@ -202,7 +202,7 @@ export class Strategy{
     let {op,id,rev}=input;
     const immediate=op==='notifyNow';
     if(immediate)op='confirm';
-    if(op==='planView'||op==='planReview'||op==='planAsset'||op==='planClass'||op==='planHandled'||op==='planRate'||op==='planAccept'||op==='planDiscard')return this.plans.control(input)
+    if(op==='planView'||op==='planManual'||op==='planReview'||op==='planAsset'||op==='planClass'||op==='planHandled'||op==='planRate'||op==='planAccept'||op==='planDiscard')return this.plans.control(input)
     if(op==='defaultSource')return {source:this.defaultSource()};
     if(op==='chooseBinance'||op==='chooseOKX'||op==='chooseHL'){
       const source=op==='chooseOKX'?'okx':op==='chooseBinance'?'binance':'hyperliquid';

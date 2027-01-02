@@ -2,7 +2,7 @@
 import D from 'decimal.js'
 export function spotBook(stamp){
  const orders=new Map(),lists=new Map(),fills=new Map()
- let balance=new D('2.500000'),stable=new D(6000),id=10100
+ let balance=new D('2.500000'),stable=new D(6000),id=10100,mark=2500
  const live=o=>['NEW','PARTIALLY_FILLED'].includes(o.status)
  const open=()=>Array.from(orders.values()).filter(live)
  const protection=()=>open().filter(o=>o.type.startsWith('STOP_LOSS'))
@@ -30,7 +30,8 @@ export function spotBook(stamp){
  function cancel(row){
   for(const o of orders.values())if(live(o)&&(o===row||row.orderListId!==-1&&o.orderListId===row.orderListId))o.status='CANCELED'
  }
- function control(a){
+ function control(a,px){
+  if(a==='quote'&&px>0)mark=px
   if(a==='trigger'||a==='profit')for(const row of protection()){
    const leg=a==='profit'?open().find(x=>x.orderListId===row.orderListId&&x.type==='LIMIT_MAKER'):row
    if(!leg)continue
@@ -50,7 +51,7 @@ export function spotBook(stamp){
   if(method==='GET'){
    if(name==='time')return send({serverTime:now+opt.skew})
    if(name==='exchangeInfo')return send({symbols:[data()],rateLimits:[{rateLimitType:'REQUEST_WEIGHT',intervalNum:1,interval:'MINUTE',limit:6000},{rateLimitType:'ORDERS',intervalNum:10,interval:'SECOND',limit:100}]})
-   if(name==='ticker/24hr')return send({symbol,closeTime:now,lastPrice:'2500',quoteVolume:'71234567'})
+   if(name==='ticker/24hr')return send({symbol,closeTime:now,lastPrice:String(mark),quoteVolume:'71234567'})
    if(name==='account')return send({accountType:'SPOT',canTrade:true,balances:[
     {asset:'USDT',free:opt.fault==='low'?'0':stable.sub(cash()).toFixed(),locked:cash().toFixed()},
     {asset:'ETH',free:state().free,locked:state().locked}]})
@@ -90,7 +91,7 @@ export function spotBook(stamp){
   if(q.side==='BUY'&&qty.mul(q.price).gt(stable.sub(cash())))return bad(-2010)
   if(opt.fault==='noStop'&&(q.stopPrice||q.belowStopPrice))return bad(-2010)
   if(name==='orderList/oco'){
-   if(!q.listClientOrderId||lists.has(q.listClientOrderId)||q.aboveType!=='LIMIT_MAKER'||!q.belowType?.startsWith('STOP_LOSS')||+q.abovePrice<=2500||+q.belowStopPrice>=2500)return bad(-1102)
+   if(!q.listClientOrderId||lists.has(q.listClientOrderId)||q.aboveType!=='LIMIT_MAKER'||!q.belowType?.startsWith('STOP_LOSS')||+q.abovePrice<=mark||+q.belowStopPrice>=mark)return bad(-1102)
    const orderListId=id++
    const legs=[order(q,q.aboveClientOrderId,q.aboveType,q.abovePrice,orderListId),order(q,q.belowClientOrderId,q.belowType,q.belowPrice,orderListId)]
    const pair={orderListId,contingencyType:'OCO',listClientOrderId:q.listClientOrderId,symbol,listOrderStatus:'EXECUTING',
@@ -99,7 +100,7 @@ export function spotBook(stamp){
   }
   if(orders.has(q.newClientOrderId)||!data().orderTypes.includes(q.type))return bad(-2010)
   const row=order(q,q.newClientOrderId,q.type,q.price)
-  if(!q.stopPrice&&(q.type==='MARKET'||(q.side==='BUY'?+q.price>=2500:+q.price<=2500)))settle(row,2500,opt.fault==='partial')
+  if(!q.stopPrice&&(q.type==='MARKET'||(q.side==='BUY'?+q.price>=mark:+q.price<=mark)))settle(row,mark,opt.fault==='partial')
   if(opt.fault==='partial')opt.clear()
   if(opt.fault==='crash'){opt.clear();return}
   if(opt.fault==='lost'){opt.clear();return send({msg:'Unknown error'},503)}

@@ -58,7 +58,7 @@ export function PaperPanel({call,trade,view,tab='事件'}:{trade?:TradeClient;ca
  {view==='settings'?<>
 
  <div className="k7 limitHead34">{[[trade?'平台最多投入':'模拟盘最多投入','gross'],['单日最多亏损','loss'],['最多同时运行','count']].map(([label,k])=><div className="co" key={k}>{label}<b>{k==='count'?info.limits?.[k]+' 个':money(info.limits?.[k])+' USDC'}</b></div>)}</div>
- <section className="c7 block34"><p>{trade?'加密平台模拟 · 调低立即生效，调高需要确认。已有策略保留。仅在完成开通后可选实盘。':'本机模拟盘参考限额，不修改平台限额。'}</p>
+ <section className="c7 block34"><p>{trade?'加密平台模拟 · 调低立即生效，调高需要确认。已有策略保留。实盘最多投入由你在开通实盘时单独设置。':'本机模拟盘参考限额，不修改平台限额。'}</p>
  {Object.keys(labels).map((k,i)=>{
  const ceiling=info.ceilings?.[k]??({leverage:100,count:100} as R)[k]??Math.max(10000,Number(info.limits?.[k]??0))
  const label=['单笔最大金额','总投入上限','最大杠杆','单日最大亏损','同时运行的策略'][i]

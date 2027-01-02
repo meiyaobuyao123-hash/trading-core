@@ -89,7 +89,7 @@ export function checkIntent(g:Grant,i:Intent){
  ensure([i.round,i.level,i.attempt].every(n=>Number.isSafeInteger(n)&&n>=0&&n<=1e9),'意图编号无效')
  number(i.qty);number(i.price)
  if(i.orderType!==undefined){
-  ensure(['market','limit','takeProfit','stop','trailing'].includes(i.orderType)&&i.tif===(i.orderType==='market'?'IOC':'GTC'),'订单类型和期限不匹配')
+  ensure(['market','limit','takeProfit','stop','trailing'].includes(i.orderType)&&(i.tif===(i.orderType==='market'?'IOC':'GTC')||g.local===true&&i.orderType==='limit'&&i.tif==='IOC'),'订单类型和期限不匹配')
   ensure(i.purpose==='open'?['market','limit'].includes(i.orderType):i.purpose==='protect'?i.orderType==='stop':i.purpose==='reduce'&&['market','limit','takeProfit'].includes(i.orderType),'未经批准的订单类型')
   if(i.orderType==='takeProfit')ensure(i.price===g.takeProfit,'止盈价未经确认')
  }else ensure(i.tif===undefined,'缺少订单类型')

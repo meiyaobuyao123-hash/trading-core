@@ -3,7 +3,7 @@ import {Pick} from './ticket.js'
 import {Connections,Mark} from './connections.js'
 import type {SourceId} from '../../core/src/registry.js'
 import {Lines} from './charts.js';
-import {PlanPane} from './planning.js'
+import {PlanPane,PlanMonitor} from './planning.js'
 import {UpdatePanel,LicensePanel,type LicenseClient} from './license.js';
 import {PaperPanel} from './paper.js';
 import {BinanceMarkets,Privacy,SourceDialog,AccountRows,TrackerSection,EquityView,useAccounts,type Sources} from './sources.js';
@@ -269,7 +269,9 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
   },[wizard,extra]);
   const [more,setMore]=useState<''|'FT'|'TF'>('');
   const [stocks,setStocks]=useState(false);
-  const portfolio=useAccounts(extra,page==='assets'||page==='exchanges');
+  const [planning,plan]=useState(false)
+  useEffect(()=>{if(page!=='assets')plan(false)},[page])
+  const portfolio=useAccounts(extra,!!options.portal?.strategy||page==='assets'||page==='exchanges');
   const hasOther=!!extra&&(portfolio.opend?.configured||environment==='live'&&portfolio.fund?.state&&portfolio.fund?.state!=='未连接');
   const useOther=stocks&&hasOther&&page==='assets';
   const [picker,setPicker]=useState(false)
@@ -477,7 +479,7 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
     ? '测试网无法校验权限（测试网无真实资金）' : '权限已校验 · 只读';
 
   const management=visible.find(c=>c.id===manage);
-  const showEnv=page==='exchanges'||page==='assets'&&!paperAssets;
+  const showEnv=page==='exchanges'||page==='assets'&&!planning&&!paperAssets;
   const hl=input.venue==='hyperliquid';
   const steps=hl?['选账户','填地址','读取校验','核对保存']:['选账户','创建 Key','安全输入','核对保存'];
   const [strategyTab,tabStrategy]=useState('交易策略'),[heading,detailTitle]=useState('')
@@ -533,7 +535,7 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
         <button className="b7 p" onClick={()=>window.dispatchEvent(new Event('ma:renew'))}>续费</button>
       </div></aside>}
       {clock17&&<aside className="nt w" role="alert">本机与交易平台时差超过 2 秒，请检查自动对时。<button className="b7 o" onClick={()=>skew17(false)}>知道了</button></aside>}
-      {page!=='agent'&&<header className="tc-heading tb"><h1>{heading&&page==='strategies'&&!platformView?heading:nav[page][0]}</h1>
+      {page!=='agent'&&<header className="tc-heading tb">{planning&&<button className="b7 o" aria-label="返回资产" onClick={()=>plan(false)}>‹ 返回</button>}<h1>{planning?'资产规划':heading&&page==='strategies'&&!platformView?heading:nav[page][0]}</h1>
         {page==='events'&&!platformView&&<nav className="tab7">{['事件','成交','我的判断'].map(t=><button key={t} className={recordTab===t?'on':''} onClick={()=>records(t)}>{t}</button>)}</nav>}
         {(page==='strategies'||page==='events')&&<div className="s7 tc-segments" aria-label="记录环境">
           <button className={!platformView?'on':''} aria-pressed={!platformView} onClick={()=>{setReal(false);selectDemo(false)}}>模拟盘</button>
@@ -541,8 +543,8 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
           <button disabled={!liveReady} title={liveReady?'实盘，使用真实资金':liveHint} className={platformView&&real?'on':''} aria-pressed={real&&platformView} onClick={()=>{if(options.trade)void switchToLive(options.trade,askLive,()=>{setReal(true);selectDemo(true)}).catch(()=>openTrade())}}>实盘</button>
           {question&&<DecisionDialog choice={question} onClose={()=>askLive(undefined)}/>}</div>}
         {page==='exchanges'&&<div className="s7 tc-segments" aria-label="连接类型" role="group">{['全部','加密','证券与基金'].map(v=><button className={category===v?'on':''} key={v} aria-pressed={category===v} onClick={()=>{setCategory(v);setManage('')}}>{v}</button>)}</div>}
-        {page==='assets'&&options.portal?.strategy&&<PlanPane call={options.portal.strategy} view={view} go={()=>setPage('agent')} agent={false} ready={!loading}/>}
-        {page==='assets'&&<div className="s7 tc-segments"><button className={paperAssets?'on':''} aria-pressed={paperAssets} onClick={()=>showPaper(true)}>模拟盘</button><button className={!paperAssets&&environment==='test'?'on':''} aria-pressed={!paperAssets&&environment==='test'} onClick={()=>{if(!view.connections.some(c=>c.environment==='test')&&!demoReady)return openTrade();showPaper(false);setEnvironment('test')}}>平台模拟</button><button title="仅查看资产" className={!paperAssets&&environment==='live'?'on':''} aria-pressed={!paperAssets&&environment==='live'} onClick={()=>{showPaper(false);setEnvironment('live')}}>实盘</button></div>}
+        {page==='assets'&&!planning&&options.portal?.strategy&&<button className="b7 o" onClick={()=>plan(true)}>资产规划</button>}
+        {page==='assets'&&!planning&&<div className="s7 tc-segments"><button className={paperAssets?'on':''} aria-pressed={paperAssets} onClick={()=>showPaper(true)}>模拟盘</button><button className={!paperAssets&&environment==='test'?'on':''} aria-pressed={!paperAssets&&environment==='test'} onClick={()=>{if(!view.connections.some(c=>c.environment==='test')&&!demoReady)return openTrade();showPaper(false);setEnvironment('test')}}>平台模拟</button><button title="仅查看资产" className={!paperAssets&&environment==='live'?'on':''} aria-pressed={!paperAssets&&environment==='live'} onClick={()=>{showPaper(false);setEnvironment('live')}}>实盘</button></div>}
         <span className="sp0"/>
         {options.portal?.strategy&&<Notify call={options.portal.strategy} open={notes} toggle={setNotes} go={visitStrategy} settings={page==='settings'}/>}
         {!protect&&page==='strategies'&&(!heading||platformView)&&<button className="b7 p" onClick={()=>setPage('agent')}>{!platformView&&strategyTab==='盯盘提醒'?'新建提醒':'新建策略'}</button>}
@@ -552,6 +554,7 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
       {options.authorization&&<LicensePanel call={options.authorization} header/>}
       {!online && <div className="tc-offline" role="status">当前离线。保留的数据可能已经过期，网络恢复后会重新校验。</div>}
       {guideText&&<button className="b7" onClick={()=>setGuideNotice34("")}>{guideText}　×</button>}
+      {options.portal?.strategy&&<PlanMonitor call={options.portal.strategy} trade={options.trade} view={view} other={portfolio} ready={!loading}/>}
       <div className="tc-stage">
         {page==='agent'&&options.portal?.strategy&&<Drafts readFund={extra} visit={visitStrategy} edit={()=>{pane.current?.querySelector('iframe')?.focus();options.onAgentFocus?.()}} trade={options.trade} call={options.portal.strategy} go={k=>{setPicker(false);setPage("exchanges");if(k==="ths"||k==="ht"||k==="futu")choose(k)}}/>}
          {page==='agent'&&options.portal?.strategy&&<PlanPane call={options.portal.strategy} view={view} go={()=>pane.current?.querySelector('iframe')?.focus()} agent ready={!loading}/>}
@@ -576,9 +579,10 @@ function Shell({ bridge, options }: { bridge: Bridge; options: ShellOptions }) {
               {extra&&<Privacy call={extra} browser={!!options.portal?.handoff}/>}
               {options.portal?.strategy&&<BinanceMarkets call={options.portal.strategy}/>}
               {extra&&<TrackerSection call={extra} browser={!!options.portal?.handoff}/>}</details></>}/>}
-          {page==='assets'&&paperAssets&&options.portal?.strategy&&<PaperPanel call={options.portal.strategy} view="assets"/>}
-          {!paperAssets&&useOther&&<EquityView data={portfolio} env={environment}/>}
-          {!loading && !paperAssets && !useOther && page==='assets' && !!visible.length && <Assets active={active} snapshots={snapshots} now={now}/>}
+          {page==='assets'&&planning&&options.portal?.strategy&&<PlanPane call={options.portal.strategy} trade={options.trade} view={view} other={portfolio} go={()=>setPage('agent')} agent={false} ready={!loading}/>}
+          {page==='assets'&&!planning&&paperAssets&&options.portal?.strategy&&<PaperPanel call={options.portal.strategy} view="assets"/>}
+          {!planning&&!paperAssets&&useOther&&<EquityView data={portfolio} env={environment}/>}
+          {!planning&&!loading && !paperAssets && !useOther && page==='assets' && !!visible.length && <Assets active={active} snapshots={snapshots} now={now}/>}
           {page==='settings' && <div className="preferences74 stg" data-view={section}>
           <nav className="stn" aria-label="设置分类">
           {[...(options.trade?['交易']:[]),...(options.portal?.strategy?['限额']:[]),'通用',...(options.authorization?['授权','关于']:[])].map(v=><button key={v} aria-pressed={section===v} className={section===v?'on':''} onClick={()=>setSection(v)}>{settingsIcons[v]}{v}</button>)}

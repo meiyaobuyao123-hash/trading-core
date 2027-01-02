@@ -253,6 +253,10 @@ export class Session{
    }
    case 'programSend':{
     const v=x.value as any
+    if(typeof v?.error==='string'){
+     shape(v,'ref error')
+     return this.scheduler.failed(v.ref,v.error)
+    }
     shape(v,'ref move')
     return this.scheduler.send(v.ref,v.move)
    }
@@ -274,7 +278,7 @@ export class Session{
     return days===undefined?[]:[{platform:c.platform,environment:c.environment,days}]
    }),budget:this.demoBudget(),...(this.live?{liveBudget:this.demoBudget('0','live')}:{}),unverified:this.unavailable.size>0,halt:this.db.get('halt')===true,strategies:this.db.grants().reverse().map(g=>({
     ...this.funding.view(g),id:g.strategy,platform:g.platform,kind:g.kind,side:g.upperGuard&&this.owned(g).signed.lt(0)?'sell':g.side,leverage:g.leverage,market:g.market,local:!!this.db.get('local/'+g.strategy),remainder:this.db.get('dust/'+g.strategy),environment:g.environment,symbol:g.symbol,stop:g.stop,takeProfit:g.takeProfit,
-    quantity:this.owned(g).qty.toFixed(),mark:this.db.get('mark/'+g.strategy),floating:this.db.get('floating/'+g.strategy),
+    planMargin:this.owned(g).cost.div(g.leverage).toFixed(8),quantity:this.owned(g).qty.toFixed(),mark:this.db.get('mark/'+g.strategy),floating:this.db.get('floating/'+g.strategy),
     protections:this.db.rows(g.strategy).filter(r=>r.intent.purpose==='protect'&&['pending','partial'].includes(r.response.state)).length,
     mismatch:this.db.get('mismatch/'+g.strategy),exit:this.db.get('exit/'+g.strategy),blocked:!!this.db.get('blocked/'+g.strategy),
     program:this.scheduler.read(g.strategy)?.note,steps:this.scheduler.read(g.strategy)?.c.index,

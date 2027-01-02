@@ -324,7 +324,7 @@ export class TradeBroker{
   }catch{
    row.response=initial('unknown');this.db.write(row);this.db.event(now,row.id,'unknown')
   }finally{clearTimeout(timeout)}
-  if(i.purpose==='open'&&row.response.state==='rejected')this.finish(g)
+  if(i.purpose==='open'&&closed(row.response.state)&&+row.response.filled===0)this.finish(g)
   if(g.market==='fund')return row.response
   if(i.purpose==='cancel'&&row.response.state==='cancelled'){
    const target=this.db.find(i.target!)!, latest=await api.lookup(g,target)
@@ -348,7 +348,10 @@ export class TradeBroker{
   if(!rows.length&&this.db.getGrant(g.strategy).stopped){this.db.end(g.strategy,this.host.time());return}
   if(!rows.length||rows.some(x=>!closed(x.response.state))||!this.position(g).qty.isZero())return
   const rejected=g.kind==='single'&&rows.every(r=>r.intent.purpose==='open'&&r.response.state==='rejected')
-  if(rejected||this.db.getGrant(g.strategy).stopped||rows.some(x=>x.intent.purpose==='protect'&&+x.response.filled>0)||
+  const emptyIoc=g.kind==='single'&&rows.some(r=>r.intent.purpose==='open'&&r.intent.tif==='IOC'&&
+    !this.db.get('absent/'+r.id)&&['expired','cancelled'].includes(r.response.state)&&+r.response.filled===0)
+  if(emptyIoc&&!this.db.ended(g.strategy))this.host.notify(g.strategy,'本次未成交，单笔委托已结束')
+  if(emptyIoc||rejected||this.db.getGrant(g.strategy).stopped||rows.some(x=>x.intent.purpose==='protect'&&+x.response.filled>0)||
     rows.some(x=>x.intent.purpose==='reduce'&&+x.response.filled>0&&((g.kind!=='grid'&&!resting(g,x.intent))||x.intent.orderType==='takeProfit'))){
    this.db.end(g.strategy,this.host.time())
   }
@@ -363,6 +366,7 @@ export class TradeBroker{
   const qty=this.position(g).qty,rows=this.db.rows(g.strategy)
   if(!qty.gt(0)||qty.gte(step)||!rows.every(r=>closed(r.response.state))||
     !rows.some(r=>['protect','reduce'].includes(r.intent.purpose)&&number(r.response.filled,true).gt(0)))return false
+  if(g.kind==='grid'&&!this.db.getGrant(g.strategy).stopped&&!rows.some(r=>r.intent.purpose==='protect'&&+r.response.filled>0))return true
   if(!this.db.ended(g.strategy)){
    this.db.set('dust/'+g.strategy,qty.toFixed())
    this.db.end(g.strategy,this.host.time())
@@ -402,7 +406,7 @@ export class TradeBroker{
   const own=this.position(g)
   const qty=floor(D.min(own.qty,number(await api.position(this.oriented(g)),true)),s.step)
   const left=(r:Order)=>number(r.intent.qty).sub(r.response.filled)
-  if(g.upperGuard){
+  if(g.upperGuard&&g.platform==='binance'){
    const terminated=this.db.getGrant(g.strategy).stopped
    if(!terminated&&rows.some(r=>r.intent.purpose==='open')){
     if(!this.twoStops(g,rows)){
@@ -431,7 +435,15 @@ export class TradeBroker{
   if(g.platform==='hyperliquid'&&g.market==='spot'||g.platform==='futu'&&g.environment==='demo'){
    this.db.set('local/'+g.strategy,true);return
   }
-  const matching=open.find(r=>(g.wholeStop||left(r).eq(qty))&&r.intent.price===g.stop&&r.intent.side!==g.side)
+  const stopSide=g.upperGuard&&own.signed.lt(0)?'buy':g.side==='buy'?'sell':'buy'
+  const stopPrice=g.upperGuard&&stopSide==='buy'?g.upperGuard:g.stop
+  if(g.upperGuard){
+   for(const previous of open.filter(r=>r.intent.side!==stopSide)){
+    await this.drop(g,previous,deadline)
+    open.splice(open.indexOf(previous),1)
+   }
+  }
+  const matching=open.find(r=>(g.wholeStop||left(r).eq(qty))&&r.intent.price===stopPrice&&r.intent.side===stopSide)
   if(matching){
    for(const old of open)if(old!==matching)await this.drop(g,old,deadline)
    return
@@ -445,8 +457,8 @@ export class TradeBroker{
    }
   }
   const put=async(size:D,level:number,ms:number)=>{
-   const i:Intent={strategy:g.strategy,version:g.version,symbol:g.symbol,side:g.side==='buy'?'sell':'buy',purpose:'protect',
-    qty:size.toFixed(),price:g.stop!,level,round:this.db.rows(g.strategy).length,attempt:0,orderType:'stop',tif:'GTC'}
+   const i:Intent={strategy:g.strategy,version:g.version,symbol:g.symbol,side:stopSide,purpose:'protect',
+    qty:size.toFixed(),price:stopPrice,level,round:this.db.rows(g.strategy).length,attempt:0,orderType:'stop',tif:'GTC'}
    return this.send(i,false,Math.min(deadline,this.host.time()+ms))
   }
   for(let attempt=0;attempt<3&&this.host.time()<deadline;attempt++){
@@ -734,14 +746,14 @@ export class TradeBroker{
  }
  private async armNeutral(g:Grant,i:Intent){
   const id=g.strategy,rows=this.db.rows(id)
-  if(this.twoStops(g,rows))return
+  if(g.platform!=='binance'||this.twoStops(g,rows))return
   const api=this.host.venue(g)
   ensure(!rows.length&&!this.db.getGrant(id).stopped&&!this.db.get('paused/'+id)&&number(await api.position(g),true).isZero(),'中性网格必须空仓启动')
   this.risk(g,i,await api.snapshot(g),this.host.time())
   await this.margin(g,api)
   try{
    for(const side of ['sell','buy'] as const){
-    const r=await this.send({...i,side,price:side==='sell'?g.stop!:g.upperGuard!,purpose:'protect',orderType:'stop',
+    const r=await this.send({...i,side,price:side==='sell'?g.stop!:g.upperGuard!,purpose:'protect',orderType:'stop',tif:'GTC',
      level:side==='sell'?0:1},false,this.host.time()+5000,true)
     ensure(r.state==='pending','交易平台没有确认双侧整仓止损')
    }

@@ -12,11 +12,12 @@ const key=(id:string)=>'program/'+id
 export function blocksStep(row:import('./types.js').Order,kind:Program['kind']){
  const {response:r,intent:i}=row
  if(i.purpose==='protect')return +r.filled>0||!closed(r.state)&&r.state!=='pending'
- if(kind==='trailing'&&i.purpose==='reduce'&&i.orderType==='takeProfit'&&r.state==='pending'&&r.external&&r.filled==='0')return false
+ if((kind==='trailing'||kind==='dca')&&i.purpose==='reduce'&&i.orderType==='takeProfit'&&r.state==='pending'&&r.external&&r.filled==='0')return false
  return !closed(r.state)
 }
 export class Scheduler{
  private offered=new Map<string,{t:Tick;rowCount:number;until:number}>()
+ private failures=new Map<string,number>()
  private rotating=0
  constructor(private db:Ledger,private broker:TradeBroker,private venue:(g:Grant)=>Venue|undefined,
   private active:(g:Grant)=>boolean,private notify:(id:string,message:string)=>void,private changed:(id:string)=>void=()=>{}){}
@@ -38,6 +39,7 @@ export class Scheduler{
   const {g,stopped}=this.db.getGrant(id),run=this.read(id)
   ensure(run&&!stopped&&!this.db.ended(id),'策略未运行')
   for(const [k,{t}] of this.offered)if(t.id===id)this.offered.delete(k)
+  this.failures.delete(id)
   if(op==='pause')return this.broker.manage(id,'pause')
   ensure(this.active(g)&&!this.db.get('halt')&&this.db.get('paused/'+id)&&g.expires>Date.now()&&await this.broker.reconcile(id),'请核对状态后恢复')
   ensure(!this.db.getGrant(id).stopped&&!this.db.get('inflight/'+id),'上一笔意图状态待核对')
@@ -97,7 +99,7 @@ export class Scheduler{
    ensure(s.tradable&&s.at<=Date.now()&&Date.now()-s.at<=10000&&s.platform===g.platform&&s.market===g.market&&s.account===g.account&&s.symbol===g.symbol&&s.environment===g.environment,'行情不可信')
    if(!this.can(g))continue
    const pos=this.broker.position(g)
-   const t:Tick={id,rev:g.version,program:p,cursor:c,at:now,price:s.price,step:s.step,minimum:s.minimum,tick:s.tick,symbol:g.symbol,
+   const t:Tick={id,single:g.single,rev:g.version,program:p,cursor:c,at:now,price:s.price,step:s.step,minimum:s.minimum,tick:s.tick,symbol:g.symbol,
     leverage:g.leverage,stop:g.stop??'',qty:(p.upperGuard?pos.signed:pos.qty).toFixed(),used:pos.cost.add(pos.reserved).toFixed(),side:g.side}
    // OpenD simulation supports regular limits only. The broker verifies the same order terms.
    if(g.platform==='futu')t.limitOnly=true
@@ -117,6 +119,22 @@ export class Scheduler{
   }
   return null
  }
+ failed(ref:string,reason:string){
+  const q=this.offered.get(ref)
+  this.offered.delete(ref)
+  ensure(q,'无效决策引用')
+  const {id,rev}=q.t,{g}=this.db.getGrant(id)
+  if(g.version!==rev||!this.can(g))return false
+  const n=(this.failures.get(id)??0)+1
+  if(n<3){this.failures.set(id,n);return false}
+  this.failures.delete(id)
+  this.db.set('paused/'+id,true)
+  this.db.event(Date.now(),id,'decision-failed')
+  const cause=/^[一-鿿，。、： ]{1,60}$/.test(reason)?reason:'决策服务未返回有效结果'
+  this.notify(id,'重要：策略决策连续三次失败，已暂停。'+cause)
+  this.changed(id)
+  return true
+ }
  async send(ref:string,move:Move){
   const q=this.offered.get(ref)
   this.offered.delete(ref)
@@ -124,6 +142,7 @@ export class Scheduler{
   const id=q.t.id,{g}=this.db.getGrant(id),run=this.read(id)
   ensure(run&&g.version===q.t.rev&&(g.stop??'')===q.t.stop&&isDeepStrictEqual(run.c,q.t.cursor)&&
    this.db.rows(id).length===q.rowCount&&isDeepStrictEqual(advance(q.t),move),'意图和授权不符')
+  this.failures.delete(id)
   if(isDeepStrictEqual(move,{state:run.c}))return true
   return this.perform(g,run,move)
  }

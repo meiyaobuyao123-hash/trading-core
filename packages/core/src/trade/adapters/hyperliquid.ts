@@ -107,6 +107,7 @@ export class Hyperliquid extends BoundVenue{
    t:sl?{trigger:{isMarket:true,triggerPx:number(i.price).toFixed(),tpsl:'sl'}}:{limit:{tif:resting(g,i)?'Gtc':'Ioc'}},c:row.cloid}
   const r=await this.exchange({type:'order',orders:[order],grouping:sl&&g.wholeStop?'positionTpsl':'na'},row.nonce,signal)
   const state=r.response?.data?.statuses?.[0]
+  if(i.orderType==='limit'&&i.tif==='IOC'&&/^Order could not immediately match against any resting orders(?:[. ]|$)/.test(String(state?.error??(r.status==='err'?r.response:''))))return initial('cancelled')
   if(r.status==='err'||state?.error)return initial('rejected')
   ensure(r.status==='ok')
   if(sl&&g.wholeStop&&state?.resting){
@@ -154,7 +155,7 @@ export class Hyperliquid extends BoundVenue{
     fee=fee.plus(n.mul(number(await this.ctx.feeRate(unit))))
    }
   }
-  const phase=status==='filled'?'filled':status==='canceled'&&row.intent.tif==='IOC'&&qty.gt(0)?'expired':/canceled$/i.test(status)?'cancelled':/rejected$/i.test(status)?'rejected':['open','triggered'].includes(status)?qty.gt(0)?'partial':'pending':'unknown'
+  const phase=status==='iocCancelRejected'&&row.intent.orderType==='limit'&&row.intent.tif==='IOC'&&qty.isZero()?'cancelled':status==='filled'?'filled':status==='canceled'&&row.intent.tif==='IOC'&&qty.gt(0)?'expired':/canceled$/i.test(status)?'cancelled':/rejected$/i.test(status)?'rejected':['open','triggered'].includes(status)?qty.gt(0)?'partial':'pending':'unknown'
   return {...receipt(phase,order.oid,qty.toFixed(),qty.isZero()?'0':cost.div(qty).toDP(18).toFixed(),fee.toFixed()),
    ...(status==='liquidatedCanceled'?{liquidated:true}:{}),...(units.size?{feeCurrency:[...units].join('_')}:{}),...(deducted.gt(0)?{baseFee:deducted.toFixed()}:{})}
  }

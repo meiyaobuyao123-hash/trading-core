@@ -138,7 +138,7 @@ server.listen(0,'127.0.0.1',()=>{
  createInterface({input:process.stdin}).on('line',line=>{
   const p=JSON.parse(line)
   if(p.op==='fixture')return answer(mainnet?{api:key,seed:signing.privateKey.export({format:'der',type:'pkcs8'}).subarray(-32).toString('base64')}:{api:key,secret})
-  spot.control(p.op)
+  spot.control(p.op,p.px)
   if(p.op==='trigger')trigger()
   if(p.op==='dropStop')for(const o of algos.values())if(conditional(o))o.algoStatus='CANCELED'
   if(p.op==='manualCancel')for(const o of orders.values())if(resting(o))o.status='CANCELED'

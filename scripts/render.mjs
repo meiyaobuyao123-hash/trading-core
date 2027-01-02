@@ -62,6 +62,7 @@ function mock(mountTradingShell){
   if(op==='planView'||op==='planReview'){
    const sample={months:24,targets:[40,35,25],origins:['自定','自定','自定'],threshold:5,frequency:'每月',frequencySource:'自定',thresholdSource:'自定',drawdown:20,nextReview:Date.now()+86400000}
    const n=q.get('plan')
+   if(n==='view')return {current:{...sample,estimated:11.8},reviews:[{at:stamp,total:'13420.60',actual:['51.2','40.1','8.7'],due:true}],evaluation:{at:stamp,available:true,total:'13420.60',over:[0,2],diff:['832.08','13.42','-845.50'],actual:['46.2','35.1','18.7'],rows:[{name:'BTC',value:'6200.32',id:'b',category:0},{name:'USDT',value:'4710.63',id:'u',category:1},{name:'网格',value:'2509.65',id:'s',category:2}]}}
    return n==='draft'?{draft:sample}:!n||n==='empty'?{}:{current:sample,reviews:[],evaluation:{available:false,missing:['缺少估价'],rows:n==='missing'?[{name:'待估值资产',id:'p',category:1}]:[]}}
   }
   if(q.has('offline')&&op==='events')throw Error('offline')
@@ -115,8 +116,12 @@ const SCENES={
 '32':['32','trade',nav('设置')],'34':['34','trade&draft&single',async p=>{const b=p.getByRole('button',{name:'核对平台模拟单',exact:true});if(await b.count())await b.click()}],'33':['33','trade',seq(nav('设置'),hit('开通'))]}
 // see：不滚动就要看到；no：整页不能出现；row：在同一行；beside：前一个整个在后一个左边
 const CHECKS={
- '36':{content:['资产规划','纳入规划的资产','目标与现在','归类设置','复核结果','方案','复核记录']},
- '37a':{content:['确认方案']},'37b':{content:['添加手工资产','保存']},'37c':{content:['在对话中开始']},'37d':{content:['本次不计入']},
+ // 资产规划是一个页面，不是弹窗。bars 是刻度条的数量：36 有“目标”“现在”两条，草稿有一条
+ '36':{page:true,bars:2,see:['资产规划','纳入规划的资产','USDT 估算','目标','现在','目标与现在','归类设置','偏离','到目标的差额','核心持仓','稳健资产','策略仓位','复核结果','标记为已处理','重新核对','方案','修改','期限','回撤上限','按历史估算','复核记录'],no:['关闭','待核对'],row:[['标记为已处理','重新核对']],beside:[['归类设置','复核结果']]},
+ '37a':{page:true,bars:1,see:['配置方案','待确认','期限','回撤上限','各类比例','按历史估算','偏离提醒','放弃','修改','确认方案'],no:['关闭'],row:[['放弃','修改','确认方案']]},
+ '37b':{page:true,see:['归类设置','每项资产只属于一类','不纳入','添加手工资产','保存'],no:['关闭'],row:[['添加手工资产','保存']]},
+ '37c':{page:true,see:['还没有方案','首次使用','在对话中开始','自己填写'],no:['关闭'],row:[['在对话中开始','自己填写']]},
+ '37d':{page:true,see:['暂时不能核对','数据不全','已取到','缺少','上次完整核对','本次不计入'],no:['关闭']},
 '02':{see:['ETH 网格','模拟盘','最坏亏损','本金','行情来源','放弃','修改','确认启动'],no:['改为现货','去聊天里改','金额单位 USDC'],row:[['放弃','修改','确认启动']]},
 '03':{see:['Hyperliquid 永续','币安永续','启动后不能更换来源']},
 '04':{see:['连接同花顺','行情 Key','连接后，Agent 可以查询','查看申请说明','暂不连接','填写 Key'],row:[['暂不连接','填写 Key']]},
@@ -166,6 +171,11 @@ function inspect(rule){
  for(const t of rule.no??[])if(find(t,false).length)bad.push('不该出现“'+t+'”')
  for(const r of rule.row??[]){const b=r.map(box);if(b.some(x=>!x.length)||!b[0].some(a=>b.slice(1).every(o=>o.some(z=>Math.abs((z.top+z.bottom)-(a.top+a.bottom))<=16))))bad.push('不在同一行：'+r.join('、'))}
  for(const [a,b] of rule.beside??[])if(!box(a).some(x=>box(b).some(y=>x.right<=y.left+1)))bad.push('“'+a+'”应当在“'+b+'”左边，同一屏')
+ if(rule.page&&document.querySelector('dialog[open]'))bad.push('应当是页面，现在是弹窗')
+ if(rule.bars){ // 一条刻度至少 40 根，每根宽不超过 6，高不小于 10
+  const n=all.filter(e=>[...e.children].filter(c=>{const r=c.getBoundingClientRect();return r.width>0&&r.width<=6&&r.height>=10}).length>=40).length
+  if(n<rule.bars)bad.push('刻度条应有 '+rule.bars+' 条，现在 '+n+' 条')
+ }
  if(rule.frame){ // 公共框架：左侧导航 84 宽，页标题 18 号，从 84 开始，最小字号 12
   const near=(a,b,d=2)=>Math.abs(a-b)<=d,nav=document.querySelector('nav,.rl')?.getBoundingClientRect(),h=document.querySelector('h1'),r=h?.getBoundingClientRect()
   if(!nav||!near(nav.width,84))bad.push('左侧导航宽 '+Math.round(nav?.width??0)+'，应为 84')

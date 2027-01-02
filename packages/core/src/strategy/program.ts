@@ -9,7 +9,7 @@ export type Program={local?:true;upperGuard?:string;resting?:boolean;kind:'grid'
  low?:string;high?:string;geo?:boolean;take?:number;step?:number;firstSize?:string;
  trail?:number;distance?:number;activation?:number;terms?:{above?:boolean;price?:number;time?:number}[];any?:boolean}
 export type Cursor={origin?:number;shortfalls?:number;index:number;next:number;lastPrice?:string;best?:string;latched?:boolean;level?:number;finished?:boolean}
-export type Tick={working?:Working[];insufficient?:true;id:string;rev:number;limitOnly?:true;symbol:string;program:Program;cursor:Cursor;at:number;side:'buy'|'sell';
+export type Tick={single?:string;working?:Working[];insufficient?:true;id:string;rev:number;limitOnly?:true;symbol:string;program:Program;cursor:Cursor;at:number;side:'buy'|'sell';
  price:string;step:string;tick:string;minimum:string;qty:string;stop:string;first?:string;mean?:string;leverage:number;used:string}
 export type Move={cancelLevel?:number;skipped?:'late'|'funds';state:Cursor;order?:Intent;tighten?:string;exit?:boolean}
 const positive=(n:number)=>{ensure(Number.isFinite(n)&&n>0,'需要明确的正数');return new D(n)}
@@ -99,8 +99,12 @@ export function advance(t:Tick):Move{
   const amount=reduce?D.min(held.abs(),delta.abs()):delta.abs()
   if(!reduce&&((t.stop&&px.sub(t.stop).mul(sign).lte(0))||(p.upperGuard&&px.gte(p.upperGuard))))return state
   const price=px.mul(buy?'1.005':'0.995').div(t.tick).toDP(0,buy?D.ROUND_UP:D.ROUND_DOWN).mul(t.tick)
-  ensure(amount.mod(t.step).isZero()&&(reduce||amount.mul(price).gte(t.minimum)),'网格数量不符合平台要求')
-  return {state:c,order:{strategy:t.id,version:t.rev,symbol:t.symbol,side:buy?'buy':'sell',purpose:reduce?'reduce':'open',round:c.index++,level:gap+1,attempt:0,orderType:'limit',tif:'IOC',qty:amount.toFixed(),price:price.toFixed()}}
+  // Partial fills, base-denominated fees and price gaps can change several levels at once.
+  const allowance=t.single?new D(t.single):new D(p.total).times(t.leverage)
+  const left=new D(p.total).mul(t.leverage).sub(t.used)
+  const size=D.min(amount,(reduce?allowance:D.min(left,allowance)).div(price)).div(t.step).floor().mul(t.step)
+  if(!size.gt(0)||!reduce&&size.mul(price).lt(t.minimum))return state
+  return {state:c,order:{strategy:t.id,version:t.rev,symbol:t.symbol,side:buy?'buy':'sell',purpose:reduce?'reduce':'open',round:c.index++,level:gap+1,attempt:0,orderType:'limit',tif:'IOC',qty:size.toFixed(),price:price.toFixed()}}
  }
  let action:'open'|'reduce'='open',level=0
  if(p.kind==='trailing'){

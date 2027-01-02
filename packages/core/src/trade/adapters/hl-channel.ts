@@ -135,7 +135,7 @@ export function hyperliquidChannel(input:Record<string,string>,db:Ledger,transpo
   },
   inventory:async g=>{
    const {coin}=await resolve(g)
-   const rows=await info('frontendOpenOrders')
+   const rows=await recent('frontendOpenOrders',2000)
    ensure(Array.isArray(rows))
    const out:(string|{ref:string})[]=[]
    for(const x of rows){
@@ -152,16 +152,17 @@ export function hyperliquidChannel(input:Record<string,string>,db:Ledger,transpo
   cancelOrphan:async(g,id)=>{
    const cloid=orphan.get(id)
    ensure(cloid&&db.trackRef(g,cloid)&&!db.find(id))
-   await (await resolveVenue(g)).cancelRef(g,cloid,nonce())
+   try{await (await resolveVenue(g)).cancelRef(g,cloid,nonce())}finally{readings.delete('frontendOpenOrders/')}
    orphan.delete(id)
   },
   snapshot:async g=>(await resolveVenue(g)).snapshot(g),position:async g=>(await resolveVenue(g)).position(g),
   place:async(g,r,s)=>{
    if(r.intent.purpose!=='cancel')db.trackRef(g,r.cloid,true)
    try{return await (await resolveVenue(g)).place(g,r,s)}
-   finally{for(const k of readings.keys())if(k.includes('State/'))readings.delete(k)}
+   finally{readings.delete('frontendOpenOrders/');for(const k of readings.keys())if(k.includes('State/'))readings.delete(k)}
   },lookup:async(g,r)=>{
    const receipt=await (await resolveVenue(g)).lookup(g,r)
+   if(receipt&&receipt.filled!==r.response.filled)readings.delete('frontendOpenOrders/')
    if(receipt&&receipt.filled!==r.response.filled)for(const k of readings.keys())if(k.includes('State/'))readings.delete(k)
    return receipt
   },

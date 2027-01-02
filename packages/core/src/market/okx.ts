@@ -86,6 +86,26 @@ export class OkxMarket {
   const snapshot=book(bids,asks,at)
   return {at,bids,asks,source:'okx',symbol:t.symbol,market:t.market,coin:i.instId,snapshot}
  }
+ // Completed UTC days only. Pagination must be contiguous to avoid silently smoothing a missing day.
+ async planDays(symbol:string,s:AbortSignal){
+  const day=86400000,end=Math.floor(Date.now()/day)*day
+  const {instId}=await this.resolve({symbol,market:'spot'},s)
+  return this.cache.get('plan/'+instId+'/'+end,3600000,s,async signal=>{
+   const out:number[]=[]
+   while(out.length<1096){
+    const after=end-out.length*day
+    const data=await this.get('market/history-candles',{instId,bar:'1Dutc',limit:String(Math.min(100,1096-out.length)),after:String(after)},signal)
+    ensure(data.length>0&&data.length<=100)
+    for(const bar of data){
+     ensure(bar[8]==='1'&&timestamp(bar[0])===end-(out.length+1)*day)
+     const price=Number(rawPrice(bar[4]))
+     ensure(Number.isFinite(price)&&price>0)
+     out.push(price)
+    }
+   }
+   return out.reverse()
+  })
+ }
  async history(t:Target,interval:string,n=300,s=AbortSignal.timeout(6000),closed=true){
   const {instId}=await this.resolve(t,s),bar=bars[interval],step=interval==='1m'?60000:intervals[interval as keyof typeof intervals]
   ensure(typeof bar==='string'&&step>0&&n>0&&n<=300)

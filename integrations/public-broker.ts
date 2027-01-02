@@ -121,7 +121,7 @@ if(process.argv[2]){
   createInterface({input:process.stdin}).on('line',async line=>{
     let seq=0;
     try{
-      ensure(Buffer.byteLength(line)<4096);
+      ensure(Buffer.byteLength(line)<131072);
       const message=JSON.parse(line);
       if(message.host==='ticket'&&access){access.update(message.value);if(engine&&!upgrading())access.reconcile(engine.book);return}
       if(message.host==='wake'){live?.stop();if(!upgrading())void engine?.watch.cycle().catch(()=>{});return}
@@ -129,6 +129,9 @@ if(process.argv[2]){
       ensure(Number.isSafeInteger(seq)&&seq>0);
       ensure(!upgrading()||message.input.op==='list','正在核对更新');
       ensure(engine,'策略数据库不可用，请先核对备份');
+      if(message.input.op==='planReview'){
+        await engine.plans.prepare(message.input.items,market,AbortSignal.timeout(8500))
+      }else ensure(Buffer.byteLength(line)<4096)
       if(message.input.op==='builtInPrices'){
         const values=await Promise.all(['hyperliquid','binance','okx'].map(async source=>{
           try{

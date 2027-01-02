@@ -106,6 +106,8 @@ const server=createServer(async(req,res)=>{
   book.set(o.c,x)
   let state={resting:{oid:x.order.oid}}
   if(!o.t.trigger&&(o.b?+o.p>=px:+o.p<=px))state=fill(x,px,fault==='partial')
+  // Official behaviour: an IOC order that cannot match is refused, it never rests.
+  else if(o.t.limit?.tif==='Ioc'){x.status='iocCancelRejected';return result('order',{error:'Order could not immediately match against any resting orders. asset='+o.a})}
   if(fault==='partial')fault=''
   if(fault==='lost'){fault='';return req.socket.destroy()}
   if(fault==='crash'||fault==='crashAfterBuy'&&pos.gt(0)){fault='';return}
