@@ -70,8 +70,8 @@ describe.concurrent('同一份确认与平台模拟账本',()=>{
    const check=async(rsi:number,rate:number,mode='')=>{
     const q=(await z.app.scheduler.next())!,t=q.tick
     const close=Math.floor(t.at/14400000)*14400000-1
-    const values=await observe(t,{feed:async()=>({at:t.at,source:id,mark:t.price,hourlyPct:String(rate)}),
-     watch:{history:async()=>({bars:[{start:close+1-14400000,end:close,high:'2',low:'1',close:'1',volume:'1'}],indicators:{rsi14:String(rsi)}})}})
+    const values=await observe(t,{feed:async f=>({at:t.at,source:id,mark:t.price,...(f.metric==='funding_hourly'?{hourlyPct:String(rate)}:{})}),
+     watch:{history:async()=>({bars:[{start:close+1-14400000,end:close,high:'2',low:'1',close:'1',volume:'1'},...(id==='binance'?[{start:close+1,end:close+14400000,high:'4',low:'1',close:'4',volume:'12'}]:[])],asOf:close,indicators:{rsi14:String(rsi)}})}})
     expect(values).toHaveLength(2)
     const m=advance({...t,readings:mode==='gap'?null:values})
     if(mode==='stale')m.readings![0].at-=65000

@@ -74,6 +74,6 @@ export class Monitor extends AllMarkets{
     const clock=await this.schedule(s);
     return {bars:data.filter((r:any)=>session(clock,p.region,r.start).session==='regular'&&session(clock,p.region,r.end).session==='regular'),indicators:value.indicators}
   }
-  return {bars:data,indicators:value.indicators}
+  return {bars:data,indicators:value.indicators,asOf:value.asOf}
  }
 }

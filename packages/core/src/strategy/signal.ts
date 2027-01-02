@@ -28,9 +28,14 @@ const oi=new Map<string,{at:number;v:string}[]>()
 export async function observe(t:Tick,source:{feed:(f:Field)=>Promise<Sample>;watch:Pick<Watch,'history'>}):Promise<Reading[]|null>{
  try{
   const f={symbol:t.symbol,market:t.market,source:t.platform}
-  const needs=t.program.terms!.some(c=>c.metric&&!['position_pnl','liquidation_distance'].includes(c.metric))
-  const snapshot=needs?await source.feed({...f,metric:'price'}):undefined
-  if(snapshot)ensure(snapshot.source===t.platform&&Math.abs(snapshot.at-t.at)<60000,'数据来源或时间不符')
+  // A quote alone does not contain optional funding, ticker or OI columns on Binance.
+  // Group equal requests, never infer a missing column from another venue.
+  const samples=new Map<string,Promise<Sample>>()
+  function sample(m:string){
+   const metric=['funding_hourly','change_24h','open_interest_1h'].includes(m)?m:'price'
+   if(!samples.has(metric))samples.set(metric,source.feed({...f,metric}))
+   return samples.get(metric)!
+  }
   const series=new Map<string,ReturnType<Watch['history']>>()
   return await Promise.all(t.program.terms!.map(async c=>{
    const m=c.metric
@@ -38,7 +43,8 @@ export async function observe(t:Tick,source:{feed:(f:Field)=>Promise<Sample>;wat
     const v=c.time!=null?t.at:!m?t.price:m==='position_pnl'?t.positionPnl:t.distance
     return {at:t.at,value:decimal(v).toFixed()}
    }
-   const q=snapshot!,at=q.at
+   const q=await sample(m),at=q.at
+   ensure(q.source===t.platform&&Math.abs(at-t.at)<60000,'数据来源或时间不符')
    if(m==='funding_hourly'||m==='change_24h')return {at,value:decimal(m==='funding_hourly'?q.hourlyPct:q.change24hPct).toFixed()}
    if(m==='open_interest_1h'){
     const key=[f.source,f.market,f.symbol].join('/'),v=decimal(q.oi)
@@ -52,7 +58,8 @@ export async function observe(t:Tick,source:{feed:(f:Field)=>Promise<Sample>;wat
    const step=m==='change_window'?(c.window==='1d'?300000:60000):windows[c.window!]
    const interval=m==='change_window'?(step===60000?'1m':'5m'):c.window!
    if(!series.has(interval))series.set(interval,source.watch.history({...f,metric:m,window:interval},q,interval==='1m'))
-   const {bars:b,indicators:ind}=await series.get(interval)!
+   const history=await series.get(interval)!
+   const {bars:b,indicators:ind}=history
    const done=b.filter(a=>a.end<t.at)
    const last=done.at(-1)!
    ensure(last&&last.end<t.at&&last.end>=t.at-step&&last.end-last.start+1===step,'缺少最近收盘价')
@@ -62,7 +69,8 @@ export async function observe(t:Tick,source:{feed:(f:Field)=>Promise<Sample>;wat
     ensure(prior,'行情有缺口')
     return {...base,value:decimal(last.close).div(decimal(prior.close)).minus(1).mul(100).toFixed()}
    }
-   ensure(b.at(-1)?.end===last.end&&ind,'指标尚未收盘')
+   const computedAt='asOf' in history?history.asOf:b.at(-1)?.end
+   ensure(computedAt===last.end&&ind,'指标尚未收盘')
    if(m.startsWith('ema'))return {...base,value:decimal(last.close).toFixed(),average:decimal(ind[m.split('_')[0]]).toFixed()}
    return {...base,value:decimal(ind[m==='rsi14'?'rsi14':'volumeRatio']).toFixed()}
   }))
