@@ -145,6 +145,13 @@ if(process.env.MONEYAGENT_QUOTES==='1'){
       guard(permitted(/^(HK|US)\./.test(candidate.code)?'futu':'cn_stock'));
       if(/^[a-f0-9-]{36}$/.test(candidate.id)&&/^(HK|US)\./.test(candidate.code)){
         id=candidate.id;
+        if(candidate.kind==='planDays'){
+          guard(Object.keys(candidate).length===3)
+          const days=await providers().planDays(candidate.code)
+          guard(permitted('futu')&&days.length===1096)
+          emit({id,days});return
+        }
+        guard(Object.keys(candidate).length===2)
         const market=candidate.code.startsWith('HK.')?'hk':'us';
         const day:any=await providers().session(market);
         if(day?.session!=='交易中'){

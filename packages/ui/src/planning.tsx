@@ -32,8 +32,10 @@ function assets(view:View,other:Item,tradeHistory:Item){
    items.push({...base,kind:'cash',symbol:'富途现金 '+account.suffix,id:prefix+':cash',amount:String(Math.max(cash,0)),currency:fx[account.currency],incomplete:base.incomplete||!(cash>=0)})
   }
   for(const position of account.positions??[]){
-   const currency=fx[position.currency??account.currency]
-   items.push({...base,id:prefix+':'+position.symbol,kind:'equity',symbol:position.symbol,currency,amount:String(position.value),...(other.opend?.rates?.[currency]?{rate:String(other.opend.rates[currency])}:{})})
+   const currency=fx[position.currency||account.currency]
+   const raw=String(position.symbol).toUpperCase()
+   const symbol=/^(US|HK)[.]/.test(raw)?raw:account.market==='HK'?'HK.'+raw.padStart(5,'0'):account.market==='US'?'US.'+raw:raw
+   items.push({...base,id:prefix+':'+position.symbol,kind:'equity',symbol,currency,amount:String(position.value),...(other.opend?.rates?.[currency]?{rate:String(other.opend.rates[currency])}:{})})
   }
  }
  for(const [n,f] of (other.fund?.items??[]).entries()){

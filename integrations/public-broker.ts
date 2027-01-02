@@ -50,6 +50,21 @@ if(process.env.MONEYAGENT_QUOTES==='1'){
     try{const r=JSON.parse(line);requests.get(r.id)?.(r)}catch{}
   });
 }
+// Host-only planning requests share the private quote pipe. No position,
+// quantity, account or user input other than a validated instrument symbol.
+async function stockDays(code:string){
+  ensure(sendCN&&requests.size<50&&/^(HK\.\d{5}|US\.[A-Z][A-Z0-9-]{0,12})$/.test(code),'富途日线暂不可用')
+  const id=randomUUID(),channel=sendCN
+  return new Promise<number[]>((resolve,reject)=>{
+    const timer=setTimeout(()=>{requests.delete(id);reject(Error('富途日线超时'))},6500)
+    requests.set(id,r=>{
+      clearTimeout(timer);requests.delete(id)
+      if(Array.isArray(r.days)&&r.days.length===1096&&r.days.every((v:unknown)=>typeof v==='number'&&Number.isFinite(v)&&v>0))resolve(r.days)
+      else reject(Error('未取得完整日线'))
+    })
+    channel.write(JSON.stringify({id,code,kind:'planDays'})+'\n')
+  })
+}
 async function domestic(code:string){
   ensure(sendCN&&requests.size<50,'同花顺行情暂不可用');
   const id=randomUUID(),channel=sendCN;
@@ -130,7 +145,7 @@ if(process.argv[2]){
       ensure(!upgrading()||message.input.op==='list','正在核对更新');
       ensure(engine,'策略数据库不可用，请先核对备份');
       if(message.input.op==='planReview'){
-        await engine.plans.prepare(message.input.items,market,AbortSignal.timeout(8500))
+        await engine.plans.prepare(message.input.items,market,AbortSignal.timeout(8500),stockDays,!access||access.module('binance'))
       }else ensure(Buffer.byteLength(line)<4096)
       if(message.input.op==='builtInPrices'){
         const values=await Promise.all(['hyperliquid','binance','okx'].map(async source=>{

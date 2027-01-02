@@ -90,11 +90,16 @@ export class Plans{
   return {current:p,draft:d&&this.now()-d.created>=0&&this.now()-d.created<day?d:null,manual:this.read('manual')??[],rates:this.read('rates')??{},overrides:this.read('classes')??{},reviews:p?this.recent(p.id):[]}
  }
  // No account identifiers or sizes go to data providers. Only symbols enter public price requests.
- async prepare(items:Obj[],market:Pick<import('../market/index.js').Markets,'query'|'okx'>,signal:AbortSignal){
+ async prepare(items:Obj[],market:Pick<import('../market/index.js').Markets,'query'|'okx'>,signal:AbortSignal,stockDays?:(code:string)=>Promise<number[]>,allowBinance=false){
   ensure(Array.isArray(items)&&items.length<=250)
   if(items.some(a=>a.currency==='USDC')){
-   const quotes=await market.query('market.overview',{coins:['USDC'],source:'okx',market:'spot'},signal).catch(()=>null)
-   const price=quotes?.items?.[0]?.lastPrice
+   let price:string|undefined
+   for(const source of ['okx','binance'] as const){
+    if(signal.aborted||source==='binance'&&!allowBinance)break
+    const quotes=await market.query('market.overview',{coins:['USDC'],source,market:'spot'},signal).catch(()=>null)
+    const raw=String(quotes?.items?.[0]?.lastPrice)
+    if(/^\d{1,15}(\.\d{1,18})?$/.test(raw)&&Number(raw)>0){price=raw;break}
+   }
    for(const a of items)if(a.currency==='USDC'){
     delete a.rate
     if(price&&Number(price)>0)a.rate=String(price)
@@ -112,6 +117,11 @@ export class Plans{
    const rows=input.filter(a=>(overrides[a.id]??(a.kind==='manual'?a.category:category(a)))===i)
    if(!rows.length){series.push(i===1?cash:null);weights.push(plan.targets[i]);continue}
    const histories=await Promise.all(rows.map(async a=>{
+    if(a.incomplete)return null
+    if(a.kind==='equity'||a.kind==='etf'){
+     if(!stockDays||!/^(HK\.\d{5}|US\.[A-Z][A-Z0-9-]{0,12})$/.test(a.symbol))return null
+     return stockDays(a.symbol).catch(()=>null)
+    }
     if(a.kind==='cash'||a.kind==='fund-money'||['USDT','USDC'].includes(a.symbol))return cash
     if(a.kind!=='spot'||a.incomplete||!/^[A-Z0-9]{1,16}$/.test(a.symbol))return null
     return market.okx.planDays(a.symbol,signal).catch(()=>null)

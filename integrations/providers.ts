@@ -49,6 +49,7 @@ export class Providers{
   this.busy=true;
   try{await this.opend.open('127.0.0.1',port)}catch{}finally{this.busy=false}
  }
+ planDays(code:string){return this.sec.planDays(code)}
  private sessions=new Map<string,{until:number,value:Promise<Row>}>();
  async session(market:string){
    const hit=this.sessions.get(market);
